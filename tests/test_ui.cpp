@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QFile>
 #include <QFrame>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
 #include <QKeyEvent>
@@ -118,6 +119,16 @@ QAbstractButton* buttonWithText(QWidget& window, const QString& text) {
     if (button->text() == text) return button;
   }
   return nullptr;
+}
+
+// The colour of the state badge icons::badgedIcon() puts on a toolbar icon,
+// or an invalid colour when the icon has no badge.
+QColor badgeColour(const QAbstractButton* button) {
+  const QColor pixel = button->icon().pixmap(64, 64).toImage().pixelColor(50, 50);
+  for (const char* known : {"#0891B2", "#EA580C", "#f59e0b"}) {
+    if (pixel == QColor(QString::fromLatin1(known))) return pixel;
+  }
+  return QColor();
 }
 
 QString readFile(const QString& path) {
@@ -1068,6 +1079,18 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
   }
   QVERIFY(compare && preserve && undo);
   if (!preserve->isChecked()) preserve->click();
+  // A toggle with an indicator: blue while on, orange once decisions were
+  // carried into the comparison; never drawn pressed in.
+  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#0891B2")));
+  {
+    // setChecked() does not emit clicked(), so the icon stays the same and
+    // only the checked state differs between the two renderings.
+    const QImage on = preserve->grab().toImage();
+    preserve->setChecked(false);
+    const QImage off = preserve->grab().toImage();
+    preserve->setChecked(true);
+    QCOMPARE(on, off);
+  }
   auto* status = window.findChild<QLineEdit*>("status-label");
   const auto runCompare = [&]() {
     compare->click();
@@ -1075,6 +1098,7 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
         status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
   };
   runCompare();
+  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#0891B2")));  // nothing to keep yet
   auto* comparison = window.findChild<ui::ComparisonView*>();
   comparison->markDelete(QStringLiteral("a.txt"));
   comparison->applyDecision(QStringLiteral("b.txt"),
@@ -1095,6 +1119,7 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
            core::Decision::Exclude);
   QCOMPARE(excluded->text(), QStringLiteral("1"));
   QVERIFY(undo->isEnabled());
+  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#EA580C")));
   // The view shows the preserved decisions: the excluded row is hidden and
   // the delete request is marked, exactly as the plan will treat them.
   {
@@ -1109,6 +1134,7 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
   // Preserve off: the delete request is dropped, the unchanged exclude stays.
   preserve->click();
   QVERIFY(!preserve->isChecked());
+  QVERIFY(!badgeColour(preserve).isValid());
   runCompare();
   QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("a.txt")),
            core::Decision::Inherit);
@@ -1267,11 +1293,15 @@ void UiTest::inventoryToggleGathersUnchangedAfterCompare() {
     if (button->text() == QLatin1String("Inventory")) inventory = button;
   }
   QVERIFY(compare && inventory);
-  if (!inventory->isChecked()) inventory->click();
+  if (inventory->isChecked()) inventory->click();
+  QVERIFY(!badgeColour(inventory).isValid());
+  inventory->click();
+  QCOMPARE(badgeColour(inventory), QColor(QStringLiteral("#0891B2")));
   compare->click();
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().startsWith(QStringLiteral("Unchanged items: 1")), 5000);
+  QCOMPARE(badgeColour(inventory), QColor(QStringLiteral("#EA580C")));
   const model::DataStore& store = window.findChild<ui::ComparisonView*>()->store();
   QVERIFY(store.path_to_id.count("same.txt") == 1);
   qputenv("PATH", oldPath);
@@ -1662,7 +1692,15 @@ void UiTest::actionFilterBarSeparatesEveryPair() {
   for (QFrame* frame : bar.findChildren<QFrame*>()) {
     if (frame->frameShape() == QFrame::VLine) ++separators;
   }
-  QCOMPARE(separators, 8);
+  QCOMPARE(separators, 9);
+  // The overview mode checkbox has a separator on its left, between it and
+  // "Apply decisions to dirs".
+  auto* layout = qobject_cast<QHBoxLayout*>(bar.layout());
+  QVERIFY(layout != nullptr);
+  const int mode = layout->indexOf(bar.findChild<QCheckBox*>(QStringLiteral("overview-sync-checkbox")));
+  QVERIFY(mode > 0);
+  auto* left = qobject_cast<QFrame*>(layout->itemAt(mode - 1)->widget());
+  QVERIFY(left != nullptr && left->frameShape() == QFrame::VLine);
 }
 
 void UiTest::sortIndicatorsAndRowsAreLinked() {

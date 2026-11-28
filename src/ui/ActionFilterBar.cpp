@@ -138,14 +138,14 @@ ActionFilterBar::ActionFilterBar(QWidget* parent) : QWidget(parent) {
           "A directory whose own change is filtered out stays as a faded "
           "parent when it holds visible items, and is not counted.\n"
           "Alt+9 clicks this checkbox; Ctrl+9 inverts it."),
-      icons::folderIcon(), 9, false);
+      icons::toolbarIcon(QStringLiteral("directories")), 9, false);
   directories_->setAccessibleName(
       QStringLiteral("Apply filters to directories"));
   directories_->setObjectName(QStringLiteral("directories-checkbox"));
   // Overview mode. Not a view filter: it changes only what the overview
   // counts, so it is not part of the filter reset or inversion.
   syncView_ = new QCheckBox(this);
-  syncView_->setIcon(icons::toolbarIcon(QStringLiteral("cloud-upload")));
+  syncView_->setIcon(icons::toolbarIcon(QStringLiteral("overview-mode")));
   syncView_->setIconSize(QSize(24, 24));
   syncView_->setFixedSize(44, 40);
   syncView_->setFocusPolicy(Qt::TabFocus);
@@ -158,6 +158,7 @@ ActionFilterBar::ActionFilterBar(QWidget* parent) : QWidget(parent) {
       "On (Sync): the overview lists what Synchronize will do, including "
       "items the filters hide; excluded items and kept destination-only "
       "items are left out."));
+  separator();
   layout->addWidget(syncView_);
   connect(syncView_, &QCheckBox::toggled, this, &ActionFilterBar::overviewSyncToggled);
   separator();

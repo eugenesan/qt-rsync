@@ -182,6 +182,8 @@ QIcon toolbarIcon(const QString& name) {
 
   // Decision markers are drawn in-grid when the theme has no icon.
   if (name == QLatin1String("excluded")) {
+    const QIcon theme = QIcon::fromTheme(QStringLiteral("show-menu-symbolic"));
+    if (!theme.isNull()) return theme;
     // Eye with a slash, the marker qpy uses on the Excluded toggle.
     return makeGrid([](QPainter& p) {
       p.setPen(gridPen(QColor("#6b7280"), 1.8));
@@ -192,7 +194,14 @@ QIcon toolbarIcon(const QString& name) {
       p.drawLine(QPointF(3.0, 13.0), QPointF(13.0, 3.0));
     });
   }
-  if (name == QLatin1String("unchanged")) {
+  if (name == QLatin1String("unchanged") || name == QLatin1String("inventory")) {
+    // Show unchanged and Inventory both bring in the unchanged items.
+    const QIcon theme = QIcon::fromTheme(QStringLiteral("auto-transition-symbolic"));
+    if (!theme.isNull()) return theme;
+    if (name == QLatin1String("inventory")) {
+      return themed({"view-list-details", "view-list-tree"},
+                    QStyle::SP_FileDialogListView);
+    }
     return makeGrid([](QPainter& p) {
       p.setPen(gridPen(QColor("#94a3b8"), 2.0));
       p.drawLine(QPointF(4.0, 8.6), QPointF(6.9, 11.4));
@@ -246,7 +255,7 @@ QIcon toolbarIcon(const QString& name) {
                   QStyle::SP_DirOpenIcon);
   }
   if (name == QLatin1String("profile")) {
-    return themed({"quickopen-file-symbolic", "quickopen-file", "document-open"},
+    return themed({"bookmark-toolbar-symbolic", "quickopen-file-symbolic", "quickopen-file", "document-open"},
                   QStyle::SP_DialogOpenButton);
   }
 
@@ -297,14 +306,21 @@ QIcon toolbarIcon(const QString& name) {
     return themed({"view-filter", "view-list-details"},
                   QStyle::SP_FileDialogDetailedView);
   }
-  if (name == QLatin1String("inventory")) {
-    return themed({"view-list-details", "view-list-tree"},
-                  QStyle::SP_FileDialogListView);
-  }
   if (name == QLatin1String("backup")) {
-    return themed({"backup-symbolic", "folder-backup-symbolic",
+    return themed({"document-save-as-template-symbolic", "backup-symbolic",
+                   "folder-backup-symbolic",
                    "document-save-symbolic", "drive-harddisk"},
                   QStyle::SP_DriveHDIcon);
+  }
+  if (name == QLatin1String("overview-mode")) {
+    return themed({"black_sum-symbolic", "black_sum", "cloud-upload-symbolic",
+                   "cloud-upload", "go-up"},
+                  QStyle::SP_ArrowUp);
+  }
+  if (name == QLatin1String("directories")) {
+    const QIcon theme =
+        QIcon::fromTheme(QStringLiteral("folder-edit-sign-decrypted-symbolic"));
+    return theme.isNull() ? folderIcon() : theme;
   }
   if (name == QLatin1String("log")) {
     return themed({"folder-log-symbolic", "folder-log", "text-x-generic-symbolic",

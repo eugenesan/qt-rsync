@@ -204,6 +204,15 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   Visual now counts whatever the list shows, excluded or not, and the
   statistics add up the same per-item sizes as the tree (destination size for
   deletions and destination-only items).
+- Icons: Overview mode uses black_sum-symbolic, Apply decisions to dirs
+  folder-edit-sign-decrypted-symbolic, Inventory and Show unchanged auto-
+  transition-symbolic, Show excluded show-menu-symbolic, Profiles bookmark-
+  toolbar-symbolic and Backup document-save-as-template-symbolic, each falling
+  back to the previous icon when the theme lacks it. A separator now sits left
+  of the Overview mode checkbox. Preserve and Inventory no longer look pressed
+  in while on; like Compare, Synchronize, Profile and Filters they carry a
+  badge instead: blue while on, orange once they took effect on the current
+  comparison (decisions carried over, inventory fetched).
 
 ## 0.2.1 — 2026-11-27
 

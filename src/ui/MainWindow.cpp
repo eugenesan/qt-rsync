@@ -20,6 +20,8 @@
 #include <QActionGroup>
 #include <QMenu>
 #include <QPainter>
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
 #include <QPolygon>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -84,6 +86,25 @@ namespace {
 class PreviewBlockData : public QTextBlockUserData {};
 
 // Small chevron marks buttons that also carry a right-click menu.
+// A checkable toolbar toggle drawn like a plain button: the badge on its icon
+// (see updateStateIcons()) carries the state instead of a pressed-in look.
+class IndicatorToolButton : public QToolButton {
+ public:
+  using QToolButton::QToolButton;
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QStylePainter painter(this);
+    QStyleOptionToolButton option;
+    initStyleOption(&option);
+    // QToolButton marks a checked button On and not Raised; draw it as an
+    // unchecked one. A pressed button still looks pressed.
+    option.state &= ~QStyle::State_On;
+    if (!isDown()) option.state |= QStyle::State_Raised;
+    painter.drawComplexControl(QStyle::CC_ToolButton, option);
+  }
+};
+
 class MenuToolButton : public QToolButton {
  public:
   using QToolButton::QToolButton;
@@ -351,6 +372,9 @@ class MainWindow::Private {
   // The unchanged items of the current comparison are already merged (and
   // shown or hidden by the Unchanged toggle); listing again is not needed.
   bool unchangedLoaded = false;
+  // Earlier decisions carried over into the current comparison (orange
+  // Preserve indicator).
+  bool decisionsPreserved = false;
   QHash<QString, QPair<qlonglong, QString>> destinationListingCache;
   QTemporaryFile* filterFile = nullptr;
   core::SyncProfile profile;
@@ -502,8 +526,9 @@ MainWindow::MainWindow(QWidget* parent)
   toolbarLayout->addWidget(d_->mode);
 
   const auto addTool = [&](QToolButton*& button, const QString& text,
-                           const QString& iconName, const QString& tip) {
-    button = new QToolButton(toolbarRow);
+                           const QString& iconName, const QString& tip,
+                           bool indicator = false) {
+    button = indicator ? new IndicatorToolButton(toolbarRow) : new QToolButton(toolbarRow);
     button->setText(text);
     button->setIcon(icons::toolbarIcon(iconName));
     button->setAccessibleName(text);
@@ -521,11 +546,14 @@ MainWindow::MainWindow(QWidget* parent)
           "Shortcut: F5"));
   addTool(d_->preserve, QStringLiteral("Preserve"), QStringLiteral("undo"),
           QStringLiteral(
-              "Preserve decisions: ON\n"
-              "Manual include and exclude decisions survive the next "
+              "Preserve decisions.\n"
+              "When on, manual include and exclude decisions survive the next "
               "comparison, even when the reported change of an item changed.\n"
-              "Click to turn it off and start fresh; Compare will then ask "
-              "for confirmation before discarding the decisions."));
+              "When off, Compare starts fresh and asks for confirmation before "
+              "discarding the decisions.\n\n"
+              "Indicator: blue when on, orange when earlier decisions were "
+              "carried into the current comparison."),
+          true);
   d_->preserve->setCheckable(true);
   d_->preserve->setChecked(true);
   addTool(
@@ -536,12 +564,18 @@ MainWindow::MainWindow(QWidget* parent)
           "The inventory lists Source and Destination and adds the unchanged "
           "items to the comparison, so they are shown together with the "
           "changed ones. The unchanged button then reuses this result "
-          "instead of running the inventory a second time."));
+          "instead of running the inventory a second time.\n\n"
+          "Indicator: blue when on, orange when the current comparison has "
+          "its inventory."),
+      true);
   d_->inventoryAfter->setCheckable(true);
   // The toggle is part of the profile, as in qpy; clicking it used to change
   // only the button, so Save dropped it.
   connect(d_->inventoryAfter, &QAbstractButton::toggled, this,
-          [this](bool checked) { d_->profile.inventoryAfterCompare = checked; });
+          [this](bool checked) {
+            d_->profile.inventoryAfterCompare = checked;
+            updateStateIcons();
+          });
 
   // Toolbar: Synchronize/Cancel/Pause operation controls. Verify lives in
   // the review dialog that Synchronize opens.
@@ -1989,6 +2023,8 @@ void MainWindow::startCompare() {
   d_->compareScanned = 0;
   d_->compareItemsFound = 0;
   d_->unchangedLoaded = false;
+  d_->decisionsPreserved = false;
+  updateStateIcons();
   d_->compareItemsReported = 0;
   d_->lastSyncPercent = -1;
   d_->compareProgressClock.restart();
@@ -2103,6 +2139,9 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
           .toBool();
   const int dropped = d_->comparison->setChanges(
       parsed.changes, d_->preserve->isChecked(), detectInherited);
+  d_->decisionsPreserved =
+      d_->preserve->isChecked() && d_->comparison->decisions().hasExplicit();
+  updateStateIcons();
   if (dropped > 0) {
     appendJournalLine(QStringLiteral("%1 earlier decision(s) no longer apply and "
                                      "were dropped.")
@@ -2360,6 +2399,7 @@ void MainWindow::completeUnchangedItems(bool sound) {
   const int matched = d_->inventoryChanges.size();
   mergeInventoryChanges();
   d_->unchangedLoaded = true;
+  updateStateIcons();
   setOperationControls(false);
   setStatus(QStringLiteral("Unchanged items: %1").arg(matched));
   appendJournalLine(QStringLiteral("Unchanged items: %1 of %2 listed object(s) match on "
@@ -3628,6 +3668,7 @@ void MainWindow::syncProfileControls() {
   const bool blocked = d_->inventoryAfter->blockSignals(true);
   d_->inventoryAfter->setChecked(d_->profile.inventoryAfterCompare);
   d_->inventoryAfter->blockSignals(blocked);
+  updateStateIcons();
   updateBackupStatus();
 }
 
@@ -3959,10 +4000,21 @@ void MainWindow::updateStateIcons() {
   }
   d_->compare->setIcon(compare);
 
+  // Preserve and Inventory are toggles without a pressed-in look: blue when
+  // on, orange once they took effect on the current comparison.
+  const QColor applied(QStringLiteral("#EA580C"));
   QIcon preserve = icons::toolbarIcon(QStringLiteral("undo"));
-  d_->preserve->setIcon(d_->preserve->isChecked()
-                            ? icons::badgedIcon(preserve, info)
-                            : preserve);
+  if (d_->preserve->isChecked()) {
+    preserve = icons::badgedIcon(preserve, d_->decisionsPreserved ? applied : info);
+  }
+  d_->preserve->setIcon(preserve);
+  QIcon inventory = icons::toolbarIcon(QStringLiteral("inventory"));
+  if (d_->unchangedLoaded) {
+    inventory = icons::badgedIcon(inventory, applied);
+  } else if (d_->inventoryAfter->isChecked()) {
+    inventory = icons::badgedIcon(inventory, info);
+  }
+  d_->inventoryAfter->setIcon(inventory);
 
   // The verified state, formerly on the Verify button, marks Synchronize.
   QIcon sync = icons::toolbarIcon(QStringLiteral("sync"));
