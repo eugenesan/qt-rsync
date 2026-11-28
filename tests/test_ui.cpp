@@ -69,6 +69,7 @@ class UiTest : public QObject {
   void compareKeepsNamesSplitAcrossReads();
   void spaceExcludesEverySelectedItem();
   void spaceOnSelectionIsOneDecisionStep();
+  void decisionsHeaderFollowsEachDecision();
   void settingsDialogPersistsDiagnostics();
   void verifyAndSyncKeepComparisonStale();
   void restoresCachedProfileOnStartup();
@@ -949,6 +950,16 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
            core::Decision::Exclude);
   QCOMPARE(excluded->text(), QStringLiteral("1"));
   QVERIFY(!undo->isEnabled());
+  // The view shows the preserved decisions: the excluded row is hidden and
+  // the delete request is marked, exactly as the plan will treat them.
+  {
+    const model::DataStore& store = comparison->store();
+    const int b = store.path_to_id.at("b.txt");
+    const int a = store.path_to_id.at("a.txt");
+    QCOMPARE(store.decisions[b], static_cast<int>(model::Exclude));
+    QCOMPARE(store.decisions[a], static_cast<int>(model::DeleteRequest));
+    QCOMPARE(store.row_of_id[b], -1);
+  }
 
   // Preserve off: the delete request is dropped, the unchanged exclude stays.
   preserve->click();
@@ -2814,6 +2825,41 @@ void UiTest::swapEndpointTexts() {
   }
   QCOMPARE(edits[0]->text(), QStringLiteral("/dst/"));
   QCOMPARE(edits[1]->text(), QStringLiteral("/src/"));
+}
+
+void UiTest::decisionsHeaderFollowsEachDecision() {
+  // The Decisions* marker counts decisions that differ from rsync's
+  // proposal and follows every edit, matching the core's count.
+  QVector<core::Change> changes =
+      fileChanges({QStringLiteral("keep.txt"), QStringLiteral("dir/a.txt")});
+  for (const QString& path : {QStringLiteral("remote/x.txt"), QStringLiteral("remote/y.txt"),
+                              QStringLiteral("gone.txt")}) {
+    core::Change change;
+    change.path = path;
+    change.action = core::Action::DestinationOnly;
+    change.kind = core::Kind::File;
+    changes << change;
+  }
+  ui::ComparisonView view;
+  view.setChanges(changes);
+  QAbstractItemModel* model = view.findChildren<QTableView*>().at(1)->model();
+  const auto header = [&]() {
+    return model->headerData(4, Qt::Horizontal, Qt::DisplayRole).toString();
+  };
+  QCOMPARE(header(), QStringLiteral("Decisions"));
+  view.applyDecision(QStringLiteral("keep.txt"), static_cast<int>(core::Decision::Exclude));
+  QCOMPARE(header(), QStringLiteral("Decisions*"));
+  view.applyDecision(QStringLiteral("gone.txt"), static_cast<int>(core::Decision::Include));
+  // Defaults: a destination-only folder is excluded, a folder with changes
+  // included; deciding the same is not a modification.
+  view.applyDecision(QStringLiteral("remote"), static_cast<int>(core::Decision::Exclude));
+  view.applyDecision(QStringLiteral("dir"), static_cast<int>(core::Decision::Include));
+  QCOMPARE(view.store().modified_decisions, 2);
+  QCOMPARE(view.store().modified_decisions, view.decisions().modifiedCount(changes));
+  QCOMPARE(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole).toString(),
+           QStringLiteral("Decisions* (2 modified)"));
+  while (view.undoDecision()) {}
+  QCOMPARE(header(), QStringLiteral("Decisions"));
 }
 
 void UiTest::overviewFollowsActionFilters() {

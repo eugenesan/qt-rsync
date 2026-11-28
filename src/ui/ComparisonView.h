@@ -90,6 +90,8 @@ class ComparisonView : public QWidget {
 
  private:
   void syncDecisionsToStore();
+  void refreshModifiedCount();
+  const std::vector<char>& destinationOnlyBelow();
   void onSortIndicatorChanged(int pane, int section, Qt::SortOrder order);
   void onCurrentChanged(int origin, const QModelIndex& index);
   void selectRow(int row);
@@ -116,6 +118,10 @@ class ComparisonView : public QWidget {
   DecisionKeyFilter* keyFilter_ = nullptr;
   QVector<QHash<QString, core::Decision>> decisionHistory_;
   QVector<QHash<QString, core::Decision>> redoHistory_;
+  // Per row: it has rows below it and all of them are destination-only.
+  // Cached per loaded comparison (DataStore::structure_generation).
+  std::vector<char> destinationOnlyBelow_;
+  std::uint64_t destinationOnlyGeneration_ = ~std::uint64_t{0};
 };
 
 }  // namespace qt_rsync::ui

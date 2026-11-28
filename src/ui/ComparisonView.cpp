@@ -312,6 +312,14 @@ int ComparisonView::setChanges(const QVector<core::Change>& changes, bool preser
     core::ScopedPerf phase("ui.setChanges.loadChanges");
     loadChanges(store_, changes);
   }
+  // loadChanges() starts every row at Inherit. Mirror the decisions that
+  // survived the reconcile, or the view shows preserved excludes as included
+  // rows and hides preserved delete requests that the plan still executes.
+  syncDecisionsToStore();
+  if (decisions_.hasExplicit()) {
+    core::ScopedPerf phase("ui.setChanges.rebuildVisible");
+    store_.rebuild_visible();
+  }
   {
     core::ScopedPerf phase("ui.setChanges.modelReset");
     for (model::TableModel* model : models_) model->reset();
@@ -600,7 +608,8 @@ void ComparisonView::syncDecisionsToStore() {
   // values would otherwise keep the rows hidden.
   std::fill(store_.decisions.begin(), store_.decisions.end(), model::Inherit);
   store_.decision_log.clear();
-  if (decisions_.explicitItems().isEmpty()) return;
+  refreshModifiedCount();
+  if (!decisions_.hasExplicit()) return;
 
   // The old implementation compared every explicit path against every record,
   // which was O(paths * decisions) on half-million-row comparisons. Walk each
@@ -623,6 +632,67 @@ void ComparisonView::syncDecisionsToStore() {
         for (int child : children[id]) pending.push_back(child);
       }
     }
+  }
+}
+
+const std::vector<char>& ComparisonView::destinationOnlyBelow() {
+  const std::size_t count = store_.paths.size();
+  if (destinationOnlyGeneration_ == store_.structure_generation &&
+      destinationOnlyBelow_.size() == count) {
+    return destinationOnlyBelow_;
+  }
+  std::vector<char> hasBelow(count, 0);
+  std::vector<char> otherBelow(count, 0);
+  for (std::size_t i = 0; i < count; ++i) {
+    if (i < store_.synthetic.size() && store_.synthetic[i]) continue;
+    const bool destinationOnly =
+        i < store_.actions.size() && store_.actions[i] == model::DestOnly;
+    int parent = i < store_.parents.size() ? store_.parents[i] : -1;
+    while (parent >= 0) {
+      hasBelow[parent] = 1;
+      if (!destinationOnly) otherBelow[parent] = 1;
+      parent = parent < static_cast<int>(store_.parents.size()) ? store_.parents[parent] : -1;
+    }
+  }
+  destinationOnlyBelow_.assign(count, 0);
+  for (std::size_t i = 0; i < count; ++i) {
+    destinationOnlyBelow_[i] = static_cast<char>(hasBelow[i] && !otherBelow[i]);
+  }
+  destinationOnlyGeneration_ = store_.structure_generation;
+  return destinationOnlyBelow_;
+}
+
+void ComparisonView::refreshModifiedCount() {
+  // The Decisions* header counts explicit decisions that differ from what
+  // rsync proposed, like core::Decisions::modifiedCount(): a row's own
+  // default (Exclude for destination-only, else Include), or for a folder
+  // without its own row, Exclude when everything below it is
+  // destination-only. Resolving that through the loaded rows is O(decisions)
+  // per edit, so the header follows every decision as it does in qpy
+  // instead of only the next plan build.
+  int modified = 0;
+  if (decisions_.hasExplicit()) {
+    const std::vector<char>& onlyDestinationBelow = destinationOnlyBelow();
+    const auto items = decisions_.explicitItemsAsHash();
+    for (auto it = items.cbegin(); it != items.cend(); ++it) {
+      core::Decision fallback = core::Decision::Include;
+      const auto found = store_.path_to_id.find(it.key().toStdString());
+      if (found != store_.path_to_id.end()) {
+        const int id = found->second;
+        const bool synthetic =
+            id < static_cast<int>(store_.synthetic.size()) && store_.synthetic[id];
+        if (!synthetic) {
+          if (store_.actions[id] == model::DestOnly) fallback = core::Decision::Exclude;
+        } else if (onlyDestinationBelow[id]) {
+          fallback = core::Decision::Exclude;
+        }
+      }
+      if (it.value() != fallback) ++modified;
+    }
+  }
+  if (store_.modified_decisions != modified) {
+    store_.modified_decisions = modified;
+    refreshDecisionHeader();
   }
 }
 

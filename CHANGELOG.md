@@ -73,6 +73,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   from the previous comparison. A comparison now honours both settings,
   journals dropped decisions and conflicts, keeps the real excluded count and
   starts a fresh undo history, as in qpy.
+- Fixed: after a re-compare that kept earlier decisions, the lists showed
+  excluded rows as included and gave no sign of preserved delete requests,
+  while the plan and the sync still applied them. Loading a comparison now
+  mirrors the surviving decisions into the view. The Decisions* header follows
+  every decision, as in qpy, instead of updating only when a plan was built.
 
 ## 0.2.1 — 2026-11-27
 
