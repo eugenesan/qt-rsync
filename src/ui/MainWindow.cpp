@@ -1481,11 +1481,17 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
   writeClock.start();
   static const QRegularExpression timestampPrefix(
       QStringLiteral("^\\d{2}:\\d{2}:\\d{2}\\.\\d\\s"));
+  // HH:mm:ss plus tenths of a second. The "zz" format this used means
+  // different things across Qt releases (Qt 6.4 prints the milliseconds
+  // twice, "12:00:00.123123"), so the tenth is formatted explicitly.
+  const auto stamp = [] {
+    const QTime now = QTime::currentTime();
+    return now.toString(QStringLiteral("HH:mm:ss")) + QLatin1Char('.') +
+           QString::number(now.msec() / 100);
+  };
   const QString line = timestampPrefix.match(rawLine).hasMatch()
                            ? rawLine
-                           : QTime::currentTime().toString(
-                                 QStringLiteral("HH:mm:ss.zz")) +
-                                 QLatin1Char(' ') + rawLine;
+                           : stamp() + QLatin1Char(' ') + rawLine;
   QString colour = d_->journal->palette().color(QPalette::Text).name();
   // Shell commands are informational, even when their arguments happen to
   // contain a word like "error" or "failed" in a path or filter rule.

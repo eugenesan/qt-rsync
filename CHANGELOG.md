@@ -83,6 +83,9 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   uses; it now records a normal decision. Verify and Sync no longer start when
   the rebuilt plan selects nothing. Selecting a search result looks its row up
   directly instead of scanning every row.
+- Fixed: journal timestamps used the "zz" time format, which Qt releases
+  interpret differently (Qt 6.4 printed the milliseconds twice); the tenth of
+  a second is now formatted explicitly.
 
 ## 0.2.1 — 2026-11-27
 
