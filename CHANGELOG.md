@@ -199,6 +199,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - A record that arrives glued to a progress update (rsync prints deletions
   that way when the source is remote) is read correctly; it used to be dropped
   silently and then failed Compare with Invalid itemized code.
+- Fixed: in Visual mode the overview statistics skipped excluded rows, so
+  "Show only excluded" showed 0 items and 0 B under a tree that listed them.
+  Visual now counts whatever the list shows, excluded or not, and the
+  statistics add up the same per-item sizes as the tree (destination size for
+  deletions and destination-only items).
 
 ## 0.2.1 — 2026-11-27
 

@@ -301,8 +301,9 @@ void OverviewPane::updateStats(const model::DataStore& store) {
   core::ScopedPerf perf("ui.overviewStats");
   int count = 0, creates = 0, updates = 0, metadata = 0, deletes = 0, kept = 0;
   long long size = 0, deletedSize = 0;
-  // The same objects the tree counts: shown rows (collapsed folders do not
-  // matter) in Visual mode, what Synchronize will do in Sync mode.
+  // The same objects the tree counts: shown rows, excluded or not (collapsed
+  // folders do not matter), in Visual mode; what Synchronize will do in Sync
+  // mode.
   const int rows = static_cast<int>(store.paths.size());
   for (int id = 0; id < rows; ++id) {
     if (id < static_cast<int>(store.is_dir.size()) && store.is_dir[id]) continue;
@@ -311,15 +312,13 @@ void OverviewPane::updateStats(const model::DataStore& store) {
                      ? store.actions[id] : model::NoChange;
     if (syncMode_) {
       if (store.sync_class(id) != 1) continue;
-    } else {
-      if (id >= static_cast<int>(store.shown.size()) || !store.shown[id]) continue;
-      if (id < static_cast<int>(store.decisions.size()) &&
-          store.decisions[id] == model::Exclude) {
-        continue;
-      }
+    } else if (id >= static_cast<int>(store.shown.size()) || !store.shown[id]) {
+      // Visual ignores decisions: an excluded row the list shows is counted,
+      // so "Show only excluded" summarizes what is left out.
+      continue;
     }
     ++count;
-    if (id < static_cast<int>(store.sizes.size())) size += store.sizes[id];
+    size += store.object_size(id);  // the same size the tree adds up
     if (id < static_cast<int>(store.decisions.size()) &&
         store.decisions[id] == model::DeleteRequest) {
       action = model::Delete;

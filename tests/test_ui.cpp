@@ -275,6 +275,7 @@ class UiTest : public QObject {
   void comparisonHasTheFocusAfterCompare();
   void preservedDecisionsKeepTheirUndoSteps();
   void overviewVisualAndSyncModes();
+  void overviewVisualCountsExcludedRows();
   void reviewDialogRequiresVerificationWhenEnabled();
   void reviewDialogVerifyIsOptionalAndStoppable();
   void menuActionsShowTheirShortcuts();
@@ -4704,6 +4705,65 @@ void UiTest::overviewVisualAndSyncModes() {
   overview.build(store, model::OverviewModel::Visual);
   QCOMPARE(row(QStringLiteral("Total")).first, 1LL);  // b/z.txt
 
+}
+
+void UiTest::overviewVisualCountsExcludedRows() {
+  // Visual mode counts what the list shows, whatever its decision: with
+  // "Show only excluded" the overview and the stats summarize the excluded
+  // items instead of showing empty folders.
+  ui::ComparisonView view;
+  ui::ActionFilterBar bar;
+  view.setFilterBar(&bar);
+  QVector<core::Change> changes = fileChanges(
+      {QStringLiteral("a/x.txt"), QStringLiteral("a/sub/y.txt"), QStringLiteral("b/z.txt")});
+  changes[0].size = 100;
+  changes[1].size = 20;
+  changes[2].size = 3;
+  for (const QString& folder : {QStringLiteral("a"), QStringLiteral("a/sub")}) {
+    core::Change directory;
+    directory.path = folder;
+    directory.action = core::Action::Create;
+    directory.kind = core::Kind::Directory;
+    changes << directory;
+  }
+  view.setChanges(changes);
+  view.applyDecision(QStringLiteral("a"), static_cast<int>(core::Decision::Exclude));
+  QCheckBox* excluded = bar.findChild<QCheckBox*>(QStringLiteral("excluded-checkbox"));
+  QVERIFY(excluded != nullptr);
+  excluded->setChecked(true);
+  for (QCheckBox* box : bar.findChildren<QCheckBox*>()) {
+    const QString name = box->objectName();
+    if (name.endsWith(QLatin1String("-checkbox")) && name != QLatin1String("excluded-checkbox") &&
+        name != QLatin1String("overview-sync-checkbox") &&
+        name != QLatin1String("directories-checkbox")) {
+      box->setChecked(false);
+    }
+  }
+  auto& store = view.store();
+  QStringList listed;
+  for (int id : store.visible) listed << QString::fromStdString(store.paths[id]);
+  QCOMPARE(listed.size(), 5);  // root, a, a/x.txt, a/sub, a/sub/y.txt
+  ui::OverviewPane pane;
+  pane.rebuild(store);
+  auto* tree = pane.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  QAbstractItemModel* model = tree->model();
+  const QModelIndex total = model->index(0, 0);
+  QCOMPARE(model->data(total).toString(), QStringLiteral("Total"));
+  QCOMPARE(model->data(total.siblingAtColumn(3)).toString(), QStringLiteral("120 B"));
+  QStringList folders;
+  for (int r = 0; r < model->rowCount(total); ++r) {
+    const QModelIndex child = model->index(r, 0, total);
+    folders << model->data(child).toString() + QLatin1Char('=') +
+                   model->data(child.siblingAtColumn(3)).toString();
+  }
+  // "a" holds both files; the reported folder "a" itself is a 0 B object
+  // of the compared folder.
+  QCOMPARE(folders, (QStringList{QStringLiteral("a=120 B"), QStringLiteral("Files=0 B")}));
+  QString stats;
+  for (QLabel* label : pane.findChildren<QLabel*>()) stats += label->text() + QLatin1Char('|');
+  // The two files (folders are not counted here), the tree's 120 B.
+  QVERIFY2(stats.startsWith(QStringLiteral("2 item(s), 120 B|")), qPrintable(stats));
 }
 
 namespace {
