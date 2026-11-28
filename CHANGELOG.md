@@ -44,6 +44,9 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   to a rebuild only when a folder gains or loses its Files row. Applying
   destination metadata no longer counts as a decision change, so it no longer
   clears the verified state.
+- Rebuilding the visible rows computes folder totals, destination counts and
+  folded rows in single passes over the tree order instead of walking every
+  row's ancestor chain.
 
 ## 0.2.1 — 2026-11-27
 

@@ -139,6 +139,7 @@ struct DataStore {
   std::vector<char> stripe;
   mutable std::vector<int> cached_tree_order_;
   mutable bool tree_order_dirty_ = true;
+  mutable bool tree_order_is_preorder_ = false;
   mutable std::vector<std::vector<int>> cached_children_;
   mutable bool children_dirty_ = true;
   std::string root_source = "Source";
@@ -473,6 +474,23 @@ struct DataStore {
 
   void compute_destination_counts() {
     dest_items.assign(paths.size(), 0);
+    const std::vector<int>& order = tree_order();
+    if (tree_order_is_preorder_) {
+      // Children before parents: each row hands its subtree total to its
+      // parent. Same counts as adding every item to each ancestor.
+      for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const int i = *it;
+        const int parent = parents[i];
+        if (parent < 0) continue;
+        long long own = 0;
+        if (counts_as_item(i)) {
+          const int action = i < static_cast<int>(actions.size()) ? actions[i] : NoChange;
+          own = action == Create ? 0 : 1;
+        }
+        dest_items[parent] += dest_items[i] + own;
+      }
+      return;
+    }
     for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
       if (!counts_as_item(i)) continue;
       const int action = i < static_cast<int>(actions.size()) ? actions[i] : NoChange;
@@ -525,6 +543,26 @@ struct DataStore {
     // their aggregate counts.
     dir_items.assign(paths.size(), 0);
     dir_size.assign(paths.size(), 0);
+    const std::vector<int>& order = tree_order();
+    if (tree_order_is_preorder_) {
+      // Children before parents: each row hands its subtree totals to its
+      // parent. Same totals as adding every item to each ancestor.
+      for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const int i = *it;
+        const int parent = parents[i];
+        if (parent < 0) continue;
+        long long own_items = 0;
+        long long own_size = 0;
+        if (counts_as_item(i)) {
+          own_items = 1;
+          const bool dir_row = i < static_cast<int>(is_dir.size()) && is_dir[i];
+          own_size = dir_row ? 0 : (i < static_cast<int>(sizes.size()) ? sizes[i] : 0);
+        }
+        dir_items[parent] += dir_items[i] + own_items;
+        dir_size[parent] += dir_size[i] + own_size;
+      }
+      return;
+    }
     for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
       if (!counts_as_item(i)) continue;
       const bool dir_row = i < static_cast<int>(is_dir.size()) && is_dir[i];
@@ -682,7 +720,7 @@ struct DataStore {
     return false;
   }
 
-  std::vector<int> tree_order() const {
+  const std::vector<int>& tree_order() const {
     if (!tree_order_dirty_ && cached_tree_order_.size() == paths.size()) {
       return cached_tree_order_;
     }
@@ -742,8 +780,24 @@ struct DataStore {
         if (!seen[i]) order.push_back(i);
       }
     }
-    cached_tree_order_ = order;
+    cached_tree_order_ = std::move(order);
     tree_order_dirty_ = false;
+    // Every row follows its parent in a proper pre-order, which lets the
+    // aggregate and fold passes run once over the order instead of walking
+    // each row's ancestor chain.
+    tree_order_is_preorder_ = true;
+    std::vector<int> position(paths.size(), -1);
+    for (std::size_t k = 0; k < cached_tree_order_.size(); ++k) {
+      position[cached_tree_order_[k]] = static_cast<int>(k);
+    }
+    for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
+      const int parent = i < static_cast<int>(parents.size()) ? parents[i] : -1;
+      if (parent >= 0 && (parent >= static_cast<int>(paths.size()) ||
+                          position[parent] >= position[i])) {
+        tree_order_is_preorder_ = false;
+        break;
+      }
+    }
     return cached_tree_order_;
   }
 
@@ -751,8 +805,27 @@ struct DataStore {
     visible.clear();
     row_of_id.assign(paths.size(), -1);
     faded.assign(paths.size(), 0);
-    std::vector<int> order = tree_order();
+    const std::vector<int>& order = tree_order();
     std::vector<char> matched(paths.size(), 0);
+    // Rows below a collapsed folder, computed once in tree order instead of
+    // walking each row's ancestors.
+    std::vector<char> folded;
+    const bool any_collapsed =
+        std::find(collapsed.begin(), collapsed.end(), 1) != collapsed.end();
+    if (any_collapsed && tree_order_is_preorder_) {
+      folded.assign(paths.size(), 0);
+      for (int i : order) {
+        const int parent = parents[i];
+        if (parent >= 0) {
+          folded[i] = static_cast<char>(folded[parent] || collapsed[parent]);
+        }
+      }
+    }
+    const auto is_folded = [&](int i) {
+      if (!any_collapsed) return false;
+      if (!folded.empty()) return folded[i] != 0;
+      return folded_out(i);
+    };
 
     // Keep the ancestor directories of every row that passes the action
     // filters, even when the directory's own action is filtered out. This is
@@ -807,7 +880,7 @@ struct DataStore {
       }
       for (int i : order) {
         if (i != root_id && !keep[i]) continue;
-        if (folded_out(i)) continue;
+        if (is_folded(i)) continue;
         visible.push_back(i);
       }
       if (sort_column != 0) sort_visible(sort_column, sort_desc);
@@ -845,7 +918,7 @@ struct DataStore {
         path_ok = true;
       }
       if (!path_ok) continue;
-      if (folded_out(i)) continue;
+      if (is_folded(i)) continue;
       visible.push_back(i);
     }
 
