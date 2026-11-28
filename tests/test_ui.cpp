@@ -3152,7 +3152,8 @@ void UiTest::commandPreviewIsTemporaryJournalEntry() {
     if (button->text() == QStringLiteral("Compare")) compare = button;
   }
   QVERIFY(compare != nullptr);
-  QHoverEvent enter(QEvent::HoverEnter, QPointF(5, 5), QPointF());
+  // Scene and global position as the deprecated (pos, oldPos) overload set them.
+  QHoverEvent enter(QEvent::HoverEnter, QPointF(5, 5), QPointF(5, 5), QPointF());
   QApplication::sendEvent(compare, &enter);
   const QString text = journal->toPlainText();
   const QStringList lines = text.split('\n');
