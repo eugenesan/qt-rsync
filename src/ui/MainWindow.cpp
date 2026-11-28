@@ -1766,11 +1766,14 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
       QStringLiteral("Comparison view built in %1 s.")
           .arg(d_->viewClock.elapsed() / 1000.0, 0, 'f', 2));
 
-  // Build the plan from the parsed changes and current decisions.
+  // Build the plan summary from the parsed changes and current decisions.
+  // The item list and its signatures are only needed by Verify and Sync,
+  // which rebuild the full plan whenever the signatures are empty; building
+  // them here cost most of a second on a half-million-row comparison.
   core::ScopedPerf planPerf("compare.planBuild");
   QElapsedTimer planClock;
   planClock.start();
-  refreshPlan();
+  refreshPlan(true);
   appendJournalLine(
       QStringLiteral("Plan built in %1 s.")
           .arg(planClock.elapsed() / 1000.0, 0, 'f', 2));

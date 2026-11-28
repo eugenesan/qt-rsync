@@ -71,6 +71,7 @@ class CoreTest : public QObject {
   void planSummaryAndCounts();
   void destinationOnlyIsNotExecutableByDefault();
   void planFreshnessDetectsChanges();
+  void planSignaturesAreStable();
   void profileFingerprintIgnoresIdentity();
   void selectedDestinationOnlyBecomesDelete();
   void includedSizeCountsOnlyTransferredData();
@@ -430,6 +431,30 @@ void CoreTest::planFreshnessDetectsChanges() {
   const auto staleChanges = checkPlanFreshness(plan, testProfile(), changed);
   QVERIFY(!staleChanges.fresh);
   QVERIFY(staleChanges.reasons.contains("comparison decisions changed"));
+}
+
+void CoreTest::planSignaturesAreStable() {
+  // Reference values from zlib.crc32 and hashlib.sha256 over the documented
+  // byte layouts; the signatures must not change between releases.
+  const QVector<Change> changes{
+      makeChange("a.txt", Action::Create),
+      makeChange("dir/b/", Action::Delete, Kind::Directory),
+      makeChange("same.txt", Action::NoChange),
+  };
+  QCOMPARE(comparisonSignature(changes, {}), QStringLiteral("2:b1908a00"));
+  PlanItem first;
+  first.path = QStringLiteral("a.txt");
+  first.action = Action::Create;
+  first.kind = Kind::File;
+  first.included = true;
+  PlanItem second;
+  second.path = QStringLiteral("dir/b");
+  second.action = Action::Delete;
+  second.kind = Kind::Directory;
+  second.included = true;
+  second.syntheticDelete = true;
+  QCOMPARE(planItemsFingerprint({first, second}),
+           QStringLiteral("0bd2e87af30cd5e8e515fa2fe5d205c47b4493cf59847ade0dc64e544ff50f4e"));
 }
 
 void CoreTest::profileFingerprintIgnoresIdentity() {

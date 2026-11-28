@@ -21,6 +21,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   decisions in one pass over the comparison (530k items with 64 decisions:
   plan summary 2.6 s to 0.36 s, reconcile with inherited-conflict detection
   4.4 s to 0.64 s, a fresh reconcile 0.80 s to 0.26 s).
+- Compare builds only the plan summary; the item list and signatures are built
+  when Verify or Sync needs them, as they already were after a decision. The
+  plan signatures use a table-driven CRC-32 and incremental hashing with the
+  same values.
 
 ## 0.2.1 — 2026-11-27
 

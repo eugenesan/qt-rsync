@@ -5,6 +5,8 @@
 // Not part of CTest. Build with -DQT_RSYNC_BUILD_BENCH=ON and run:
 //   QT_QPA_PLATFORM=offscreen ./build/tests/bench_large [items]
 // The default is about 530k items (37k folders, 8-way, 5 levels deep).
+// QT_RSYNC_BENCH_CORE_ONLY=1 stops after the core-only phases;
+// QT_RSYNC_BENCH_PERF=1 also prints the ScopedPerf phase timings.
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -212,6 +214,7 @@ int main(int argc, char** argv) {
     decisions.reconcile(parsed.changes, true, true);
   });
   parsed = {};
+  if (qEnvironmentVariableIsSet("QT_RSYNC_BENCH_CORE_ONLY")) return 0;
 
   // End-to-end through the real window.
   const QByteArray oldPath = qgetenv("PATH");

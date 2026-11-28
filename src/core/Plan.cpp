@@ -2,6 +2,8 @@
 
 #include <QCryptographicHash>
 
+#include <array>
+
 namespace qt_rsync::core {
 namespace {
 
@@ -10,15 +12,53 @@ QString hashHex(const QByteArray& payload) {
       QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
 }
 
+// Standard reflected CRC-32 (polynomial 0xEDB88320), byte-at-a-time with a
+// table. Same values as the bit-at-a-time loop it replaces, about eight
+// times faster over the ~40 MB of keys a half-million-row comparison hashes.
 std::uint32_t crc32(const QByteArray& bytes) {
-  std::uint32_t crc = 0xFFFFFFFFu;
-  for (unsigned char byte : bytes) {
-    crc ^= byte;
-    for (int bit = 0; bit < 8; ++bit) {
-      crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+  static const auto table = [] {
+    std::array<std::uint32_t, 256> values{};
+    for (std::uint32_t index = 0; index < 256; ++index) {
+      std::uint32_t crc = index;
+      for (int bit = 0; bit < 8; ++bit) {
+        crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+      }
+      values[index] = crc;
     }
+    return values;
+  }();
+  std::uint32_t crc = 0xFFFFFFFFu;
+  for (const char character : bytes) {
+    crc = table[(crc ^ static_cast<unsigned char>(character)) & 0xFFu] ^ (crc >> 8);
   }
   return ~crc;
+}
+
+// Latin-1 spellings of actionName()/kindName() for byte payloads, without a
+// QString round trip per item.
+const char* actionBytes(Action action) {
+  switch (action) {
+    case Action::Create: return "create";
+    case Action::UpdateContent: return "update_content";
+    case Action::UpdateMetadata: return "update_metadata";
+    case Action::Delete: return "delete";
+    case Action::DestinationOnly: return "destination_only";
+    case Action::NoChange: return "no_change";
+    case Action::Message: return "message";
+  }
+  return "";
+}
+
+const char* kindBytes(Kind kind) {
+  switch (kind) {
+    case Kind::File: return "file";
+    case Kind::Directory: return "directory";
+    case Kind::Symlink: return "symlink";
+    case Kind::Device: return "device";
+    case Kind::Special: return "special";
+    case Kind::Unknown: return "unknown";
+  }
+  return "";
 }
 
 QString normalized(const QString& path) {
@@ -105,16 +145,24 @@ QVector<PlanItem> ExecutionPlan::includedItems() const {
 }
 
 QString planItemsFingerprint(const QVector<PlanItem>& items) {
-  QByteArray payload;
-  payload.reserve(static_cast<qsizetype>(items.size()) * 24);
+  // Feed the hash incrementally; the bytes are the same as the single
+  // concatenated payload this used to build.
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  QByteArray chunk;
+  chunk.reserve(1 << 16);
   for (const PlanItem& item : items) {
-    payload += item.path.toUtf8();
-    payload += actionName(item.action).toUtf8();
-    payload += kindName(item.kind).toUtf8();
-    payload += item.included ? "1" : "0";
-    if (item.syntheticDelete) payload += "D";
+    chunk += item.path.toUtf8();
+    chunk += actionBytes(item.action);
+    chunk += kindBytes(item.kind);
+    chunk += item.included ? '1' : '0';
+    if (item.syntheticDelete) chunk += 'D';
+    if (chunk.size() >= (1 << 16)) {
+      hash.addData(chunk);
+      chunk.clear();
+    }
   }
-  return hashHex(payload);
+  hash.addData(chunk);
+  return QString::fromLatin1(hash.result().toHex());
 }
 
 QString decisionSignature(const Decisions& decisions) {
@@ -133,14 +181,17 @@ QString comparisonSignature(const QVector<Change>& changes,
                             const QSet<QString>& extraPaths) {
   std::uint32_t accumulator = 0;
   int count = 0;
+  QByteArray key;
   for (const Change& change : changes) {
-    const QString path = normalized(change.path);
-    if (!Decisions::selectable(change) && !extraPaths.contains(path)) continue;
-    QByteArray key = path.toUtf8();
+    if (!Decisions::selectable(change) &&
+        (extraPaths.isEmpty() || !extraPaths.contains(normalized(change.path)))) {
+      continue;
+    }
+    key = normalized(change.path).toUtf8();
     key += '\0';
-    key += actionName(change.action).toUtf8();
+    key += actionBytes(change.action);
     key += '\0';
-    key += kindName(change.kind).toUtf8();
+    key += kindBytes(change.kind);
     key += '\0';
     accumulator ^= crc32(key);
     ++count;
