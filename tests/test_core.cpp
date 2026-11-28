@@ -1439,11 +1439,13 @@ void CoreTest::askpassEnvironmentRefusesWithoutHelperOrSession() {
   QVERIFY(dir.isValid());
   const auto helper = [&dir](const QString& name) {
     const QString path = dir.path() + QLatin1Char('/') + name;
+    // An unwritable helper would show up as "not found" in the checks.
     QFile file(path);
-    file.open(QIODevice::WriteOnly);
-    file.write("#!/bin/sh\n");
-    file.close();
-    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    if (file.open(QIODevice::WriteOnly)) {
+      file.write("#!/bin/sh\n");
+      file.close();
+      file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    }
     return path;
   };
   const auto environment = [](const QHash<QString, QString>& values) {

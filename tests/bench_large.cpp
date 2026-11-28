@@ -27,6 +27,7 @@
 #include <QThread>
 
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 
 #include "core/Decision.h"
@@ -71,8 +72,10 @@ Fixture writeFixture(const QString& dir, int wanted) {
 
   QFile compare(dir + QStringLiteral("/compare.txt"));
   QFile dest(dir + QStringLiteral("/dest.txt"));
-  compare.open(QIODevice::WriteOnly);
-  dest.open(QIODevice::WriteOnly);
+  if (!compare.open(QIODevice::WriteOnly) || !dest.open(QIODevice::WriteOnly)) {
+    std::fprintf(stderr, "cannot write the fixture in %s\n", qPrintable(dir));
+    std::exit(1);
+  }
   QByteArray out;
   QByteArray listing;
   out.reserve(64 << 20);
@@ -141,7 +144,10 @@ Fixture writeFixture(const QString& dir, int wanted) {
 
 void writeFakeRsync(const QString& dir) {
   QFile script(dir + QStringLiteral("/rsync"));
-  script.open(QIODevice::WriteOnly);
+  if (!script.open(QIODevice::WriteOnly)) {
+    std::fprintf(stderr, "cannot write the fake rsync in %s\n", qPrintable(dir));
+    std::exit(1);
+  }
   QTextStream(&script) << "#!/bin/sh\n"
                           "for a in \"$@\"; do\n"
                           "  if [ \"$a\" = --list-only ]; then exec cat '" << dir
@@ -196,7 +202,10 @@ int main(int argc, char** argv) {
 
   // Core-only phases, isolated from the UI.
   QFile compareFile(fixtureDir.path() + QStringLiteral("/compare.txt"));
-  compareFile.open(QIODevice::ReadOnly);
+  if (!compareFile.open(QIODevice::ReadOnly)) {
+    std::fprintf(stderr, "cannot read %s\n", qPrintable(compareFile.fileName()));
+    return 1;
+  }
   const QString compareText = QString::fromUtf8(compareFile.readAll());
   core::ParseResult parsed;
   timed("core.parseOutput", [&] { parsed = core::parseOutput(compareText, true); });
