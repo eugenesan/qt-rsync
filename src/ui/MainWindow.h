@@ -110,6 +110,8 @@ class MainWindow : public QMainWindow {
   void stepSearch(int direction);
   void applyActionColours();
   void updateVerificationVisibility();
+  void updateConflictUi();
+  void updateBackupStatus();
   void updateStateIcons();
   void applyLayoutMode(const QString& mode);
   void playCompletionSound(const QString& kind);
@@ -121,6 +123,7 @@ class MainWindow : public QMainWindow {
   // Sets the status and returns true when a spec must not start (see
   // ProcessSpec::error).
   bool refuseToStart(const core::ProcessSpec& spec);
+  void finishVerification(const core::PlanMismatch& mismatch, bool secondDryRun);
   static QString sessionLogTimestamp();
   // "Source: <path> does not exist." for each local endpoint that is
   // missing or not a directory; remote endpoints are not checked.

@@ -17,7 +17,8 @@ class SyncDialog : public QDialog {
   explicit SyncDialog(const core::SyncProfile& profile,
                       const core::ExecutionPlan& plan,
                       const QString& filterFilePath,
-                      QWidget* parent = nullptr);
+                      QWidget* parent = nullptr, bool verified = false,
+                      bool secondDryRun = false);
 
   [[nodiscard]] bool compareAfterSync() const;
 

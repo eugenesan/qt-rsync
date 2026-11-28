@@ -39,6 +39,11 @@ class ComparisonView : public QWidget {
                  bool detectInherited = false);
   void setShowUnchanged(bool show);
   void setStale(bool stale);
+  // Tint (and allow filtering to) the decisions that need review after a
+  // re-compare; on only with decisions/detect-inherited, as in qpy.
+  void setConflictsVisible(bool visible);
+  // Clears every decision that needs review; one undo step.
+  int acceptDefaultsForConflicts();
   void setActionColours(const QVector<QString>& colours);
   void setRootNames(const QString& source, const QString& destination,
                     bool sourceLocal = true, bool destinationLocal = true);
@@ -90,6 +95,7 @@ class ComparisonView : public QWidget {
 
  private:
   void syncDecisionsToStore();
+  void refreshConflictRows();
   void refreshModifiedCount();
   const std::vector<char>& destinationOnlyBelow();
   void onSortIndicatorChanged(int pane, int section, Qt::SortOrder order);

@@ -7,6 +7,7 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QKeyEvent>
+#include "ui/ActionFilterBar.h"
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QHoverEvent>
@@ -244,6 +245,13 @@ class UiTest : public QObject {
   void settingsDialogOpensOnASection();
   void sessionLogUsesLocalTimeWithOffset();
   void unmarkedActionColourStaysUnmarked();
+
+  // Ported from qpy (batch B)
+  void verificationReusesTheReviewedComparison();
+  void rsyncVerificationMismatchDoesNotBlockSync();
+  void syncDialogSaysWhatVerificationRan();
+  void conflictReviewFollowsTheDetectionSetting();
+  void backupStatusIsJournaledOnce();
 };
 
 void UiTest::initTestCase() {
@@ -548,7 +556,8 @@ void UiTest::verifyAndSyncKeepComparisonStale() {
 
   verify->click();
   QTest::qWait(100);
-  QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("Verification")), 5000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text() == QStringLiteral("Selected decisions verified."), 5000);
 
   QTimer::singleShot(100, [&]() {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
@@ -1148,7 +1157,9 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   {
     QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
     QVERIFY(settings.open(QIODevice::WriteOnly));
-    settings.write("[logging]\nrsync_output=true\n");
+    // The rsync check (a second dry run) is opt-in, as in qpy.
+    settings.write("[logging]\nrsync_output=true\n"
+                   "[verification]\nenabled=true\nrsync=true\n");
   }
   QFile file(dir.path() + QStringLiteral("/rsync"));
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
@@ -1179,7 +1190,7 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
       status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
   QMetaObject::invokeMethod(&window, "verifyPlan");
   QTRY_VERIFY_WITH_TIMEOUT(
-      status->text().startsWith(QStringLiteral("Verification matched")), 5000);
+      status->text() == QStringLiteral("Selected decisions verified."), 5000);
   QPlainTextEdit* journal = nullptr;
   for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
     if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
@@ -3994,6 +4005,212 @@ void UiTest::unmarkedActionColourStaysUnmarked() {
   }
   core::storage::Settings settings;
   QCOMPARE(settings.value(key, QStringLiteral("#default")).toString(), QString());
+}
+
+void UiTest::verificationReusesTheReviewedComparison() {
+  // By default Verify checks the plan against the reviewed comparison: a
+  // second dry run would re-scan the live tree.
+  QTemporaryDir log;
+  const QString calls = log.path() + QStringLiteral("/calls");
+  FakeRsync rsync(QByteArray("echo \"$*\" >> '") + calls.toUtf8() + "'\n"
+                  "case \"$*\" in\n"
+                  "  *--dry-run*) printf '%s\\n' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QTest::qWait(200);
+  const auto dryRuns = [&calls]() {
+    QFile file(calls);
+    if (!file.open(QIODevice::ReadOnly)) return -1;
+    return static_cast<int>(file.readAll().count("--dry-run"));
+  };
+  const int before = dryRuns();
+  QMetaObject::invokeMethod(&window, "verifyPlan");
+  QCOMPARE(status->text(), QStringLiteral("Selected decisions verified."));
+  QTest::qWait(200);
+  QCOMPARE(dryRuns(), before);
+  const QString journal = journalText(window);
+  QVERIFY(journal.contains(
+      QStringLiteral("Verification used the existing comparison; no second rsync run.")));
+  QVERIFY2(journal.contains(QStringLiteral(
+               "Decisions verified, selected: new 1, updated 0, metadata 0, "
+               "deleted 0; 1 item, 1 B")),
+           qPrintable(journal));
+  QAbstractButton* sync = buttonWithText(window, QStringLiteral("Synchronize"));
+  QVERIFY(sync != nullptr && sync->isEnabled());
+}
+
+void UiTest::rsyncVerificationMismatchDoesNotBlockSync() {
+  // With the opt-in rsync check, a live tree that changed between the two
+  // runs shows a bounded dialog; synchronization stays available.
+  QTemporaryDir dir;
+  QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
+  {
+    QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
+    QVERIFY(settings.open(QIODevice::WriteOnly));
+    settings.write("[verification]\nenabled=true\nrsync=true\n");
+  }
+  const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  const QString counter = dir.path() + QStringLiteral("/runs");
+  FakeRsync rsync(QByteArray("case \"$*\" in\n"
+                             "  *--dry-run*)\n"
+                             "    if [ -e '") + counter.toUtf8() + "' ]; then\n"
+                  "      printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|b.txt'\n"
+                  "    else\n"
+                  "      touch '" + counter.toUtf8() + "'\n"
+                  "      printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n"
+                  "    fi ;;\n"
+                  "esac\n");
+  {
+    ui::MainWindow window;
+    window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+    window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+    buttonWithText(window, QStringLiteral("Compare"))->click();
+    auto* status = window.findChild<QLineEdit*>("status-label");
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+    QTest::qWait(200);
+    QString message;
+    closeNextModal(&message);
+    QMetaObject::invokeMethod(&window, "verifyPlan");
+    QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 5000);
+    QVERIFY(message.contains(QStringLiteral("Synchronization is not blocked")));
+    QCOMPARE(status->text(),
+             QStringLiteral("Verification found a mismatch: 1 missing, 1 unexpected."));
+    const QString journal = journalText(window);
+    QVERIFY(journal.contains(QStringLiteral("Missing: a.txt (create, file)")));
+    QVERIFY(journal.contains(QStringLiteral("Unexpected: b.txt (create, file)")));
+    QVERIFY(journal.contains(QStringLiteral("rsync verification finished in")));
+    QAbstractButton* sync = buttonWithText(window, QStringLiteral("Synchronize"));
+    QVERIFY(sync != nullptr && sync->isEnabled());
+  }
+  qputenv("XDG_CONFIG_HOME", oldConfig);
+}
+
+void UiTest::syncDialogSaysWhatVerificationRan() {
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(QStringLiteral("/src/"));
+  profile.destination = core::parseEndpoint(QStringLiteral("/dst/"));
+  const core::ExecutionPlan plan = core::buildExecutionPlan(
+      profile, fileChanges({QStringLiteral("a.txt")}), core::Decisions());
+  const auto texts = [&](bool verified, bool secondDryRun) {
+    ui::SyncDialog dialog(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
+                          verified, secondDryRun);
+    return QStringList{
+        dialog.findChild<QLabel*>(QStringLiteral("confirmation-heading"))->text(),
+        dialog.findChild<QLabel*>(QStringLiteral("confirmation-details"))->text()};
+  };
+  QStringList unverified = texts(false, false);
+  QVERIFY(unverified[0].startsWith(QStringLiteral("Review selected synchronization")));
+  QVERIFY(unverified[1].startsWith(QStringLiteral("Confirming will launch")));
+  QStringList local = texts(true, false);
+  QVERIFY(local[0].startsWith(QStringLiteral("Review verified synchronization")));
+  QVERIFY(local[1].contains(QStringLiteral("verified against the reviewed comparison")));
+  QVERIFY(!local[1].contains(QStringLiteral("second dry run")));
+  QStringList dryRun = texts(true, true);
+  QVERIFY(dryRun[1].startsWith(
+      QStringLiteral("This confirmation is based on a verified second dry run.")));
+  // Command and rules share a splitter instead of fixed-height boxes.
+  ui::SyncDialog dialog(profile, plan, QStringLiteral("/tmp/rules"));
+  auto* splitter = dialog.findChild<QSplitter*>(QStringLiteral("confirmation-preview-splitter"));
+  QVERIFY(splitter != nullptr);
+  QCOMPARE(splitter->orientation(), Qt::Vertical);
+  QCOMPARE(splitter->count(), 2);
+}
+
+void UiTest::conflictReviewFollowsTheDetectionSetting() {
+  const auto conflictBox = [](QWidget& parent) -> QCheckBox* {
+    for (QCheckBox* box : parent.findChildren<QCheckBox*>()) {
+      if (box->accessibleName() == QLatin1String("Review changed decisions")) return box;
+    }
+    return nullptr;
+  };
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("decisions/detect-inherited"), false);
+  }
+  {
+    ui::MainWindow window;
+    window.show();
+    QVERIFY(conflictBox(window) != nullptr);
+    QVERIFY(!conflictBox(window)->isVisible());
+  }
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("decisions/detect-inherited"), true);
+  }
+  {
+    ui::MainWindow window;
+    window.show();
+    QVERIFY(conflictBox(window)->isVisible());
+  }
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("decisions/detect-inherited"), false);
+  }
+
+  // An include on an item that became destination-only needs review.
+  ui::ComparisonView view;
+  ui::ActionFilterBar bar;
+  view.setFilterBar(&bar);
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
+  view.applyDecision(QStringLiteral("a.txt"), static_cast<int>(core::Decision::Include));
+  QVector<core::Change> again = fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")});
+  again[0].action = core::Action::DestinationOnly;
+  view.setChanges(again, true, true);
+  QCOMPARE(view.decisions().conflicts().keys(), QStringList{QStringLiteral("a.txt")});
+  auto& store = view.store();
+  const int a = store.path_to_id.at("a.txt");
+  QVERIFY(store.conflict.at(a) != 0);
+  bar.setConflictsAvailable(true);
+  view.setConflictsVisible(true);
+  const int allRows = static_cast<int>(store.visible.size());
+  conflictBox(bar)->setChecked(true);
+  // Only the compared folder and the item that needs review are left.
+  QCOMPARE(static_cast<int>(store.visible.size()), 2);
+  QCOMPARE(store.paths[store.visible[1]], std::string("a.txt"));
+  QCOMPARE(view.acceptDefaultsForConflicts(), 1);
+  QVERIFY(view.decisions().conflicts().isEmpty());
+  QCOMPARE(store.conflict.at(a), char(0));
+  QCOMPARE(static_cast<int>(store.visible.size()), 1);
+  // Hiding the review controls switches the filter off.
+  bar.setConflictsAvailable(false);
+  view.setConflictsVisible(false);
+  QVERIFY(!conflictBox(bar)->isChecked());
+  QCOMPARE(static_cast<int>(store.visible.size()), allRows);
+}
+
+void UiTest::backupStatusIsJournaledOnce() {
+  QTemporaryDir dir;
+  const QString backup = dir.path() + QStringLiteral("/backup");
+  QVERIFY(QDir().mkpath(backup));
+  QFile old(backup + QStringLiteral("/old.txt"));
+  QVERIFY(old.open(QIODevice::WriteOnly));
+  old.close();
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  app::StartupOptions options;
+  options.backup = backup;
+  window.applyStartupOptions(options);
+  window.applyStartupOptions(options);
+  const QString journal = journalText(window);
+  QCOMPARE(journal.count(QStringLiteral("Backup directory is not empty; new backups may "
+                                        "replace older files")),
+           1);
+  // A nested backup is reported with its validation message.
+  options.backup = gDst + QStringLiteral("/backup");
+  window.applyStartupOptions(options);
+  QVERIFY2(journalText(window).contains(QStringLiteral(
+               "Backup is inside Destination. Backup directory does not exist yet")),
+           qPrintable(journalText(window)));
 }
 
 QTEST_MAIN(UiTest)

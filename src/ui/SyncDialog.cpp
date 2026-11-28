@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSplitter>
 #include <QVBoxLayout>
 
 #include "core/Command.h"
@@ -29,7 +30,8 @@ QString formatSize(std::int64_t bytes) {
 
 SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        const core::ExecutionPlan& plan,
-                       const QString& filterFilePath, QWidget* parent)
+                       const QString& filterFilePath, QWidget* parent,
+                       bool verified, bool secondDryRun)
     : QDialog(parent) {
   setWindowTitle(QStringLiteral("Confirm synchronization"));
   resize(720, 700);
@@ -37,9 +39,11 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
 
   const auto& summary = plan.summary;
   auto* heading = new QLabel(
-      QStringLiteral("Review selected synchronization (fingerprint: %1)")
-          .arg(plan.itemsFingerprint.left(12)),
+      QStringLiteral("Review %1 synchronization (fingerprint: %2)")
+          .arg(verified ? QStringLiteral("verified") : QStringLiteral("selected"),
+               plan.itemsFingerprint.left(12)),
       this);
+  heading->setObjectName(QStringLiteral("confirmation-heading"));
   heading->setStyleSheet(QStringLiteral("font-weight: bold;"));
   heading->setWordWrap(true);
   layout->addWidget(heading);
@@ -100,41 +104,66 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
 
   auto* commandLabel = new QLabel(QStringLiteral("rsync command"), this);
   commandLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
-  layout->addWidget(commandLabel);
+  // Command and rules share a vertical splitter: the command is short, the
+  // rules can be long and keep the free space.
+  auto* commandPanel = new QWidget(this);
+  auto* commandLayout = new QVBoxLayout(commandPanel);
+  commandLayout->setContentsMargins(0, 0, 0, 0);
+  commandLayout->addWidget(commandLabel);
   auto* command = new QPlainTextEdit(this);
   command->setReadOnly(true);
   command->setLineWrapMode(QPlainTextEdit::WidgetWidth);
   command->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
   command->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  command->setMaximumHeight(104);
   command->setPlainText(
       core::buildSyncSpec(profile, filterFilePath).argv().join(' '));
   command->setToolTip(command->toPlainText());
-  layout->addWidget(command);
+  commandLayout->addWidget(command);
 
   auto* rulesLabel = new QLabel(
       QStringLiteral("Decision rules (%1)")
           .arg(QFileInfo(filterFilePath).fileName()),
       this);
   rulesLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
-  layout->addWidget(rulesLabel);
+  auto* rulesPanel = new QWidget(this);
+  auto* rulesLayout = new QVBoxLayout(rulesPanel);
+  rulesLayout->setContentsMargins(0, 0, 0, 0);
+  rulesLayout->addWidget(rulesLabel);
   auto* rules = new QPlainTextEdit(this);
   rules->setReadOnly(true);
   rules->setLineWrapMode(QPlainTextEdit::WidgetWidth);
   rules->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  rules->setMaximumHeight(104);
   const QString ruleText = core::decisionFilterText(plan);
   rules->setPlainText(ruleText);
   rules->setToolTip(ruleText);
-  layout->addWidget(rules);
-  layout->addStretch(1);
+  rulesLayout->addWidget(rules);
+  auto* splitter = new QSplitter(Qt::Vertical, this);
+  splitter->setObjectName(QStringLiteral("confirmation-preview-splitter"));
+  splitter->setChildrenCollapsible(false);
+  splitter->setHandleWidth(6);
+  splitter->addWidget(commandPanel);
+  splitter->addWidget(rulesPanel);
+  splitter->setStretchFactor(0, 0);
+  splitter->setStretchFactor(1, 1);
+  splitter->setSizes({140, 300});
+  layout->addWidget(splitter, 1);
 
+  // Say what the verification was based on, only when one ran.
+  const QString verificationNote =
+      !verified ? QString()
+      : secondDryRun
+          ? QStringLiteral("This confirmation is based on a verified second dry run. ")
+          : QStringLiteral(
+                "This confirmation is based on decisions verified against the "
+                "reviewed comparison. ");
   auto* confirmation = new QLabel(
+      verificationNote +
       QStringLiteral(
           "Confirming will launch write-capable rsync for the reviewed Source "
           "and Destination. The private decision filter is created for this "
           "confirmation and removed after execution."),
       this);
+  confirmation->setObjectName(QStringLiteral("confirmation-details"));
   confirmation->setStyleSheet(QStringLiteral("font-weight: bold;"));
   confirmation->setWordWrap(true);
   layout->addWidget(confirmation);

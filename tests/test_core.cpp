@@ -117,6 +117,7 @@ class CoreTest : public QObject {
   void recordRulesFollowTheOutputContract();
   void askpassEnvironmentRefusesWithoutHelperOrSession();
   void profilesDirectoryIsCreated();
+  void backupDirectoryIsInspectedBeforeSync();
 };
 
 void CoreTest::changeProperties() {
@@ -1502,6 +1503,41 @@ void CoreTest::profilesDirectoryIsCreated() {
   QVERIFY(QFileInfo(directory).isDir());
   // Asking again keeps the same place and does not fail when it exists.
   QCOMPARE(paths::profilesDirectory(), directory);
+}
+
+void CoreTest::backupDirectoryIsInspectedBeforeSync() {
+  QTemporaryDir dir;
+  const auto profileWith = [](const QString& backup, bool remote = false) {
+    SyncProfile profile;
+    profile.source = parseEndpoint(QStringLiteral("/src/"));
+    profile.destination =
+        parseEndpoint(remote ? QStringLiteral("nas:/dst/") : QStringLiteral("/dst/"));
+    profile.backup.directory = backup;
+    return profile;
+  };
+  QCOMPARE(inspectBackupDirectory(profileWith(QString())).state,
+           BackupDirectoryState::Disabled);
+  // Missing is fine: rsync creates it.
+  BackupDirectoryStatus status =
+      inspectBackupDirectory(profileWith(dir.path() + QStringLiteral("/missing")));
+  QCOMPARE(status.state, BackupDirectoryState::Missing);
+  QVERIFY(status.message.contains(QStringLiteral("may be created by rsync")));
+  const QString empty = dir.path() + QStringLiteral("/empty");
+  QVERIFY(QDir().mkpath(empty));
+  QCOMPARE(inspectBackupDirectory(profileWith(empty)).state, BackupDirectoryState::Empty);
+  QFile old(empty + QStringLiteral("/.old.txt"));  // hidden files count too
+  QVERIFY(old.open(QIODevice::WriteOnly));
+  old.close();
+  status = inspectBackupDirectory(profileWith(empty));
+  QCOMPARE(status.state, BackupDirectoryState::NonEmpty);
+  QVERIFY(status.message.contains(QStringLiteral("may replace older files")));
+  // A file where the folder belongs is reported, not treated as a folder.
+  status = inspectBackupDirectory(profileWith(old.fileName()));
+  QCOMPARE(status.state, BackupDirectoryState::Unknown);
+  QCOMPARE(status.message, QStringLiteral("Backup path exists but is not a directory."));
+  // A remote Destination's backup folder is not probed.
+  QCOMPARE(inspectBackupDirectory(profileWith(QStringLiteral("/recovery"), true)).state,
+           BackupDirectoryState::UncheckedRemote);
 }
 
 QTEST_MAIN(CoreTest)

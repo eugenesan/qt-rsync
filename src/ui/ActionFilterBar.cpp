@@ -416,6 +416,8 @@ bool ActionFilterBar::showUnchanged() const { return unchanged_->isChecked(); }
 
 void ActionFilterBar::setConflictsAvailable(bool available) {
   conflicts_->setVisible(available);
+  // Hidden means off: a checked box nobody can see would keep filtering.
+  if (!available) conflicts_->setChecked(false);
 }
 
 }  // namespace qt_rsync::ui

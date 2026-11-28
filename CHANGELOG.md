@@ -141,6 +141,18 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   warning in the tool dialog; ISO timestamps with UTC offset in the session
   log; SettingsDialog::showSection; the profiles folder is created on first
   use; an unmarked action colour stays unmarked after reopening Settings.
+- Verify follows qpy: it checks the selected decisions against the reviewed
+  comparison, and runs a second rsync dry run only when both
+  verification/enabled and verification/rsync are on. A mismatch opens a
+  bounded dialog (details scroll, at most 50 journal lines) that says
+  synchronization is not blocked. The sync confirmation says whether and how
+  the plan was verified, and its command and rules share a splitter. With
+  decisions/detect-inherited on, the Review changed decisions filter works:
+  decisions that need review after a re-compare are tinted amber, the filter
+  shows only them, and the comparison menu can accept rsync's default for all
+  of them. The backup folder's state (missing, empty, not empty, not a folder,
+  remote) and backup validation problems are journaled once when the profile
+  or backup changes and before Sync.
 
 ## 0.2.1 — 2026-11-27
 

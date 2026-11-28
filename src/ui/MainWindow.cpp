@@ -297,6 +297,11 @@ class MainWindow::Private {
   bool cancelled = false;
   bool compareAfterSync = true;
   bool planDirty = false;
+  // The last successful verification ran a second rsync dry run (rather
+  // than checking the reviewed comparison); the sync dialog says which.
+  bool verifiedByDryRun = false;
+  // The last backup status journaled by updateBackupStatus().
+  QString lastBackupMessage;
   QTimer* settingsTimer = nullptr;
   QTimer* searchTimer = nullptr;
   QHash<QString, QVariant> pendingSettings;
@@ -690,6 +695,7 @@ MainWindow::MainWindow(QWidget* parent)
         d_->comparison->setExternalTools(d_->externalTools);
         applyActionColours();
         updateVerificationVisibility();
+        updateConflictUi();
       }
       return;
     }
@@ -820,6 +826,7 @@ MainWindow::MainWindow(QWidget* parent)
       d_->comparison->setExternalTools(d_->externalTools);
       applyActionColours();
       updateVerificationVisibility();
+      updateConflictUi();
     }
   });
   auto* layoutButton = new QToolButton(toolbarRow);
@@ -1533,6 +1540,7 @@ MainWindow::MainWindow(QWidget* parent)
   d_->comparison->setExternalTools(d_->externalTools);
   applyActionColours();
   updateVerificationVisibility();
+  updateConflictUi();
   updateStateIcons();
   restoreProfile();
   updateOpenButtonStates();
@@ -2560,6 +2568,27 @@ void MainWindow::verifyPlan() {
     setStatus(QStringLiteral("Nothing to verify: no item is selected."));
     return;
   }
+  if (d_->stale) {
+    setStatus(QStringLiteral(
+        "Verification blocked: the comparison is stale. Compare again."));
+    return;
+  }
+  // As in qpy, Verify checks the plan against the comparison the user
+  // reviewed. A second rsync dry run re-scans the live tree and reports
+  // unrelated changes (caches, browser profiles) as mismatches, so it runs
+  // only when both "verification/enabled" and "verification/rsync" are on.
+  core::storage::Settings settings;
+  const bool rsyncCheck =
+      settings.value(QStringLiteral("verification/enabled"), false).toBool() &&
+      settings.value(QStringLiteral("verification/rsync"), false).toBool();
+  if (!rsyncCheck) {
+    const core::PlanMismatch mismatch = core::comparePlanToChanges(
+        d_->plan, d_->changes, &d_->comparison->decisions());
+    appendJournalLine(QStringLiteral(
+        "Verification used the existing comparison; no second rsync run."));
+    finishVerification(mismatch, false);
+    return;
+  }
   // One rules file per operation; the previous one is no longer used.
   delete d_->filterFile;
   d_->filterFile = new QTemporaryFile(
@@ -2612,8 +2641,10 @@ void MainWindow::synchronize() {
   const core::ProcessSpec spec =
       core::buildSyncSpec(d_->profile, d_->filterFile->fileName());
   if (refuseToStart(spec)) return;
+  updateBackupStatus();
 
-  SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this);
+  SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
+                    d_->verified, d_->verifiedByDryRun);
   if (dialog.exec() != QDialog::Accepted) return;
   d_->compareAfterSync = dialog.compareAfterSync();
   setProcessEnvironment(spec, d_->operationProcess);
@@ -2732,23 +2763,77 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
                   .arg(parsed.error));
     return;
   }
-  const core::PlanMismatch mismatch = core::comparePlanToChanges(
-      d_->plan, parsed.changes, &d_->comparison->decisions());
+  // qpy compares the second run without decisions: the rules file already
+  // left excluded items out of that run.
+  finishVerification(core::comparePlanToChanges(d_->plan, parsed.changes), true);
+}
+
+void MainWindow::finishVerification(const core::PlanMismatch& mismatch,
+                                    bool secondDryRun) {
   d_->verified = mismatch.valid();
+  d_->verifiedByDryRun = d_->verified && secondDryRun;
   updateStateIcons();
   if (d_->verified) {
-    setStatus(QStringLiteral("Verification matched the plan."));
-  } else {
-    setStatus(QStringLiteral("Verification mismatch: %1 missing, %2 unexpected")
-                  .arg(mismatch.missing.size())
-                  .arg(mismatch.unexpected.size()));
-    for (const QString& line : mismatch.missing) {
-      appendJournalLine(QStringLiteral("missing: ") + line);
-    }
-    for (const QString& line : mismatch.unexpected) {
-      appendJournalLine(QStringLiteral("unexpected: ") + line);
-    }
+    const auto& summary = d_->plan.summary;
+    appendJournalLine(
+        QStringLiteral("Decisions verified, selected: new %1, updated %2, "
+                       "metadata %3, deleted %4; %5 %6, %7")
+            .arg(summary.creates)
+            .arg(summary.updates)
+            .arg(summary.metadata)
+            .arg(summary.deletions)
+            .arg(summary.included)
+            .arg(summary.included == 1 ? QStringLiteral("item") : QStringLiteral("items"))
+            .arg(model::qpy_format_size(summary.includedSize)));
+    setStatus(QStringLiteral("Selected decisions verified."));
+    return;
   }
+  // "path<US>action<US>kind" keys, shown as qpy does.
+  const auto describe = [](const QString& prefix, const QString& key) {
+    const QStringList parts = key.split(QChar('\x1f'));
+    return parts.size() == 3
+               ? QStringLiteral("%1: %2 (%3, %4)").arg(prefix, parts[0], parts[1], parts[2])
+               : prefix + QStringLiteral(": ") + key;
+  };
+  QStringList detail;
+  for (const QString& key : mismatch.missing) detail << describe(QStringLiteral("Missing"), key);
+  for (const QString& key : mismatch.unexpected) {
+    detail << describe(QStringLiteral("Unexpected"), key);
+  }
+  for (const QString& line : detail.mid(0, 50)) appendJournalLine(line);
+  if (detail.size() > 50) {
+    appendJournalLine(QStringLiteral("... further mismatches omitted from the journal"));
+  }
+  setStatus(QStringLiteral("Verification found a mismatch: %1 missing, %2 unexpected.")
+                .arg(mismatch.missing.size())
+                .arg(mismatch.unexpected.size()));
+  // A live tree can produce thousands of mismatches: the detail scrolls and
+  // the buttons stay reachable. Synchronization stays available.
+  QMessageBox box(this);
+  box.setIcon(QMessageBox::Warning);
+  box.setWindowTitle(QStringLiteral("Verification mismatch"));
+  box.setText(secondDryRun
+                  ? QStringLiteral(
+                        "The second rsync run saw a different set of changes than "
+                        "the comparison you reviewed. This is expected on a live "
+                        "directory that changes between the two runs. "
+                        "Synchronization is not blocked; review before continuing.")
+                  : QStringLiteral(
+                        "The selected decisions do not match the comparison you "
+                        "reviewed. Synchronization is not blocked; review before "
+                        "continuing."));
+  box.setInformativeText(
+      QStringLiteral("%1 missing, %2 unexpected item(s).")
+          .arg(mismatch.missing.size())
+          .arg(mismatch.unexpected.size()) +
+      (secondDryRun ? QStringLiteral(
+                          "\n\nRe-compare close to verification to reduce the "
+                          "difference, or disable the rsync check in Settings > "
+                          "Advanced if the live tree changes too often.")
+                    : QString()));
+  box.setDetailedText(detail.join(QLatin1Char('\n')));
+  box.setStandardButtons(QMessageBox::Ok);
+  box.exec();
 }
 
 void MainWindow::onOperationError(QProcess::ProcessError error) {
@@ -3243,6 +3328,35 @@ bool MainWindow::openTemporaryProfileCopy(const QString& original, QString name)
   return true;
 }
 
+void MainWindow::updateBackupStatus() {
+  // Journal what a sync would do to the backup folder (and any problem with
+  // it), once per distinct message, as qpy does. Disabled backups say
+  // nothing.
+  // The endpoints as shown: the profile's own are only updated by Compare.
+  core::SyncProfile shown = d_->profile;
+  if (core::endpointParseError(d_->destination->text()).isEmpty() &&
+      !d_->destination->text().trimmed().isEmpty()) {
+    shown.destination = core::parseEndpoint(d_->destination->text());
+  }
+  const core::BackupDirectoryStatus status = core::inspectBackupDirectory(shown);
+  if (status.state == core::BackupDirectoryState::Disabled) {
+    d_->lastBackupMessage.clear();
+    return;
+  }
+  QStringList parts;
+  for (const QString& message : core::validateProfile(shown)) {
+    if (!message.startsWith(QLatin1String("backup."))) continue;
+    QString text = message.section(QStringLiteral(": "), 1);
+    if (!text.isEmpty()) text[0] = text[0].toUpper();
+    parts << text + QLatin1Char('.');
+  }
+  parts << status.message;
+  const QString text = parts.join(QLatin1Char(' '));
+  if (text == d_->lastBackupMessage) return;
+  d_->lastBackupMessage = text;
+  appendJournalLine(text);
+}
+
 void MainWindow::syncProfileControls() {
   // The toolbar shows the profile's method and inventory choice. Loading a
   // profile used to leave both controls as they were, so a Mirror profile
@@ -3256,6 +3370,7 @@ void MainWindow::syncProfileControls() {
   const bool blocked = d_->inventoryAfter->blockSignals(true);
   d_->inventoryAfter->setChecked(d_->profile.inventoryAfterCompare);
   d_->inventoryAfter->blockSignals(blocked);
+  updateBackupStatus();
 }
 
 void MainWindow::restoreProfile() {
@@ -3612,6 +3727,15 @@ void MainWindow::updateStateIcons() {
   d_->filtersButton->setIcon(filters);
 }
 
+void MainWindow::updateConflictUi() {
+  // The review controls exist only for the opt-in inherited detection.
+  const bool enabled = core::storage::Settings()
+                           .value(QStringLiteral("decisions/detect-inherited"), false)
+                           .toBool();
+  d_->filterBar->setConflictsAvailable(enabled);
+  d_->comparison->setConflictsVisible(enabled);
+}
+
 void MainWindow::updateVerificationVisibility() {
   core::storage::Settings settings;
   const bool enabled =
@@ -3705,6 +3829,7 @@ void MainWindow::editProfileSection(const QString& section) {
       qMax(0, d_->mode->findData(static_cast<int>(d_->profile.transfer.mode))));
   d_->inventoryAfter->setChecked(d_->profile.inventoryAfterCompare);
   updateOpenButtonStates();
+  updateBackupStatus();
   if (d_->profile.filterText != previousFilters) {
     d_->stale = true;
     updateStateIcons();

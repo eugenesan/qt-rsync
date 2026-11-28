@@ -264,6 +264,7 @@ void ComparisonView::applyFilters() {
   store_.action_mask = (mask == 0x1F) ? 0 : (mask == 0 ? -2 : mask);
   store_.show_excluded = filterBar_->showExcluded();
   store_.filter_directories = filterBar_->filterDirectories();
+  store_.conflicts_only = store_.conflicts_visible && filterBar_->showConflicts();
   store_.dirs_only = false;
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
@@ -623,7 +624,47 @@ void ComparisonView::applyDecision(const QString& path, int decision) {
   emit undoAvailable(!decisionHistory_.isEmpty());
 }
 
+void ComparisonView::refreshConflictRows() {
+  // A handful of entries at most; a fresh decision on an item resolves its
+  // conflict (core::Decisions::set).
+  store_.conflict.assign(store_.paths.size(), 0);
+  const auto conflicts = decisions_.conflicts();
+  for (auto it = conflicts.cbegin(); it != conflicts.cend(); ++it) {
+    const auto found = store_.path_to_id.find(it.key().toStdString());
+    if (found != store_.path_to_id.end()) store_.conflict[found->second] = 1;
+  }
+}
+
+void ComparisonView::setConflictsVisible(bool visible) {
+  if (store_.conflicts_visible == visible) return;
+  store_.conflicts_visible = visible;
+  if (!visible && store_.conflicts_only) {
+    store_.conflicts_only = false;
+    store_.rebuild_visible();
+  }
+  for (model::TableModel* model : models_) model->reset();
+  emit viewChanged();
+}
+
+int ComparisonView::acceptDefaultsForConflicts() {
+  if (decisions_.conflicts().isEmpty()) return 0;
+  const std::vector<int> oldVisible = store_.visible;
+  decisionHistory_.append(decisions_.explicitItemsAsHash());
+  if (decisionHistory_.size() > 100) decisionHistory_.removeFirst();
+  const int count = decisions_.acceptDefaultsForConflicts();
+  syncDecisionsToStore();
+  store_.rebuild_visible();
+  for (model::TableModel* model : models_) model->reset();
+  restoreFocusAfterDecision(oldVisible, {});
+  redoHistory_.clear();
+  emit redoAvailable(false);
+  emit decisionChanged();
+  emit undoAvailable(true);
+  return count;
+}
+
 void ComparisonView::syncDecisionsToStore() {
+  refreshConflictRows();
   // Clear the mirrored decisions first: an undo removes entries, and stale
   // values would otherwise keep the rows hidden.
   std::fill(store_.decisions.begin(), store_.decisions.end(), model::Inherit);
@@ -1089,6 +1130,10 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
     auto* resetAll = menu.addAction(QStringLiteral("Reset All Decisions"),
                                     [this]() { resetAllDecisions(); });
     resetAll->setEnabled(decisions_.hasExplicit());
+    if (store_.conflicts_visible && !decisions_.conflicts().isEmpty()) {
+      menu.addAction(QStringLiteral("Accept rsync default for all changed decisions"),
+                     [this]() { acceptDefaultsForConflicts(); });
+    }
     menu.addSeparator();
   }
 

@@ -129,6 +129,12 @@ struct DataStore {
   bool show_excluded = false;
   bool show_unchanged = false;
   bool filter_directories = false;
+  // Decisions that need review after a re-compare (core::Decisions
+  // conflicts), per id. Tinted when conflicts_visible; conflicts_only keeps
+  // just those rows and the folders above them.
+  std::vector<char> conflict;
+  bool conflicts_visible = false;
+  bool conflicts_only = false;
   bool stale = false;
   int modified_decisions = 0;
   std::vector<char> faded;
@@ -870,6 +876,25 @@ struct DataStore {
     auto root_it = path_to_id.find(root_path());
     if (root_it != path_to_id.end()) root_id = root_it->second;
 
+    std::vector<char> conflict_keep;
+    if (conflicts_only) {
+      conflict_keep.assign(paths.size(), 0);
+      for (int i = 0; i < static_cast<int>(conflict.size()) &&
+                      i < static_cast<int>(paths.size());
+           ++i) {
+        if (!conflict[i]) continue;
+        conflict_keep[i] = 1;
+        int parent = parents[i];
+        while (parent >= 0 && !conflict_keep[parent]) {
+          conflict_keep[parent] = 1;
+          parent = parents[parent];
+        }
+      }
+    }
+    const auto conflict_hidden = [&](int i) {
+      return conflicts_only && !conflict_keep[i];
+    };
+
     // Only-excluded fast path: keep excluded rows and their ancestors.
     if (action_mask == -1 && show_excluded) {
       std::vector<char> keep(paths.size(), 0);
@@ -883,7 +908,7 @@ struct DataStore {
         }
       }
       for (int i : order) {
-        if (i != root_id && !keep[i]) continue;
+        if (i != root_id && (!keep[i] || conflict_hidden(i))) continue;
         if (is_folded(i)) continue;
         visible.push_back(i);
       }
@@ -904,6 +929,7 @@ struct DataStore {
         continue;
       }
       if (!show_excluded && decisions[i] == Exclude) continue;
+      if (conflict_hidden(i)) continue;
       bool path_ok = matches(i);
       if (!dirs_only && !show_unchanged && i < static_cast<int>(is_dir.size()) &&
           is_dir[i] && i < static_cast<int>(actions.size()) &&
@@ -963,7 +989,7 @@ struct DataStore {
     bool now_hidden = decision == Exclude;
     decisions[path_id] = decision;
     if (was_hidden == now_hidden) return false;
-    if (sort_column != 0 || !pattern.empty()) return false;
+    if (sort_column != 0 || !pattern.empty() || conflicts_only) return false;
     int row = row_of_id[path_id];
     if (now_hidden) {
       if (row < 0) return false;

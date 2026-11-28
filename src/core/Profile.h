@@ -80,4 +80,16 @@ Endpoint parseEndpoint(const QString& text);
 QString endpointParseError(const QString& text);
 QStringList validateProfile(const SyncProfile& profile);
 
+// What is at the backup directory before a sync, as in qpy's
+// inspect_backup_directory(): a remote Destination is not probed, a missing
+// folder is fine (rsync creates it), a non-empty one may have older files
+// replaced.
+enum class BackupDirectoryState { Disabled, Missing, Empty, NonEmpty, UncheckedRemote, Unknown };
+struct BackupDirectoryStatus {
+  BackupDirectoryState state = BackupDirectoryState::Disabled;
+  QString directory;
+  QString message;
+};
+BackupDirectoryStatus inspectBackupDirectory(const SyncProfile& profile);
+
 }  // namespace qt_rsync::core

@@ -105,6 +105,11 @@ void NativeDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option
   const bool striped = !selected && row < static_cast<int>(store_->stripe.size()) &&
                        store_->stripe[row] != 0;
   paintBackground(painter, option, striped);
+  // A decision that needs review after a re-compare: amber, as in qpy.
+  if (!selected && store_->conflicts_visible &&
+      id < static_cast<int>(store_->conflict.size()) && store_->conflict[id]) {
+    painter->fillRect(option.rect, QColor(180, 83, 9, 34));
+  }
 
   QColor colour = textColor(opt, id);
   if (!colour.isValid()) colour = opt.palette.color(QPalette::Text);

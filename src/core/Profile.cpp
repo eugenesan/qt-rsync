@@ -2,6 +2,8 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
+#include <QFileInfo>
 #include <QRegularExpression>
 
 namespace qt_rsync::core {
@@ -119,6 +121,44 @@ QStringList validateProfile(const SyncProfile& profile) {
     }
   }
   return messages;
+}
+
+BackupDirectoryStatus inspectBackupDirectory(const SyncProfile& profile) {
+  if (!profile.backup.enabled()) {
+    return {BackupDirectoryState::Disabled, {}, QStringLiteral("Backups are disabled.")};
+  }
+  QString directory = profile.backup.directory.trimmed();
+  if (profile.destination.kind == EndpointKind::Ssh) {
+    return {BackupDirectoryState::UncheckedRemote, directory,
+            QStringLiteral("Remote backup directory contents were not checked.")};
+  }
+  if (directory.startsWith(QLatin1String("~/"))) {
+    directory = QDir::homePath() + directory.mid(1);
+  }
+  const QFileInfo info(directory);
+  if (!info.exists()) {
+    return {BackupDirectoryState::Missing, directory,
+            QStringLiteral(
+                "Backup directory does not exist yet and may be created by rsync.")};
+  }
+  if (!info.isDir()) {
+    return {BackupDirectoryState::Unknown, directory,
+            QStringLiteral("Backup path exists but is not a directory.")};
+  }
+  if (!info.isReadable()) {
+    return {BackupDirectoryState::Unknown, directory,
+            QStringLiteral("Backup directory contents could not be checked: "
+                           "permission denied")};
+  }
+  QDirIterator entries(directory, QDir::AllEntries | QDir::Hidden | QDir::System |
+                                      QDir::NoDotAndDotDot);
+  if (entries.hasNext()) {
+    return {BackupDirectoryState::NonEmpty, directory,
+            QStringLiteral("Backup directory is not empty; new backups may replace "
+                           "older files with the same relative paths.")};
+  }
+  return {BackupDirectoryState::Empty, directory,
+          QStringLiteral("Backup directory is empty.")};
 }
 
 QString normalizePosixPath(const QString& value) {
