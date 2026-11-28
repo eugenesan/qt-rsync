@@ -279,6 +279,16 @@ QString cleanQtNoise(const QString& text) {
       QStringLiteral("QLocalSocket::PeerClosedError"),
       QStringLiteral("Connection::send() called with connection not inited"),
   };
+  // Almost every chunk of rsync output is noise-free; return it untouched
+  // instead of splitting and re-joining hundreds of thousands of lines.
+  bool any = false;
+  for (const QString& pattern : benign) {
+    if (text.contains(pattern)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return text;
   QStringList kept;
   for (const QString& line : text.split('\n')) {
     bool keep = true;

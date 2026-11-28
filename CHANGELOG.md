@@ -25,6 +25,14 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   when Verify or Sync needs them, as they already were after a decision. The
   plan signatures use a table-driven CRC-32 and incremental hashing with the
   same values.
+- Fixed: file names with multi-byte UTF-8 characters could be corrupted when
+  the character straddled two reads of rsync's output, which also produced
+  phantom parent folders (35 of them in the 530k-item benchmark). The compare
+  output is now kept as raw bytes and decoded once.
+- The compare output is counted on raw bytes while rsync runs and parsed
+  through string views without a per-line string list; itemized codes and
+  times are shared between rows (parse 0.68 s to 0.50 s, compare end to end
+  7.2 s to 5.5 s on 530k items).
 
 ## 0.2.1 — 2026-11-27
 

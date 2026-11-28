@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArrayView>
 #include <QRegularExpression>
 #include <QString>
 
@@ -35,6 +36,9 @@ QString describeItemized(const QString& code);
 // Cheap structural check used for live progress counting. Accepts exactly the
 // lines parseRecord() would turn into a change, without building a Change.
 bool looksLikeItemizedRecord(const QString& rawLine);
+// The same check on raw output bytes, so a stream can be counted before it
+// is decoded (the separator and itemized codes are ASCII).
+bool looksLikeItemizedRecord(QByteArrayView rawLine);
 QVector<Change> parseInventory(const QString& text);
 
 }  // namespace qt_rsync::core

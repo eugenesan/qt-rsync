@@ -280,8 +280,11 @@ class MainWindow::Private {
   bool syncing = false;
   bool verifying = false;
   QString operationOutput;
-  QString compareOutput;
-  QString compareLineBuffer;
+  // Raw compare stdout. It is decoded once when rsync finishes: decoding
+  // each pipe chunk separately broke multi-byte UTF-8 names that straddled
+  // a chunk boundary. compareScanned marks where the live count stopped.
+  QByteArray compareBytes;
+  qsizetype compareScanned = 0;
   int compareItemsFound = 0;
   int compareItemsReported = 0;
   int lastSyncPercent = -1;
@@ -1181,19 +1184,24 @@ MainWindow::MainWindow(QWidget* parent)
 
   // Compare stdout: count itemized records here; parse them in onCompareFinished().
   connect(d_->compareProcess, &QProcess::readyReadStandardOutput, this, [this]() {
-    const QString text = core::cleanQtNoise(
-        QString::fromLocal8Bit(d_->compareProcess->readAllStandardOutput()));
-    if (text.isEmpty()) return;
-    d_->compareOutput += text;
-    d_->compareLineBuffer += text;
-    const QStringList parts =
-        d_->compareLineBuffer.split(QRegularExpression(QStringLiteral("[\r\n]+")));
-    d_->compareLineBuffer = parts.isEmpty() ? QString() : parts.last();
-    for (int index = 0; index + 1 < parts.size(); ++index) {
-      const QString line = parts.at(index).trimmed();
-      if (line.isEmpty() || !core::looksLikeItemizedRecord(line)) continue;
-      ++d_->compareItemsFound;
+    const QByteArray chunk = d_->compareProcess->readAllStandardOutput();
+    if (chunk.isEmpty()) return;
+    d_->compareBytes += chunk;
+    // Count records on complete lines only; a partial last line waits for
+    // the next chunk. The check works on bytes, so nothing is decoded here.
+    const char* data = d_->compareBytes.constData();
+    const qsizetype size = d_->compareBytes.size();
+    qsizetype start = d_->compareScanned;
+    for (qsizetype index = start; index < size; ++index) {
+      const char character = data[index];
+      if (character != '\n' && character != '\r') continue;
+      if (index > start &&
+          core::looksLikeItemizedRecord(QByteArrayView(data + start, index - start))) {
+        ++d_->compareItemsFound;
+      }
+      start = index + 1;
     }
+    d_->compareScanned = start;
     const bool batchReady =
         d_->compareItemsFound - d_->compareItemsReported >= kCompareProgressBatch;
     const bool timeReady = d_->compareProgressClock.elapsed() >= 250;
@@ -1674,8 +1682,8 @@ void MainWindow::startCompare() {
   d_->stateLabel->setText(QStringLiteral("State:"));
   d_->stateLabel->setStyleSheet(QString());
   setStatus(QStringLiteral("Comparing..."));
-  d_->compareOutput.clear();
-  d_->compareLineBuffer.clear();
+  d_->compareBytes.clear();
+  d_->compareScanned = 0;
   d_->compareItemsFound = 0;
   d_->compareItemsReported = 0;
   d_->lastSyncPercent = -1;
@@ -1697,11 +1705,11 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
     setStatus(QStringLiteral("Comparison cancelled"));
     return;
   }
-  QByteArray output = d_->compareOutput.toUtf8();
+  QByteArray output = std::move(d_->compareBytes);
   output.append(d_->compareProcess->readAllStandardOutput());
   const QString stderr = QString::fromLocal8Bit(d_->compareProcess->readAllStandardError());
-  d_->compareOutput.clear();
-  d_->compareLineBuffer.clear();
+  d_->compareBytes = QByteArray();
+  d_->compareScanned = 0;
   d_->progress->setRange(0, 100);
   d_->progress->hide();
   if (status != QProcess::NormalExit || exitCode != 0) {
@@ -1736,8 +1744,10 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   core::ScopedPerf parsePerf("compare.cpuPhase");
   QElapsedTimer parseClock;
   parseClock.start();
-  const core::ParseResult parsed = core::parseOutput(
-      QString::fromUtf8(output), d_->profile.transfer.mirrorEnabled());
+  const QString outputText = core::cleanQtNoise(QString::fromLocal8Bit(output));
+  output = QByteArray();
+  const core::ParseResult parsed =
+      core::parseOutput(outputText, d_->profile.transfer.mirrorEnabled());
   const double parseSeconds = parseClock.elapsed() / 1000.0;
   // The parse line is prepared above and filled in here so its journal
   // position still matches qpy's log.

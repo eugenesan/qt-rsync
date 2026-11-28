@@ -72,6 +72,7 @@ class CoreTest : public QObject {
   void destinationOnlyIsNotExecutableByDefault();
   void planFreshnessDetectsChanges();
   void planSignaturesAreStable();
+  void liveCountAgreesWithParserOnBytes();
   void profileFingerprintIgnoresIdentity();
   void selectedDestinationOnlyBecomesDelete();
   void includedSizeCountsOnlyTransferredData();
@@ -455,6 +456,27 @@ void CoreTest::planSignaturesAreStable() {
   second.syntheticDelete = true;
   QCOMPARE(planItemsFingerprint({first, second}),
            QStringLiteral("0bd2e87af30cd5e8e515fa2fe5d205c47b4493cf59847ade0dc64e544ff50f4e"));
+}
+
+void CoreTest::liveCountAgreesWithParserOnBytes() {
+  // The compare counter checks raw bytes before decoding; it must accept
+  // exactly the lines the parser turns into changes.
+  const QStringList lines{
+      QStringLiteral(">f+++++++++|qpy-rsync|5|qpy-rsync|t|qpy-rsync|a.txt"),
+      QStringLiteral("  *deleting  |qpy-rsync|0|qpy-rsync||qpy-rsync|old/  "),
+      QStringLiteral(".d..t......|qpy-rsync|0|qpy-rsync||qpy-rsync|./"),
+      QStringLiteral(">f+++++++++|qpy-rsync|5|qpy-rsync|a.txt"),
+      QStringLiteral(">f++|qpy-rsync|5|qpy-rsync|t|qpy-rsync|a.txt"),
+      QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a|qpy-rsync|b"),
+      QStringLiteral("sent 1 bytes  received 2 bytes"),
+      QStringLiteral(""),
+  };
+  for (const QString& line : lines) {
+    const QByteArray bytes = line.toUtf8();
+    QCOMPARE(looksLikeItemizedRecord(QByteArrayView(bytes)),
+             parseRecord(line).has_value());
+    QCOMPARE(looksLikeItemizedRecord(line), parseRecord(line).has_value());
+  }
 }
 
 void CoreTest::profileFingerprintIgnoresIdentity() {

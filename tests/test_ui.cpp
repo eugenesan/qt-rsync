@@ -66,6 +66,7 @@ class UiTest : public QObject {
  private slots:
   void initTestCase();
   void compareRendersFakeRsyncOutput();
+  void compareKeepsNamesSplitAcrossReads();
   void spaceExcludesEverySelectedItem();
   void spaceOnSelectionIsOneDecisionStep();
   void settingsDialogPersistsDiagnostics();
@@ -197,6 +198,41 @@ void UiTest::compareRendersFakeRsyncOutput() {
   QVERIFY(progress->isHidden());
   mode->setCurrentIndex(1);  // Mirror
   QVERIFY(status->text().contains(QStringLiteral("Stale comparison")));
+  qputenv("PATH", oldPath);
+}
+
+void UiTest::compareKeepsNamesSplitAcrossReads() {
+  // rsync's output reaches the window in arbitrary pipe chunks. A two-byte
+  // UTF-8 character split between two reads must still decode as one
+  // character, and the live count must see the record once.
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "for a in \"$@\"; do [ \"$a\" = --list-only ] && exit 0; done\n"
+             "printf '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|caf\\303'\n"
+             "sleep 0.4\n"
+             "printf '\\251.txt\\n'\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) button->click();
+  }
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QVERIFY(status->text().contains(QStringLiteral("1 changed item(s)")));
+  auto* comparison = window.findChild<ui::ComparisonView*>();
+  QVERIFY(comparison != nullptr);
+  const std::string expected = QStringLiteral("café.txt").toStdString();
+  QVERIFY(comparison->store().path_to_id.count(expected) == 1);
   qputenv("PATH", oldPath);
 }
 
