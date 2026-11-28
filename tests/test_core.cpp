@@ -34,8 +34,10 @@ Change makeChange(const QString& path, Action action,
 
 class CoreTest : public QObject {
   Q_OBJECT
+  std::unique_ptr<QTemporaryDir> sandbox_;
 
  private slots:
+  void initTestCase();
   void rsyncProgressDerivedFromCounters();
   void externalToolPlaceholders();
   void liveRecordCheckMatchesParser();
@@ -163,6 +165,16 @@ void CoreTest::summaryCountsIncludedExcludedAndDestructive() {
   QCOMPARE(summary.excluded, 1);
   QCOMPARE(summary.destructive, 1);
   QCOMPARE(summary.modified, 1);
+}
+
+void CoreTest::initTestCase() {
+  // Settings, profiles and locks go to a private directory, never to the
+  // user's configuration.
+  sandbox_ = std::make_unique<QTemporaryDir>();
+  QVERIFY(sandbox_->isValid());
+  qputenv("XDG_CONFIG_HOME", (sandbox_->path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (sandbox_->path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (sandbox_->path() + QStringLiteral("/cache")).toUtf8());
 }
 
 void CoreTest::nearestDecisionWinsWithManyDecisions() {

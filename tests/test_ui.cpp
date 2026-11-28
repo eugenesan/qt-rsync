@@ -61,8 +61,31 @@
 
 using namespace qt_rsync;
 
+namespace {
+
+// The offscreen platform plugin reports window-system features it does not
+// have whenever a test shows a window or a menu. They say nothing about the
+// application; drop exactly those and pass every other message to QtTest.
+QtMessageHandler previousMessageHandler = nullptr;
+
+void filterPlatformNoise(QtMsgType type, const QMessageLogContext& context,
+                         const QString& message) {
+  static const QStringList offscreenNotices{
+      QStringLiteral("This plugin does not support propagateSizeHints()"),
+      QStringLiteral("This plugin does not support raise()"),
+      QStringLiteral("This plugin does not support grabbing the keyboard"),
+      QStringLiteral("This plugin does not support grabbing the mouse"),
+      QStringLiteral("This plugin does not support setParent!"),
+  };
+  if (type == QtWarningMsg && offscreenNotices.contains(message)) return;
+  if (previousMessageHandler != nullptr) previousMessageHandler(type, context, message);
+}
+
+}  // namespace
+
 class UiTest : public QObject {
   Q_OBJECT
+  std::unique_ptr<QTemporaryDir> sandbox_;
 
  private slots:
   void initTestCase();
@@ -157,6 +180,15 @@ class UiTest : public QObject {
 };
 
 void UiTest::initTestCase() {
+  previousMessageHandler = qInstallMessageHandler(filterPlatformNoise);
+  // Run the whole suite against a private configuration, state and cache.
+  // Otherwise the window restores (and locks, and logs into) the user's
+  // current profile, and a test's outcome depends on that profile.
+  sandbox_ = std::make_unique<QTemporaryDir>();
+  QVERIFY(sandbox_->isValid());
+  qputenv("XDG_CONFIG_HOME", (sandbox_->path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (sandbox_->path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (sandbox_->path() + QStringLiteral("/cache")).toUtf8());
   qt_rsync::app::installTooltipStyle(*qApp);
   QCOMPARE(qApp->style()->styleHint(QStyle::SH_ToolTip_WakeUpDelay), 250);
   QCOMPARE(qApp->style()->styleHint(QStyle::SH_ToolTip_FallAsleepDelay), 0);
@@ -208,7 +240,9 @@ void UiTest::compareRendersFakeRsyncOutput() {
   auto* progress = window.findChild<QProgressBar*>();
   QVERIFY(progress != nullptr);
   QVERIFY(progress->isHidden());
-  mode->setCurrentIndex(1);  // Mirror
+  // Any other method makes the comparison stale; do not assume which one
+  // the window started with.
+  mode->setCurrentIndex((mode->currentIndex() + 1) % mode->count());
   QVERIFY(status->text().contains(QStringLiteral("Stale comparison")));
   qputenv("PATH", oldPath);
 }
@@ -780,7 +814,6 @@ void UiTest::realMirrorSyncDeletesDestinationOnlyFiles() {
     }
   });
   sync->click();
-  qDebug() << "EXCL SYNC STATUS" << status->text();
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().contains(QStringLiteral("Synchronization complete")), 15000);
 

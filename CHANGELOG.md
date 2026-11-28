@@ -125,6 +125,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   normal load from both the startup prompt and Load...; the Load... copy used
   to keep the previous profile's locations, toolbar and log. Loading a profile
   with other locations marks a shown comparison stale.
+- Tests run against a private configuration, state and cache directory: the UI
+  suite used to restore, lock and log into the user's current profile, and
+  compareRendersFakeRsyncOutput failed when that profile used Mirror. The
+  offscreen plugin's window-system notices and a leftover debug print no
+  longer clutter the test output.
 
 ## 0.2.1 — 2026-11-27
 
