@@ -123,109 +123,74 @@ QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests -functions
 - `QPY_RSYNC_PERF_LOG` is qpy-only; Qt writes timings to session log/stderr.
 - Recent profiles ordered by mtime in Qt, by access time in qpy.
 
-### Genuine unported behaviour (each needs qpy source context)
+### Formerly unported behaviour (all 16 resolved)
 
-Ordered roughly by user impact. Qt file names are where the change belongs.
+Ported, with QtTest cases, in the three "port ... qpy behaviours" commits
+and the inventory-settings commit. Where Qt deliberately differs from qpy:
 
-1. **Backup directory inspection** — qpy `services/backup_inspection.py`
-   (`inspect_backup_directory`) + `test_backup_inspection.py` (5 cases):
-   tri-state `nonempty` (disabled/missing/empty/non-empty/file-instead-of-dir/
-   remote unchecked), status message with "may replace older files", warning
-   logged once without the status prefix. Qt: new `src/core/BackupInspection.*`
-   + `MainWindow.cpp` status update + QtTest in core/UI.
-2. **Diff tool resolution** — qpy `services/diff_tool_service.py`
-   (`resolve_diff_tool`, `_git_config`, `_SUPPORTED_TOOLS`) +
-   `test_diff_tool_service.py`: honour `diff.guitool`, `diff.tool`,
-   `difftool.<name>.path`, then meld/kdiff3/kompare/vimdiff, with actionable
-   errors. Qt: `MainWindow.cpp::openDiff` + core helper + test.
-3. **Inventory advanced flags** — qpy `backend/inventory.py`
-   (`gather_inventory(two_pass=...)`, `gather_source_paths`) +
-   `test_inventory.py`/`test_inventory_service.py`: `advanced/dest_metadata_two_pass`
-   and `advanced/inventory_preload` change listing strategy and caching. Qt's
-   SettingsDialog exposes both keys but `MainWindow.cpp` never reads them —
-   wire into `startDestinationInventory()` / `startInventory()`.
-4. **Strict rsync parse contract** — qpy `backend/rsync_parser.py`
-   (`parseRecord`, `RsyncParseError`) + `test_rsync_parser.py` (bad size, broken
-   11-char itemized code, separator token in filename are fatal; deletion
-   placeholder size/time suppressed; transfer marker wins over timestamp-only
-   metadata). Qt `src/core/Parser.cpp` currently drops bad rows — add
-   differential cases.
-5. **Verification gating** — qpy `main_window.py::_validate_selected_plan` +
-   `services/plan_validation_service.py` + `test_execution_gate.py`: by default
-   reuse the reviewed comparison; a second rsync runs only when *both*
-   `verification/enabled` and `verification/rsync` are set; mismatch appears in
-   a scrollable dialog that explicitly says sync is not blocked. Qt
-   `MainWindow.cpp::verifyPlan/onOperationFinished` always launches rsync and
-   ignores `verification/rsync`.
-6. **Overview context menu "Use as Source/Destination"** — qpy
-   `test_use_as_location.py`: only directory rows offer it. Qt
-   `OverviewPane.cpp::showFolderMenu` lacks the action; `MainWindow::useAsLocation`
-   already exists — add signal + action + test.
-7. **Sync confirmation dialog details** — qpy `gui/sync_confirmation.py` +
-   `test_sync_confirmation.py`: heading/details change when verification ran;
-   vertical splitter between command/rules; stats table ignores wheel. Qt
-   `SyncDialog.cpp` has fixed boxes and no `verified` parameter.
-8. **Headless/askpass guards** — qpy `backend/ssh_askpass.py::askpass_environment`
-   + `test_ssh_askpass.py`: missing askpass helper is an actionable error, no
-   `DISPLAY`/`WAYLAND_DISPLAY` refuses remote before rsync, `QT_QPA_PLATFORM`
-   not forwarded. Qt `Command.cpp::processEnvironment` silently omits. This is
-   a real hang-prevention gap despite being declared N/A.
-9. **Metadata watchdog** — qpy `test_metadata_watchdog_clears_the_comparing_status`:
-   60 s watchdog restores "Comparison complete" if destination metadata hangs.
-   Qt has no watchdog on the metadata process.
-10. **Missing local directory checks** — qpy `test_compare_refuses_missing_local_directories`,
-    `test_inventory_refuses_missing_local_directories`,
-    `test_startup_warns_about_missing_remembered_locations`,
-    `test_open_missing_directory_shows_a_warning`: exact warn vs refuse wording
-    in startup, `startCompare`, `startInventory`, open-button handlers.
-11. **Tool placeholder warning** — qpy `gui/tools_panel.py::ToolDialog._check_command`
-    + `test_tools_panel.py`: live "Unknown placeholder(s): ..." label. Qt
-    `SettingsDialog.cpp::ExternalToolDialog` has the help text but not the label.
-12. **Execution gate state machine** — qpy `core/execution_gate.py::ExecutionGate`
-    + `test_execution_gate.py`: `InvalidGateTransition`, verified→confirm→execute
-    path, gate log field. Qt uses booleans (`stale`, `verified`, `planDirty`).
-    Only port if gating diagnostics parity is wanted.
-13. **Session log timestamp** — qpy `test_session_log_uses_local_time`: full ISO
-    timestamp with local UTC offset. Qt `MainWindow.cpp::appendJournalLine` uses
-    `QTime::currentTime()` (`HH:mm:ss.zz`, no date/offset).
-14. **Settings section API** — qpy `gui/settings_dialog.py::show_section` +
-    test: open on a requested tab with fallback to tab 0. Qt has no such API.
-15. **Profiles directory creation at startup** — qpy
-    `test_profiles_directory_is_created`; Qt does not create it eagerly.
-16. **Empty action colour** — qpy `test_an_empty_or_missing_colour_key_means_unmarked`:
-    Qt `MainWindow.cpp::applyActionColours` honours empty, but reopening
-    `SettingsDialog` maps it back to the default colour.
+1. **Backup directory inspection** — `core::inspectBackupDirectory`
+   (Profile.cpp); journaled once per distinct message by
+   `MainWindow::updateBackupStatus` (load, startup options, profile edits,
+   before Sync), with the backup validation messages in front.
+2. **Diff tool resolution** — `core::resolveDiffTool` (ExternalTools.cpp)
+   when `tools/diff-command` is empty.
+3. **Inventory advanced flags** — `inventory_preload` starts the source
+   listing with the destination metadata listing. `dest_metadata_two_pass`
+   adds an unfiltered listing only for changed paths the filtered one
+   missed. **Difference:** qpy's default is one *unfiltered* listing; Qt
+   keeps one *filtered* listing (faster with large excludes, and the cache
+   also feeds the unchanged items, where excluded objects must not appear).
+4. **Strict parse contract** — `ParseResult::error`/`errorLine`; Compare and
+   Verify fail with "line N: reason". Lines also end at `\r`.
+5. **Verification gating** — `MainWindow::verifyPlan`/`finishVerification`.
+   **Difference:** after a mismatch the Sync button stays enabled, as the
+   dialog says (qpy disabled it).
+6. **Overview "Use as Source/Destination"** — `OverviewPane::useAsLocationRequested`.
+7. **Sync confirmation details** — `SyncDialog(…, verified, secondDryRun)`;
+   the note distinguishes a second dry run from a check against the
+   reviewed comparison (qpy always said "second dry run").
+8. **Askpass/headless guards** — `core::askpassEnvironment`,
+   `ProcessSpec::error`, `MainWindow::refuseToStart`. As in qpy, a remote
+   endpoint without an askpass helper is refused even if SSH keys would work.
+9. **Metadata watchdog** — `metadata-watchdog` QTimer, 60 s *without output*
+   (qpy: 60 s total).
+10. **Missing local directory checks** — `missingLocalDirectories`,
+    `warnMissingLocalDirectories`, `openLocationDirectory`. As in qpy, a
+    Destination folder must exist before Compare.
+11. **Tool placeholder warning** — `tool-placeholder-warning` label.
+12. **Execution gate state machine** — not ported (the `stale`, `verified`,
+    `planDirty` flags stay); the transitions are covered by
+    `verificationFollowsDecisionsAndStaleness`.
+13. **Session log timestamp** — `MainWindow::sessionLogTimestamp`.
+14. **Settings section API** — `SettingsDialog::showSection`.
+15. **Profiles directory creation** — `paths::profilesDirectory()` creates it.
+16. **Empty action colour** — stays unchecked in SettingsDialog.
+
+Also ported: the conflict review filter (`DataStore::conflict`,
+`conflicts_only`; `ComparisonView::setConflictsVisible`,
+`acceptDefaultsForConflicts`), shown only with `decisions/detect-inherited`.
 
 ### Implemented in Qt but with no Qt test (qpy test is the oracle)
 
-- `test_execution_plan.py`: incremental fingerprint equals full rebuild;
-  deleted size includes reported file sizes without metadata.
-- `test_sync_service.py::test_known_exit_explanation`: `core::explainRsyncExit`
-  is now used for failed Verify/Sync messages (with stderr, as in qpy); it
-  still has no dedicated per-code test.
-- `test_sync_progress_parser.py`: `ir-chk` incremental counter, summary-only
-  journal (Qt tests only cover `to-chk`).
-- `test_compare_service.py`: crashed run reported as error, transfer progress
-  kept out of journal, parse timing logged on finish.
+- `test_execution_plan.py`: incremental fingerprint equals full rebuild
+  (Qt pins the signature values instead).
+- `test_compare_service.py`: transfer progress kept out of journal, parse
+  timing logged on finish (a crashed run is now covered).
 - `test_filter_editor_delegate.py`: line-number gutter repaints long lines,
   rule preview defaults to two lines.
 - `test_profile_editor.py`: rsync-option tooltips, backup tab browse/open buttons.
 - `test_settings_dialog.py`: command preview does not grow with long commands.
 - `test_icons.py` (3): themed icon preference has no dedicated Qt test.
-- qpy's new `test_undo_button_follows_decision_history` — Qt has the Undo button
-  but only asserts the menu QAction.
-- `test_flat_filtering.py`: unknown destination size blank not zero, search
-  matches cached and following visible rows, changed decisions reviewable.
+- `test_flat_filtering.py`: search matches cached and following visible rows.
 
 ### qpy test modules with no Qt test at all
 
 N/A by design: `test_cli.py`, `test_process_runner_contract.py`,
 `test_process_environment.py`, `test_perf_log.py`, `test_hybrid_parity.py`,
-`test_native_hybrid.py`, `test_sync_smoke_runner.py`, `test_sync_test_scripts.py`,
-`test_ssh_askpass.py` (but see gap #8).
+`test_native_hybrid.py`, `test_sync_smoke_runner.py`, `test_sync_test_scripts.py`.
 
-Real coverage gaps: `test_backup_inspection.py`, `test_execution_gate.py`,
-`test_compare_service.py`, `test_inventory_service.py`, `test_sync_service.py`,
+Real coverage gaps: `test_compare_service.py`, `test_inventory_service.py`,
+`test_sync_service.py`,
 `test_action_colours.py`, `test_plain_settings.py`, `test_profile_store.py`,
 `test_convert_profiles.py`, `test_filter_settings.py`, `test_backup_settings.py`,
 `test_models.py`, `test_workflow_state.py` (the latter group is covered
@@ -257,7 +222,7 @@ indirectly by storage/core cases, not dedicated round-trips).
 - `docs/decisions.md` — ADR-001/002/003/005/008 in force; ADR-004/006/007 are
   one-line "resolved" notes; ADR-006 records qt-rsync-native XDG paths with no
   qpy import and no base64; ADR-008 records direct QProcess + fake-rsync tests.
-- `docs/testing.md` — commands, oracle strategy, current 147-case status,
+- `docs/testing.md` — commands, oracle strategy, current 179-case status,
   deliberate N/A differences, timing diagnostics, remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from

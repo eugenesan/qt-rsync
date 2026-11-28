@@ -115,6 +115,12 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   for the GUI thread) and is journaled by `beginRsyncRun`/`endRsyncRun`; raw
   output goes to `rsync-<profile>.log` via `recordRsyncOutput` when
   `logging/rsync_output` is on.
+  A spec with `ProcessSpec::error` (remote without askpass or display) is
+  refused by `refuseToStart`; Compare and Inventory first check
+  `missingLocalDirectories`. Verify reuses the reviewed comparison unless
+  the rsync check is enabled (`finishVerification`). The post-compare
+  destination listing has a 60 s no-output watchdog, an optional
+  unfiltered second pass and an optional concurrent source preload.
   Constructor builds toolbar, menus, locations/filter bar, splitters, status
   bar, four `QProcess`es and their stdout handlers, window-level `QShortcut`s
   (duplicated because KDE exports menu actions to a global menu), settings
