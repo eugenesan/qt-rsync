@@ -51,6 +51,7 @@ class CoreTest : public QObject {
   void nonSelectableRecordsAreExcluded();
   void reconcileDiscardsChangedIdentity();
   void summaryCountsIncludedExcludedAndDestructive();
+  void nearestDecisionWinsWithManyDecisions();
   void destinationOnlyDefaultsExcludedButCanBeSelected();
   void reconciliationIsTypeAware();
   void preservationKeepsExcludeButNotIncludeOnDestinationOnly();
@@ -155,6 +156,38 @@ void CoreTest::summaryCountsIncludedExcludedAndDestructive() {
   QCOMPARE(summary.excluded, 1);
   QCOMPARE(summary.destructive, 1);
   QCOMPARE(summary.modified, 1);
+}
+
+void CoreTest::nearestDecisionWinsWithManyDecisions() {
+  // Dozens of explicit decisions on nested folders: the nearest one decides,
+  // and the modified count compares each decision with its own default.
+  QVector<Change> changes;
+  for (int i = 0; i < 40; ++i) {
+    const QString folder = QStringLiteral("f%1").arg(i);
+    changes << makeChange(folder, Action::UpdateMetadata, Kind::Directory)
+            << makeChange(folder + "/keep/a.txt", Action::Create)
+            << makeChange(folder + "/gone.txt", Action::DestinationOnly);
+  }
+  changes << makeChange("only-remote/x.txt", Action::DestinationOnly);
+  Decisions decisions;
+  decisions.reconcile(changes, true);
+  for (int i = 0; i < 40; ++i) {
+    const QString folder = QStringLiteral("f%1").arg(i);
+    decisions.set(folder, Decision::Exclude);
+    decisions.set(folder + "/keep", Decision::Include);
+  }
+  decisions.set("only-remote", Decision::Exclude);
+  QCOMPARE(decisions.effective(makeChange("f7/keep/a.txt", Action::Create)),
+           Decision::Include);
+  QCOMPARE(decisions.effective(makeChange("f7/other.txt", Action::Create)),
+           Decision::Exclude);
+  QCOMPARE(decisions.inherited("f39/keep/"), std::optional<Decision>(Decision::Include));
+  QCOMPARE(decisions.inherited("f40/x"), std::optional<Decision>());
+  // 40 folder excludes differ from their Include default; the nested
+  // includes and the destination-only folder's exclude match theirs.
+  QCOMPARE(decisions.modifiedCount(changes), 40);
+  QCOMPARE(decisions.reconcile(changes, true, true), 0);
+  QCOMPARE(decisions.explicitItems().size(), 81);
 }
 
 void CoreTest::destinationOnlyDefaultsExcludedButCanBeSelected() {

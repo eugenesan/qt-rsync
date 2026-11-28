@@ -18,7 +18,42 @@ QString cleanPath(const QString& path) {
   return result;
 }
 
+QStringView cleanView(QStringView path) {
+  while (path.endsWith(u'/')) path.chop(1);
+  return path;
+}
+
+// Calls visit(ancestor) for every proper ancestor of path, nearest first,
+// without allocating. The root ("") is not visited.
+template <typename Visit>
+void forEachAncestor(QStringView path, Visit&& visit) {
+  qsizetype slash = path.lastIndexOf(u'/');
+  while (slash > 0) {
+    path = path.left(slash);
+    if (!visit(path)) return;
+    slash = path.lastIndexOf(u'/');
+  }
+}
+
 }  // namespace
+
+const Decisions::KeyIndex& Decisions::keyIndex() const {
+  if (indexValid_) return index_;
+  index_.keys = explicit_.keys();
+  index_.byPath.clear();
+  index_.byPath.reserve(index_.keys.size());
+  index_.root.reset();
+  for (const QString& key : std::as_const(index_.keys)) {
+    const Decision value = explicit_.value(key);
+    if (key.isEmpty()) {
+      index_.root = value;
+    } else {
+      index_.byPath.insert(QStringView(key), value);
+    }
+  }
+  indexValid_ = true;
+  return index_;
+}
 
 QString Decisions::normalize(const QString& path) { return cleanPath(path); }
 
@@ -30,12 +65,14 @@ void Decisions::set(const QString& path, Decision decision) {
   } else {
     explicit_.insert(key, decision);
   }
+  invalidateIndex();
 }
 
 void Decisions::reset(const QString& path) {
   const QString key = normalize(path);
   explicit_.remove(key);
   conflicts_.remove(key);
+  invalidateIndex();
 }
 
 void Decisions::resetSubtree(const QString& path) {
@@ -49,15 +86,18 @@ void Decisions::resetSubtree(const QString& path) {
   for (const QString& key : conflictKeys) {
     if (key == root || key.startsWith(prefix)) conflicts_.remove(key);
   }
+  invalidateIndex();
 }
 
 void Decisions::clear() {
   explicit_.clear();
   conflicts_.clear();
+  invalidateIndex();
 }
 
 void Decisions::replace(const QHash<QString, Decision>& decisions) {
   explicit_ = decisions;
+  invalidateIndex();
 }
 
 Decision Decisions::explicitDecision(const QString& path) const {
@@ -67,50 +107,31 @@ Decision Decisions::explicitDecision(const QString& path) const {
 std::optional<Decision> Decisions::inherited(const QString& path) const {
   if (explicit_.isEmpty()) return std::nullopt;
   // A decision set is normally a handful of paths while changes are hundreds
-  // of thousands. Checking each key as a prefix avoids allocating every
-  // ancestor of every change, which dominated refreshPlan on deep trees.
-  const QString current = normalize(path);
-  if (explicit_.size() <= 32) {
-    std::optional<Decision> result;
-    int best = -1;
-    for (auto it = explicit_.cbegin(); it != explicit_.cend(); ++it) {
-      const QString& key = it.key();
-      if (key.isEmpty()) {
-        if (best < 0) {
-          best = 0;
-          result = it.value();
-        }
-        continue;
-      }
-      if (current == key) {
-        if (static_cast<int>(key.size()) >= best) {
-          best = static_cast<int>(key.size());
-          result = it.value();
-        }
-        continue;
-      }
-      if (current.size() <= key.size() || static_cast<int>(key.size()) <= best) {
-        continue;
-      }
-      if (!current.startsWith(key)) continue;
-      if (current.at(key.size()) != QLatin1Char('/')) continue;
-      best = static_cast<int>(key.size());
-      result = it.value();
-    }
-    return result;
+  // of thousands. Walk the ancestors as string views against an index of the
+  // explicit keys: no allocation per change, and no per-key prefix scan,
+  // which grew with every decision the user added.
+  const KeyIndex& index = keyIndex();
+  const QStringView current = cleanView(path);
+  if (!current.isEmpty()) {
+    const auto own = index.byPath.constFind(current);
+    if (own != index.byPath.cend()) return own.value();
+    std::optional<Decision> found;
+    forEachAncestor(current, [&](QStringView ancestor) {
+      const auto it = index.byPath.constFind(ancestor);
+      if (it == index.byPath.cend()) return true;
+      found = it.value();
+      return false;
+    });
+    if (found.has_value()) return found;
   }
-  QString ancestor = current;
-  while (!ancestor.isEmpty()) {
-    const auto it = explicit_.constFind(ancestor);
-    if (it != explicit_.cend()) return it.value();
-    ancestor = parentOf(ancestor);
-  }
-  const auto root = explicit_.constFind(QString());
-  if (root != explicit_.cend()) return root.value();
-  return std::nullopt;
+  return index.root;
 }
 
 Decision Decisions::defaultFor(const QString& path) const {
+  if (!defaultsValid_) {
+    defaults_ = buildDefaults(identities_);
+    defaultsValid_ = true;
+  }
   return defaults_.value(normalize(path), Decision::Include);
 }
 
@@ -180,11 +201,57 @@ Decision Decisions::defaultForPath(const QString& path,
 }
 
 QSet<QString> Decisions::overridePaths(const QVector<Change>& changes) const {
+  // The default of an explicit path is the default of its own row, or, for a
+  // folder without a row, Exclude when everything below it is
+  // destination-only. One pass over the changes resolves every explicit key
+  // at once; resolving each key with its own scan of the changes made the
+  // modified count O(decisions x changes) and dominated plan builds.
+  struct Fallback {
+    std::optional<Decision> own;
+    bool hasDescendants = false;
+    bool allDestinationOnly = true;
+  };
+  const KeyIndex& index = keyIndex();
+  QHash<QStringView, Fallback> fallbacks;
+  fallbacks.reserve(index.byPath.size());
+  bool rootHasDescendants = false;
+  bool rootAllDestinationOnly = true;
+  for (const Change& change : changes) {
+    const QStringView path = cleanView(change.path);
+    const bool destinationOnly = change.action == Action::DestinationOnly;
+    if (!path.isEmpty() && index.byPath.contains(path)) {
+      // rsync lists a path once; should a list repeat one, the last row
+      // decides, as it does for the identities kept by reconcile().
+      fallbacks[path].own = destinationOnly ? Decision::Exclude : Decision::Include;
+    }
+    // Only an absolute path is "below" the empty root key, as in the
+    // per-key scan (startsWith(key + '/')).
+    if (index.root.has_value() && path.startsWith(u'/')) {
+      rootHasDescendants = true;
+      if (!destinationOnly) rootAllDestinationOnly = false;
+    }
+    forEachAncestor(path, [&](QStringView ancestor) {
+      if (index.byPath.contains(ancestor)) {
+        Fallback& entry = fallbacks[ancestor];
+        entry.hasDescendants = true;
+        if (!destinationOnly) entry.allDestinationOnly = false;
+      }
+      return true;
+    });
+  }
+  const auto resolve = [](const Fallback& entry) {
+    if (entry.own.has_value()) return *entry.own;
+    return entry.hasDescendants && entry.allDestinationOnly ? Decision::Exclude
+                                                           : Decision::Include;
+  };
   QSet<QString> result;
   for (auto it = explicit_.cbegin(); it != explicit_.cend(); ++it) {
-    Decision fallback = defaults_.value(it.key(), Decision::Inherit);
-    if (fallback == Decision::Inherit) {
-      fallback = defaultForPath(it.key(), changes);
+    Decision fallback;
+    if (it.key().isEmpty()) {
+      fallback = rootHasDescendants && rootAllDestinationOnly ? Decision::Exclude
+                                                              : Decision::Include;
+    } else {
+      fallback = resolve(fallbacks.value(QStringView(it.key())));
     }
     if (it.value() != fallback) result.insert(it.key());
   }
@@ -228,6 +295,7 @@ int Decisions::acceptDefaultsForConflicts() {
   const int count = conflicts_.size();
   for (const QString& path : conflicts_.keys()) explicit_.remove(path);
   conflicts_.clear();
+  invalidateIndex();
   return count;
 }
 
@@ -262,10 +330,10 @@ QHash<QString, Decision> Decisions::buildDefaults(
 int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
                          bool detectInherited) {
   QHash<QString, QPair<Action, Kind>> current;
+  current.reserve(changes.size());
   for (const Change& change : changes) {
     current.insert(cleanPath(change.path), {change.action, change.kind});
   }
-  const QStringList currentPaths = current.keys();
   conflicts_.clear();
   QSet<QString> stale;
 
@@ -274,29 +342,44 @@ int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
     // inherit. Avoid building the ancestor/default indexes at all.
     identities_.swap(current);
     defaults_.clear();
+    defaultsValid_ = false;
     return 0;
   }
 
-  // One pass over the paths builds the set of all ancestor folders. The old
-  // code rescanned every path for every explicit decision, which made a
-  // bulk "delete using decisions" edit quadratic on a large comparison.
-  QSet<QString> ancestorPaths;
-  for (const QString& candidate : currentPaths) {
-    int slash = candidate.lastIndexOf('/');
-    while (slash >= 0) {
-      ancestorPaths.insert(candidate.left(slash));
-      if (slash == 0) break;
-      slash = candidate.lastIndexOf('/', slash - 1);
+  // Which explicit paths still have rows below them. Walking each current
+  // path's ancestors against the explicit-key index is allocation-free; the
+  // previous set of every ancestor of every path cost hundreds of thousands
+  // of string copies per comparison.
+  const KeyIndex& index = keyIndex();
+  QSet<QStringView> withDescendants;
+  for (auto it = current.cbegin(); it != current.cend(); ++it) {
+    forEachAncestor(QStringView(it.key()), [&](QStringView ancestor) {
+      if (index.byPath.contains(ancestor)) withDescendants.insert(ancestor);
+      return true;
+    });
+  }
+  bool rootHasDescendants = false;
+  if (index.root.has_value()) {
+    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+      if (it.key().startsWith(u'/')) {
+        rootHasDescendants = true;
+        break;
+      }
     }
   }
 
   for (auto it = explicit_.cbegin(); it != explicit_.cend(); ++it) {
     const QString& path = it.key();
     const Decision decision = it.value();
-    const bool exists = current.contains(path);
-    const bool hasDescendants = ancestorPaths.contains(path);
-    const bool identityChanged = identities_.contains(path) &&
-                                 identities_.value(path) != current.value(path);
+    const auto row = current.constFind(path);
+    const bool exists = row != current.cend();
+    const bool hasDescendants = path.isEmpty()
+                                    ? rootHasDescendants
+                                    : withDescendants.contains(QStringView(path));
+    const auto previous = identities_.constFind(path);
+    const bool identityChanged =
+        previous != identities_.cend() &&
+        previous.value() != (exists ? row.value() : QPair<Action, Kind>{});
 
     // No row and no descendants: the decision is stale.
     if (!exists && !hasDescendants) {
@@ -320,7 +403,7 @@ int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
     if (decision == Decision::Exclude) continue;
 
     // An include that now points at a destination-only item is a conflict.
-    const Action newAction = exists ? current.value(path).first : Action::NoChange;
+    const Action newAction = exists ? row.value().first : Action::NoChange;
     if (newAction == Action::DestinationOnly) {
       stale.insert(path);
       conflicts_.insert(path, QStringLiteral(
@@ -329,40 +412,34 @@ int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
   }
 
   // Inherited conflicts: destination-only children appearing under includes.
+  // A destination-only path "appeared" when it was not destination-only in
+  // the previous comparison. Each appeared path is credited to itself and to
+  // every ancestor that carries an explicit Include. This is the same count
+  // as intersecting per-folder sets, without building a set per ancestor.
   if (detectInherited && preserve && !identities_.isEmpty()) {
-    // Index destination-only paths by every ancestor so the lookup below is
-    // constant time instead of scanning all current/identity paths per folder.
-    QHash<QString, QSet<QString>> currentByAncestor;
-    QHash<QString, QSet<QString>> previousByAncestor;
-    const auto index = [](QHash<QString, QSet<QString>>& target,
-                          const QString& key) {
-      int slash = key.lastIndexOf('/');
-      target[key].insert(key);
-      while (slash >= 0) {
-        target[key.left(slash)].insert(key);
-        if (slash == 0) break;
-        slash = key.lastIndexOf('/', slash - 1);
+    QHash<QStringView, int> appearedBelow;
+    const auto credit = [&](QStringView candidate) {
+      const auto it = index.byPath.constFind(candidate);
+      if (it != index.byPath.cend() && it.value() == Decision::Include) {
+        ++appearedBelow[candidate];
       }
+      return true;
     };
-    for (auto currentIt = current.cbegin(); currentIt != current.cend(); ++currentIt) {
-      if (currentIt.value().first == Action::DestinationOnly) {
-        index(currentByAncestor, currentIt.key());
+    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+      if (it.value().first != Action::DestinationOnly) continue;
+      const auto previous = identities_.constFind(it.key());
+      if (previous != identities_.cend() &&
+          previous.value().first == Action::DestinationOnly) {
+        continue;
       }
-    }
-    for (auto identityIt = identities_.cbegin(); identityIt != identities_.cend();
-         ++identityIt) {
-      if (identityIt.value().first == Action::DestinationOnly) {
-        index(previousByAncestor, identityIt.key());
-      }
+      const QStringView path(it.key());
+      credit(path);
+      forEachAncestor(path, credit);
     }
     for (auto it = explicit_.cbegin(); it != explicit_.cend(); ++it) {
-      const QString path = it.key();
+      const QString& path = it.key();
       if (stale.contains(path) || it.value() != Decision::Include) continue;
-      const QSet<QString> covered = currentByAncestor.value(path);
-      if (covered.isEmpty()) continue;
-      QSet<QString> appearedPaths = covered;
-      appearedPaths.subtract(previousByAncestor.value(path));
-      const int appeared = appearedPaths.size();
+      const int appeared = appearedBelow.value(QStringView(path), 0);
       if (appeared > 0) {
         stale.insert(path);
         conflicts_.insert(path, QStringLiteral("%1 destination-only item(s) "
@@ -373,8 +450,10 @@ int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
   }
 
   for (const QString& path : stale) explicit_.remove(path);
-  identities_ = current;
-  defaults_ = buildDefaults(current);
+  invalidateIndex();
+  identities_.swap(current);
+  defaults_.clear();
+  defaultsValid_ = false;
   return stale.size();
 }
 

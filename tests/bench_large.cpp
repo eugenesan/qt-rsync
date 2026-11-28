@@ -293,7 +293,10 @@ int main(int argc, char** argv) {
   });
   timed("collapse all folders", [&] { comparison->foldAll(true); });
   timed("expand all folders", [&] { comparison->foldAll(false); });
-  timed("search 'file_12'", [&] { comparison->searchMatches(QStringLiteral("file_12")); });
+  timed("search 'file_12'", [&] {
+    const QStringList hits = comparison->searchMatches(QStringLiteral("file_12"));
+    std::printf("  %lld matches\n", static_cast<long long>(hits.size()));
+  });
   timed("full plan (verify/sync path)", [&] {
     QMetaObject::invokeMethod(&window, "refreshPlan", Q_ARG(bool, false));
   });

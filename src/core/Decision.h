@@ -65,10 +65,25 @@ class Decisions {
   static QHash<QString, Decision> buildDefaults(
       const QHash<QString, QPair<Action, Kind>>& current);
 
+  // Lookup index over explicit_ keyed by string views, so ancestor walks
+  // over hundreds of thousands of paths do not allocate. Rebuilt lazily
+  // after any change to explicit_.
+  struct KeyIndex {
+    QStringList keys;  // owns the strings the views point into
+    QHash<QStringView, Decision> byPath;
+    std::optional<Decision> root;
+  };
+  const KeyIndex& keyIndex() const;
+  void invalidateIndex() { indexValid_ = false; }
+
   QHash<QString, Decision> explicit_;
   QHash<QString, QPair<Action, Kind>> identities_;
-  QHash<QString, Decision> defaults_;
+  // Per-path defaults, derived lazily from identities_ by defaultFor().
+  mutable QHash<QString, Decision> defaults_;
+  mutable bool defaultsValid_ = true;
   QHash<QString, QString> conflicts_;
+  mutable KeyIndex index_;
+  mutable bool indexValid_ = false;
 };
 
 }  // namespace qt_rsync::core

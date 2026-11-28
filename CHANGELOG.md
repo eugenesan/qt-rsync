@@ -16,6 +16,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   toggles from the state it showed when Space was pressed, in row order, so
   the result no longer depends on hash order when a folder and its children
   are selected together.
+- Decision lookups no longer allocate per change or scan every decision: the
+  modified-decision count, plan summaries and reconcile resolve all explicit
+  decisions in one pass over the comparison (530k items with 64 decisions:
+  plan summary 2.6 s to 0.36 s, reconcile with inherited-conflict detection
+  4.4 s to 0.64 s, a fresh reconcile 0.80 s to 0.26 s).
 
 ## 0.2.1 — 2026-11-27
 
