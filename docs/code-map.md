@@ -39,7 +39,8 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 - `qt_rsync_ui` — all `src/ui/*.cpp`; depends on model + core.
 - `qt-rsync` — `src/main.cpp`, `src/app/*.cpp`, `resources/resources.qrc`.
 - Tests: `tests/test_core.cpp` (core + model), `tests/test_ui.cpp` (ui + model +
-  core + app), CTest targets `core`, `ui`, `install`.
+  core + app), CTest targets `core`, `ui`, `install`. `tests/bench_large.cpp`
+  (`-DQT_RSYNC_BUILD_BENCH=ON`) is the large-tree benchmark, not in CTest.
 
 ## Subsystem map
 
@@ -63,7 +64,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 |---|---|
 | `Change.h/.cpp` | `enum class Action/Kind`, `struct Change` (path, action, kind, itemized code, sizes, times, link target, reason), `isDeletion()`, `isDestinationOnly()`. Data-only; `.cpp` is intentionally empty. |
 | `Decision.h/.cpp` | `enum class Decision {Inherit, Include, Exclude, Delete}`, `DecisionSummary`, `class Decisions` — the single source of truth (ADR-002). `reconcile`, `effective`, `effectivePath`, `excludedPaths`, `summary`, conflict API, snapshots. Perf-motivated algorithms (`inherited`, ancestor index in `reconcile`) have comments; do not remove them. |
-| `Parser.h/.cpp` | `parseRecord` (`|qpy-rsync|` itemized line), `parseInventory`, `parseOutput`, `parseSyncProgress`, `looksLikeItemizedRecord` (cheap live-count check), `isRsyncSummaryLine`. |
+| `Parser.h/.cpp` | `parseRecord` (`|qpy-rsync|` itemized line), `parseInventory`, `parseOutput` (view-based, interns codes/times), `parseListingLine` (`--list-only` line tokenizer), `parseSyncProgress`, `looksLikeItemizedRecord` (cheap live-count check, also on raw bytes), `isRsyncSummaryLine`. |
 | `Command.h/.cpp` | `ProcessSpec::argv()`, `buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildInventorySpec`, `buildFetchSpec`, `explainRsyncExit`; helpers `outFormat`, `commonArguments`, `processEnvironment` (SSH_ASKPASS, display forwarding), `remoteShellArgument`, `syncArguments`. Remote rsync runs under `setsid --wait` (ADR-008). |
 | `Filter.h/.cpp` | `FilterRule`, `FilterPhrase`, `parseAdvancedRule`, `validateRule`, `filterTextToRules`, `filterArguments`, `filterFileLines`, `phrasesFor`/`deletePhrasesFor`, `patternMatches` (`segment-wise glob incl. `**`), `cleanQtNoise`. |
 | `Profile.h/.cpp` | `Endpoint`, `SyncProfile` (`fingerprint` excludes identity fields), `normalizePosixPath`, `destinationBackupDirectory`, `backupProtectionArguments`, `parseEndpoint`, `validateProfile` (returns coded messages the UI matches on, e.g. `endpoints.two_remote`). |
@@ -100,8 +101,11 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   1/6 items, 2/7 size, 3/8 time, 4 decisions, 9/10 byte sizes (hidden by
   default).
 - `class OverviewModel : QAbstractItemModel` + `OverviewNode` — folder tree with
-  synthesized "Files" and "Total" rows; `build(store, visible_only)`, `sort`,
-  `index_for_path`. Filtering inside `build` uses `counts_as_item()`.
+  synthesized "Files" and "Total" rows; `build(store, visible_only)`,
+  `update_counts` (in-place recount after decisions/filters; declines when
+  `DataStore::structure_generation` changed or a Files row appears/vanishes),
+  `sort` (moves persistent indexes), `index_for_path`. Filtering uses
+  `counts_as_item()`.
 
 ### 4. UI (`src/ui/`)
 

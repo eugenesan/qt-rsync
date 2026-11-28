@@ -89,6 +89,9 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - Fixed: Verify and Sync failed with an rsync syntax error whenever an
   excluded folder contained an included item: the rules that reopen the
   folders on the way down were written without their "+" prefix.
+- docs: testing.md documents the large-tree benchmark and the corrected case
+  counts (core 58, ui 83); code-map and bootstrap follow the parser, overview
+  and test changes.
 
 ## 0.2.1 — 2026-11-27
 
