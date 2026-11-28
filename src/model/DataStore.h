@@ -57,6 +57,7 @@ inline QString wrapTooltipPath(const QString& path) {
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <numeric>
 #include <string>
 #include <string_view>
@@ -67,7 +68,6 @@ inline QString wrapTooltipPath(const QString& path) {
 
 namespace qt_rsync::model {
 
-using DecisionHook = void (*)(int path_id, int decision);
 
 // Hash for path_to_id that accepts std::string_view lookups, so parent and
 // ancestor lookups do not build a temporary std::string per row.
@@ -78,7 +78,6 @@ struct PathHash {
   }
 };
 using PathIndex = std::unordered_map<std::string, int, PathHash, std::equal_to<>>;
-inline DecisionHook g_decision_hook = nullptr;
 
 enum Action { Create = 0, Update = 1, Metadata = 2, Delete = 3, DestOnly = 4, NoChange = 5 };
 enum Decision { Inherit = 0, Include = 1, Exclude = 2, DeleteRequest = 3 };
@@ -1384,14 +1383,20 @@ class TableModel : public QAbstractTableModel {
     if (row < 0 || row >= static_cast<int>(store_->visible.size())) return false;
     int path_id = store_->visible[row];
     if (store_->paths[path_id] == DataStore::root_path()) return false;
-    store_->toggle_decision(path_id, true);
-    store_->rebuild_visible();
-    if (g_decision_hook != nullptr) {
-      g_decision_hook(path_id, store_->decisions[path_id]);
-    }
-    emit dataChanged(index, index, {Qt::CheckStateRole, Qt::DisplayRole});
+    if (store_->decisions[path_id] == DeleteRequest) return false;
+    // The decision store owns decisions (ADR-002). Toggling the mirrored
+    // value here, as this used to, changed the view without changing the
+    // plan for anything that sets the check state through the model, such
+    // as accessibility tools. Same toggle as a click on the box.
+    if (!decision_callback) return false;
+    const int next = store_->decisions[path_id] == Exclude ? Inherit : Exclude;
+    decision_callback(QString::fromStdString(store_->paths[path_id]), next);
     return true;
   }
+
+  // Receives check-state edits made through setData(); ComparisonView
+  // routes them to applyDecision().
+  std::function<void(const QString&, int)> decision_callback;
 
  private:
   static std::string action_label(int action) {

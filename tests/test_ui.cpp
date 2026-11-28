@@ -70,6 +70,7 @@ class UiTest : public QObject {
   void spaceExcludesEverySelectedItem();
   void spaceOnSelectionIsOneDecisionStep();
   void decisionsHeaderFollowsEachDecision();
+  void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
   void verifyAndSyncKeepComparisonStale();
   void restoresCachedProfileOnStartup();
@@ -82,6 +83,7 @@ class UiTest : public QObject {
   void realMirrorSyncDeletesDestinationOnlyFiles();
   void excludedFileIsNotTransferredByRealSync();
   void failedSyncExplainsAndMarksStale();
+  void syncWithNothingSelectedDoesNotRun();
   void cancelledListingDoesNotSwallowNextCompare();
   void preserveToggleDecidesWhatACompareKeeps();
   void excludedCheckboxShowsExcludedRows();
@@ -971,6 +973,59 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
            core::Decision::Exclude);
   qputenv("PATH", oldPath);
   qputenv("XDG_CONFIG_HOME", oldConfig);
+}
+
+void UiTest::syncWithNothingSelectedDoesNotRun() {
+  // Excluding everything leaves Sync enabled until the plan is rebuilt;
+  // pressing it then must not open the confirmation or run rsync.
+  QTemporaryDir dir;
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--list-only*) exit 0 ;;\n"
+             "  *--dry-run*) printf '%s\\n' "
+             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "esac\n"
+             "touch '" + dir.path().toUtf8() + "/synced'\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  window.findChild<ui::ComparisonView*>()->applyDecision(
+      QStringLiteral("a.txt"), static_cast<int>(core::Decision::Exclude));
+  bool dialogShown = false;
+  QTimer::singleShot(200, [&dialogShown]() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog != nullptr && dialog->isVisible()) {
+        dialogShown = true;
+        dialog->reject();
+      }
+    }
+  });
+  QVERIFY(sync->isEnabled());
+  sync->click();
+  QTest::qWait(400);
+  QVERIFY(!dialogShown);
+  QVERIFY2(status->text().startsWith(QStringLiteral("Nothing to synchronize")),
+           qPrintable(status->text()));
+  QVERIFY(!QFile::exists(dir.path() + QStringLiteral("/synced")));
+  qputenv("PATH", oldPath);
 }
 
 void UiTest::excludedFileIsNotTransferredByRealSync() {
@@ -2860,6 +2915,29 @@ void UiTest::decisionsHeaderFollowsEachDecision() {
            QStringLiteral("Decisions* (2 modified)"));
   while (view.undoDecision()) {}
   QCOMPARE(header(), QStringLiteral("Decisions"));
+}
+
+void UiTest::checkStateEditsGoThroughTheDecisionStore() {
+  // Setting the decision box through the model (as assistive technology
+  // does) records a real decision, not just a view-side flag.
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
+  QAbstractItemModel* model = view.findChildren<QTableView*>().at(1)->model();
+  int row = -1;
+  for (int candidate = 0; candidate < model->rowCount(); ++candidate) {
+    if (model->index(candidate, 4).data(Qt::UserRole).toString() == QLatin1String("a.txt")) {
+      row = candidate;
+    }
+  }
+  QVERIFY(row >= 0);
+  const int rowsBefore = model->rowCount();
+  QVERIFY(model->setData(model->index(row, 4), Qt::Unchecked, Qt::CheckStateRole));
+  QCOMPARE(view.decisions().explicitDecision(QStringLiteral("a.txt")),
+           core::Decision::Exclude);
+  QCOMPARE(model->rowCount(), rowsBefore - 1);
+  QVERIFY(view.undoDecision());
+  QVERIFY(!view.decisions().hasExplicit());
+  QCOMPARE(model->rowCount(), rowsBefore);
 }
 
 void UiTest::overviewFollowsActionFilters() {

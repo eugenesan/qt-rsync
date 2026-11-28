@@ -113,6 +113,9 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     // view's per-row alternation put a second, brighter stripe on top of it.
     view->setAlternatingRowColors(false);
     auto* model = new model::TableModel(&store_, pane, this);
+    model->decision_callback = [this](const QString& path, int decision) {
+      applyDecision(path, decision);
+    };
     view->setModel(model);
     views_.append(view);
     models_.append(model);
@@ -846,14 +849,12 @@ bool ComparisonView::handleCollapseKey(int pane, int key) {
 }
 
 void ComparisonView::selectPath(const QString& path) {
-  const std::string key = path.toStdString();
-  int row = -1;
-  for (int r = 0; r < static_cast<int>(store_.visible.size()); ++r) {
-    if (store_.paths[store_.visible[r]] == key) {
-      row = r;
-      break;
-    }
-  }
+  // Constant-time path -> id -> row; search stepping called this per match
+  // and the old scan compared every visible path.
+  const auto found = store_.path_to_id.find(path.toStdString());
+  if (found == store_.path_to_id.end()) return;
+  const int id = found->second;
+  const int row = id < static_cast<int>(store_.row_of_id.size()) ? store_.row_of_id[id] : -1;
   if (row < 0) return;
   for (QTableView* view : views_) {
     const QModelIndex index =

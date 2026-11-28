@@ -78,6 +78,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   while the plan and the sync still applied them. Loading a comparison now
   mirrors the surviving decisions into the view. The Decisions* header follows
   every decision, as in qpy, instead of updating only when a plan was built.
+- Fixed: setting a decision box through the item model (for example by
+  assistive technology) changed only the view, not the decision store the plan
+  uses; it now records a normal decision. Verify and Sync no longer start when
+  the rebuilt plan selects nothing. Selecting a search result looks its row up
+  directly instead of scanning every row.
 
 ## 0.2.1 — 2026-11-27
 

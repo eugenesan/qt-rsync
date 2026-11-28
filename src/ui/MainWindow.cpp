@@ -2147,6 +2147,12 @@ void MainWindow::verifyPlan() {
       d_->plan.comparisonSignature.isEmpty()) {
     refreshPlan();
   }
+  // Decisions only mark the plan dirty, so the buttons can still be
+  // enabled when the rebuilt plan selects nothing.
+  if (d_->plan.summary.included == 0) {
+    setStatus(QStringLiteral("Nothing to verify: no item is selected."));
+    return;
+  }
   // One rules file per operation; the previous one is no longer used.
   delete d_->filterFile;
   d_->filterFile = new QTemporaryFile(
@@ -2176,6 +2182,10 @@ void MainWindow::synchronize() {
   if (d_->planDirty || d_->plan.items.isEmpty() || d_->stale ||
       d_->plan.comparisonSignature.isEmpty()) {
     refreshPlan();
+  }
+  if (d_->plan.summary.included == 0) {
+    setStatus(QStringLiteral("Nothing to synchronize: no item is selected."));
+    return;
   }
   delete d_->filterFile;
   d_->filterFile = new QTemporaryFile(
