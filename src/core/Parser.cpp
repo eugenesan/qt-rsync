@@ -422,27 +422,44 @@ ParseResult parseOutput(const QString& text, bool deleteEnabled) {
   Interner codes;
   Interner times;
   const QStringView all(text);
-  const QChar* data = all.data();
   const qsizetype size = all.size();
-  qsizetype start = 0;
   qsizetype lineNumber = 0;
   QString error;
-  while (start <= size) {
-    qsizetype end = start;
-    while (end < size && data[end] != u'\n' && data[end] != u'\r') ++end;
-    const QStringView line = all.mid(start, end - start);
+  // Newlines are found with QStringView::indexOf (vectorized); carriage
+  // returns are rare (progress updates), so each line is only searched for
+  // one when needed.
+  const auto parseLine = [&](QStringView line) {
     ++lineNumber;
     auto change = parseRecordView(line, deleteEnabled, &codes, &times, &error);
     if (change.has_value()) {
       result.changes.append(std::move(*change));
-    } else if (!error.isEmpty()) {
+      return true;
+    }
+    if (!error.isEmpty()) {
       // A broken record ends the parse: the result would be incomplete.
       result.error = QStringLiteral("line %1: %2").arg(lineNumber).arg(error);
       result.errorLine = line.trimmed().toString();
-      break;
-    } else if (!line.trimmed().isEmpty() && !line.contains(kSeparatorLatin1)) {
-      result.diagnostics.append(line.trimmed().toString());
+      return false;
     }
+    const QStringView trimmed = line.trimmed();
+    if (!trimmed.isEmpty() && !trimmed.contains(kSeparatorLatin1)) {
+      result.diagnostics.append(trimmed.toString());
+    }
+    return true;
+  };
+  qsizetype start = 0;
+  while (start <= size) {
+    qsizetype end = all.indexOf(u'\n', start);
+    if (end < 0) end = size;
+    QStringView line = all.mid(start, end - start);
+    bool ok = true;
+    qsizetype carriage = line.indexOf(u'\r');
+    while (ok && carriage >= 0) {
+      ok = parseLine(line.first(carriage));
+      line = line.sliced(carriage + 1);
+      carriage = line.indexOf(u'\r');
+    }
+    if (!ok || !parseLine(line)) break;
     start = end + 1;
   }
   result.changes.squeeze();
