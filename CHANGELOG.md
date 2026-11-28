@@ -86,6 +86,9 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - Fixed: journal timestamps used the "zz" time format, which Qt releases
   interpret differently (Qt 6.4 printed the milliseconds twice); the tenth of
   a second is now formatted explicitly.
+- Fixed: Verify and Sync failed with an rsync syntax error whenever an
+  excluded folder contained an included item: the rules that reopen the
+  folders on the way down were written without their "+" prefix.
 
 ## 0.2.1 — 2026-11-27
 

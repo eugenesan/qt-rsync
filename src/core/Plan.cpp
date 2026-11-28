@@ -397,7 +397,11 @@ QStringList decisionFilterLines(const ExecutionPlan& plan) {
   }
   QStringList sortedTraversal = traversal.values();
   sortedTraversal.sort();
-  lines << sortedTraversal;
+  // In a merge file every line is a complete rule; a bare "/dir/" is
+  // "Unknown filter rule" and rsync stops with a syntax error.
+  for (const QString& folder : sortedTraversal) {
+    lines << QStringLiteral("+ ") + folder;
+  }
   for (const PlanItem& item : includedOverrides) {
     lines << QStringLiteral("+ ") + patternFor(item);
   }

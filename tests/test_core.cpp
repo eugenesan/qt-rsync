@@ -11,6 +11,8 @@
 #include "core/Paths.h"
 #include "model/DataStore.h"
 
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include "core/Profile.h"
 
@@ -80,6 +82,7 @@ class CoreTest : public QObject {
   void deletedSizeUsesMetadataWithoutDoubleCounting();
   void syntheticDeleteEntersPlan();
   void decisionFilterRulesAndOrdering();
+  void includeInsideExcludedFolderIsReopened();
   void retainedDestinationOnlyIsProtected();
   void planFreshnessAcceptsSyntheticDelete();
 
@@ -595,6 +598,54 @@ void CoreTest::decisionFilterRulesAndOrdering() {
       QStringLiteral("P /old.txt"),
       QStringLiteral("- /old.txt"),
   }));
+}
+
+void CoreTest::includeInsideExcludedFolderIsReopened() {
+  // An excluded folder with an included item inside: the rules reopen the
+  // folders on the way down with "+" traversal rules, and rsync accepts the
+  // file (a bare "/dir/" line is an unknown rule and aborts rsync).
+  const QVector<Change> changes{
+      makeChange("dir", Action::Create, Kind::Directory),
+      makeChange("dir/a.txt", Action::Create),
+      makeChange("dir/sub", Action::Create, Kind::Directory),
+      makeChange("dir/sub/keep.txt", Action::Create),
+  };
+  Decisions decisions;
+  decisions.reconcile(changes, true);
+  decisions.set("dir", Decision::Exclude);
+  decisions.set("dir/sub/keep.txt", Decision::Include);
+  const auto plan = buildExecutionPlan(testProfile(), changes, decisions);
+  const QStringList lines = decisionFilterLines(plan);
+  QCOMPARE(lines, QStringList({
+      QStringLiteral("+ /dir/"),
+      QStringLiteral("+ /dir/sub/"),
+      QStringLiteral("+ /dir/sub/keep.txt"),
+      QStringLiteral("- /dir/***"),
+      QStringLiteral("- /dir/a.txt"),
+      QStringLiteral("- /dir/sub/***"),
+  }));
+
+  const QString rsync = QStandardPaths::findExecutable(QStringLiteral("rsync"));
+  if (rsync.isEmpty()) QSKIP("rsync is not installed");
+  QTemporaryDir dir;
+  QVERIFY(QDir().mkpath(dir.path() + "/src/dir/sub"));
+  QVERIFY(QDir().mkpath(dir.path() + "/dst"));
+  for (const QString& name : {QStringLiteral("dir/a.txt"), QStringLiteral("dir/sub/keep.txt")}) {
+    QFile file(dir.path() + "/src/" + name);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("x");
+  }
+  QFile rules(dir.path() + "/plan.rules");
+  QVERIFY(rules.open(QIODevice::WriteOnly));
+  rules.write(decisionFilterText(plan).toUtf8());
+  rules.close();
+  QProcess process;
+  process.start(rsync, {QStringLiteral("-a"), QStringLiteral("--filter=merge ") + rules.fileName(),
+                        dir.path() + "/src/", dir.path() + "/dst/"});
+  QVERIFY(process.waitForFinished(10000));
+  QVERIFY2(process.exitCode() == 0, process.readAllStandardError().constData());
+  QVERIFY(QFile::exists(dir.path() + "/dst/dir/sub/keep.txt"));
+  QVERIFY(!QFile::exists(dir.path() + "/dst/dir/a.txt"));
 }
 
 void CoreTest::retainedDestinationOnlyIsProtected() {
