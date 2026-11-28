@@ -372,8 +372,8 @@ class MainWindow::Private {
   // The unchanged items of the current comparison are already merged (and
   // shown or hidden by the Unchanged toggle); listing again is not needed.
   bool unchangedLoaded = false;
-  // Earlier decisions carried over into the current comparison (orange
-  // Preserve indicator).
+  // Earlier decisions carried over into the current comparison (blue
+  // badge on Preserve).
   bool decisionsPreserved = false;
   QHash<QString, QPair<qlonglong, QString>> destinationListingCache;
   QTemporaryFile* filterFile = nullptr;
@@ -551,8 +551,9 @@ MainWindow::MainWindow(QWidget* parent)
               "comparison, even when the reported change of an item changed.\n"
               "When off, Compare starts fresh and asks for confirmation before "
               "discarding the decisions.\n\n"
-              "Indicator: blue when on, orange when earlier decisions were "
-              "carried into the current comparison."),
+              "Green check: on.\n"
+              "Blue badge: earlier decisions were carried into the current "
+              "comparison."),
           true);
   d_->preserve->setCheckable(true);
   d_->preserve->setChecked(true);
@@ -565,8 +566,8 @@ MainWindow::MainWindow(QWidget* parent)
           "items to the comparison, so they are shown together with the "
           "changed ones. The unchanged button then reuses this result "
           "instead of running the inventory a second time.\n\n"
-          "Indicator: blue when on, orange when the current comparison has "
-          "its inventory."),
+          "Green check: on.\n"
+          "Blue badge: the current comparison has its inventory."),
       true);
   d_->inventoryAfter->setCheckable(true);
   // The toggle is part of the profile, as in qpy; clicking it used to change
@@ -4000,21 +4001,20 @@ void MainWindow::updateStateIcons() {
   }
   d_->compare->setIcon(compare);
 
-  // Preserve and Inventory are toggles without a pressed-in look: blue when
-  // on, orange once they took effect on the current comparison.
-  const QColor applied(QStringLiteral("#EA580C"));
-  QIcon preserve = icons::toolbarIcon(QStringLiteral("undo"));
-  if (d_->preserve->isChecked()) {
-    preserve = icons::badgedIcon(preserve, d_->decisionsPreserved ? applied : info);
-  }
-  d_->preserve->setIcon(preserve);
-  QIcon inventory = icons::toolbarIcon(QStringLiteral("inventory"));
-  if (d_->unchangedLoaded) {
-    inventory = icons::badgedIcon(inventory, applied);
-  } else if (d_->inventoryAfter->isChecked()) {
-    inventory = icons::badgedIcon(inventory, info);
-  }
-  d_->inventoryAfter->setIcon(inventory);
+  // Preserve and Inventory are toggles without a pressed-in look, with two
+  // independent marks: a green check while on, and the blue badge when the
+  // current comparison has preserved decisions or its inventory.
+  const auto toggleIcon = [&info](const QString& name, bool on, bool present) {
+    QIcon icon = icons::toolbarIcon(name);
+    if (on) icon = icons::checkedIcon(icon);
+    if (present) icon = icons::badgedIcon(icon, info);
+    return icon;
+  };
+  d_->preserve->setIcon(toggleIcon(QStringLiteral("undo"), d_->preserve->isChecked(),
+                                   d_->decisionsPreserved));
+  d_->inventoryAfter->setIcon(toggleIcon(QStringLiteral("inventory"),
+                                         d_->inventoryAfter->isChecked(),
+                                         d_->unchangedLoaded));
 
   // The verified state, formerly on the Verify button, marks Synchronize.
   QIcon sync = icons::toolbarIcon(QStringLiteral("sync"));

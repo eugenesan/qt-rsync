@@ -125,10 +125,16 @@ QAbstractButton* buttonWithText(QWidget& window, const QString& text) {
 // or an invalid colour when the icon has no badge.
 QColor badgeColour(const QAbstractButton* button) {
   const QColor pixel = button->icon().pixmap(64, 64).toImage().pixelColor(50, 50);
-  for (const char* known : {"#0891B2", "#EA580C", "#f59e0b"}) {
+  for (const char* known : {"#0891B2", "#f59e0b"}) {
     if (pixel == QColor(QString::fromLatin1(known))) return pixel;
   }
   return QColor();
+}
+
+// Whether icons::checkedIcon() put its green check on a toolbar icon.
+bool hasCheckMark(const QAbstractButton* button) {
+  return button->icon().pixmap(64, 64).toImage().pixelColor(10, 19) ==
+         QColor(QStringLiteral("#16A34A"));
 }
 
 QString readFile(const QString& path) {
@@ -1079,9 +1085,10 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
   }
   QVERIFY(compare && preserve && undo);
   if (!preserve->isChecked()) preserve->click();
-  // A toggle with an indicator: blue while on, orange once decisions were
-  // carried into the comparison; never drawn pressed in.
-  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#0891B2")));
+  // Two marks, never a pressed-in look: the green check while on, the blue
+  // badge once decisions were carried into the comparison.
+  QVERIFY(hasCheckMark(preserve));
+  QVERIFY(!badgeColour(preserve).isValid());
   {
     // setChecked() does not emit clicked(), so the icon stays the same and
     // only the checked state differs between the two renderings.
@@ -1098,7 +1105,7 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
         status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
   };
   runCompare();
-  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#0891B2")));  // nothing to keep yet
+  QVERIFY(!badgeColour(preserve).isValid());  // nothing to keep yet
   auto* comparison = window.findChild<ui::ComparisonView*>();
   comparison->markDelete(QStringLiteral("a.txt"));
   comparison->applyDecision(QStringLiteral("b.txt"),
@@ -1119,7 +1126,8 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
            core::Decision::Exclude);
   QCOMPARE(excluded->text(), QStringLiteral("1"));
   QVERIFY(undo->isEnabled());
-  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#EA580C")));
+  QVERIFY(hasCheckMark(preserve));
+  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#0891B2")));
   // The view shows the preserved decisions: the excluded row is hidden and
   // the delete request is marked, exactly as the plan will treat them.
   {
@@ -1134,8 +1142,14 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
   // Preserve off: the delete request is dropped, the unchanged exclude stays.
   preserve->click();
   QVERIFY(!preserve->isChecked());
-  QVERIFY(!badgeColour(preserve).isValid());
+  // Off, but the current comparison still holds the preserved decisions.
+  QVERIFY(!hasCheckMark(preserve));
+  QCOMPARE(badgeColour(preserve), QColor(QStringLiteral("#0891B2")));
   runCompare();
+  // The b.txt exclude survives even with Preserve off (unchanged item), so
+  // the badge reflects decisions only when Preserve carried them.
+  QVERIFY(!hasCheckMark(preserve));
+  QVERIFY(!badgeColour(preserve).isValid());
   QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("a.txt")),
            core::Decision::Inherit);
   QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("b.txt")),
@@ -1294,14 +1308,19 @@ void UiTest::inventoryToggleGathersUnchangedAfterCompare() {
   }
   QVERIFY(compare && inventory);
   if (inventory->isChecked()) inventory->click();
-  QVERIFY(!badgeColour(inventory).isValid());
+  QVERIFY(!hasCheckMark(inventory) && !badgeColour(inventory).isValid());
   inventory->click();
-  QCOMPARE(badgeColour(inventory), QColor(QStringLiteral("#0891B2")));
+  QVERIFY(hasCheckMark(inventory) && !badgeColour(inventory).isValid());
   compare->click();
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().startsWith(QStringLiteral("Unchanged items: 1")), 5000);
-  QCOMPARE(badgeColour(inventory), QColor(QStringLiteral("#EA580C")));
+  QVERIFY(hasCheckMark(inventory));
+  QCOMPARE(badgeColour(inventory), QColor(QStringLiteral("#0891B2")));
+  // Turning the toggle off keeps the badge: this comparison has its inventory.
+  inventory->click();
+  QVERIFY(!hasCheckMark(inventory));
+  QCOMPARE(badgeColour(inventory), QColor(QStringLiteral("#0891B2")));
   const model::DataStore& store = window.findChild<ui::ComparisonView*>()->store();
   QVERIFY(store.path_to_id.count("same.txt") == 1);
   qputenv("PATH", oldPath);

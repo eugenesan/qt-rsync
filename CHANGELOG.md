@@ -210,9 +210,9 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   toolbar-symbolic and Backup document-save-as-template-symbolic, each falling
   back to the previous icon when the theme lacks it. A separator now sits left
   of the Overview mode checkbox. Preserve and Inventory no longer look pressed
-  in while on; like Compare, Synchronize, Profile and Filters they carry a
-  badge instead: blue while on, orange once they took effect on the current
-  comparison (decisions carried over, inventory fetched).
+  in while on. They show two marks instead: a green check in the top-left
+  corner while on, and the blue badge the other toolbar buttons use when the
+  current comparison has preserved decisions or its inventory.
 
 ## 0.2.1 — 2026-11-27
 

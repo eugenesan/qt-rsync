@@ -138,6 +138,31 @@ QIcon badgedIcon(const QIcon& base, const QColor& colour) {
   return QIcon(pixmap);
 }
 
+QIcon checkedIcon(const QIcon& base) {
+  QPixmap pixmap(64, 64);
+  pixmap.fill(Qt::transparent);
+  QPainter painter(&pixmap);
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  base.paint(&painter, 0, 0, 64, 64);
+  QPainterPath check;
+  check.moveTo(4.0, 13.0);
+  check.lineTo(10.0, 19.0);
+  check.lineTo(22.0, 5.0);
+  // A window-coloured outline keeps the mark readable over the icon.
+  QPen outline(QApplication::palette().color(QPalette::Window), 9.0);
+  outline.setCapStyle(Qt::RoundCap);
+  outline.setJoinStyle(Qt::RoundJoin);
+  painter.setPen(outline);
+  painter.drawPath(check);
+  QPen pen(QColor(QStringLiteral("#16A34A")), 5.0);
+  pen.setCapStyle(Qt::RoundCap);
+  pen.setJoinStyle(Qt::RoundJoin);
+  painter.setPen(pen);
+  painter.drawPath(check);
+  painter.end();
+  return QIcon(pixmap);
+}
+
 QIcon fileIcon(const QString&) {
   return actionIcon(5);  // neutral glyph; file-type icons are not generated yet
 }
