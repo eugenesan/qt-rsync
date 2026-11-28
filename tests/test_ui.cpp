@@ -80,6 +80,8 @@ class UiTest : public QObject {
   void mirrorModeTreatsDestinationOnlyAsDeletion();
   void realMirrorSyncDeletesDestinationOnlyFiles();
   void excludedFileIsNotTransferredByRealSync();
+  void failedSyncExplainsAndMarksStale();
+  void cancelledListingDoesNotSwallowNextCompare();
   void excludedCheckboxShowsExcludedRows();
   void unchangedOnlyShownWhenToggled();
   void layoutModesRearrangeWidgets();
@@ -779,6 +781,112 @@ void UiTest::realMirrorSyncDeletesDestinationOnlyFiles() {
            QByteArray("new content with a different length"));
   QVERIFY(!QFile::exists(destination + QStringLiteral("/old.txt")));
   QVERIFY(status->text().contains(QStringLiteral("click Compare to refresh")));
+}
+
+void UiTest::failedSyncExplainsAndMarksStale() {
+  // A sync that fails part way may already have written files: the reason
+  // (exit status and stderr) is shown and the comparison becomes stale.
+  QTemporaryDir dir;
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--list-only*) exit 0 ;;\n"
+             "  *--dry-run*) printf '%s\\n' "
+             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "esac\n"
+             "echo 'rsync: send_files failed to open \"a.txt\": Permission denied (13)' >&2\n"
+             "exit 23\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QVERIFY(sync->isEnabled());
+  QTimer::singleShot(200, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          !dialog->windowTitle().contains(QStringLiteral("synchronization"))) {
+        continue;
+      }
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains(QStringLiteral("Compare again"))) box->setChecked(false);
+      }
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains(QStringLiteral("Synchronize"))) button->click();
+      }
+      return;
+    }
+  });
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Synchronization failed")), 5000);
+  QVERIFY2(status->text().contains(QStringLiteral("partial transfer")),
+           qPrintable(status->text()));
+  QVERIFY2(status->text().contains(QStringLiteral("Permission denied")),
+           qPrintable(status->text()));
+  QVERIFY(!sync->isEnabled());
+  qputenv("PATH", oldPath);
+}
+
+void UiTest::cancelledListingDoesNotSwallowNextCompare() {
+  // Cancelling the unchanged-items listing must not leave a pending cancel
+  // that makes the next comparison report "cancelled".
+  QTemporaryDir dir;
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--dry-run*) printf '%s\\n' "
+             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "  *--list-only*/src/*) exec sleep 10 ;;\n"
+             "  *--list-only*) exit 0 ;;\n"
+             "esac\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  QAbstractButton* compare = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+  }
+  QVERIFY(compare != nullptr);
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  // Ask for unchanged items: this lists the source, which hangs here.
+  QMetaObject::invokeMethod(&window, "startInventory");
+  QTest::qWait(100);
+  QMetaObject::invokeMethod(&window, "cancelOperation");
+  QTest::qWait(500);
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")) ||
+          status->text().contains(QStringLiteral("Comparison cancelled")),
+      5000);
+  QVERIFY2(status->text().startsWith(QStringLiteral("Comparison complete")),
+           qPrintable(status->text()));
+  qputenv("PATH", oldPath);
 }
 
 void UiTest::excludedFileIsNotTransferredByRealSync() {

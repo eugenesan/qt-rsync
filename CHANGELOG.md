@@ -51,6 +51,21 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   a regular expression per line, and the destination metadata is moved into
   the view model instead of copied (post-compare metadata phase 1.1 s to 0.7 s
   on 530k items).
+- Fixed: a failed synchronization reported no reason (stderr had already been
+  consumed) and left the comparison fresh with Sync enabled; it now shows
+  rsync's explained exit status and stderr, as qpy does, and marks the
+  comparison stale because a partial run may have written files.
+- Fixed: verification parsed stdout and stderr from one buffer, so a warning
+  arriving mid-record could split an itemized line and report a false
+  mismatch; non-ASCII names could also be corrupted across reads. Stdout is
+  now kept as raw bytes and decoded once.
+- Fixed: cancelling the unchanged-items listing left the cancel pending, so
+  the next comparison or sync was discarded as cancelled. Compare also stays
+  disabled while destination metadata is gathered (a second compare used to
+  run alongside that listing and receive its results), Cancel works during
+  that phase, and a listing that fails to start no longer leaves the
+  comparison waiting. Each Verify or Sync replaces the previous temporary
+  rules file instead of keeping it until exit.
 
 ## 0.2.1 — 2026-11-27
 

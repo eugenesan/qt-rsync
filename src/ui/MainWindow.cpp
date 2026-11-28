@@ -282,7 +282,12 @@ class MainWindow::Private {
   bool stale = false;
   bool syncing = false;
   bool verifying = false;
-  QString operationOutput;
+  // Verify/sync stdout as raw bytes (decoded once, like the compare output)
+  // and stderr kept apart: mixing the two streams could split an itemized
+  // record with a warning, and stderr was consumed before a failure message
+  // could quote it.
+  QByteArray operationStdout;
+  QString operationStderr;
   // Raw compare stdout. It is decoded once when rsync finishes: decoding
   // each pipe chunk separately broke multi-byte UTF-8 names that straddled
   // a chunk boundary. compareScanned marks where the live count stopped.
@@ -1184,6 +1189,13 @@ MainWindow::MainWindow(QWidget* parent)
   connect(d_->inventoryProcess, &QProcess::finished, this, &MainWindow::onInventoryFinished);
   connect(d_->destinationInventoryProcess, &QProcess::finished, this,
           &MainWindow::onDestinationInventoryFinished);
+  // A listing that cannot start emits no finished(); complete without it.
+  connect(d_->destinationInventoryProcess, &QProcess::errorOccurred, this,
+          [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+              onDestinationInventoryFinished(-1, QProcess::CrashExit);
+            }
+          });
 
   // Compare stdout: count itemized records here; parse them in onCompareFinished().
   connect(d_->compareProcess, &QProcess::readyReadStandardOutput, this, [this]() {
@@ -1220,13 +1232,16 @@ MainWindow::MainWindow(QWidget* parent)
   // same stream. Keep every line for the verification diff, but only progress
   // (as a bar/label) and the summary reach the journal.
   const auto readOperationOutput = [this](QProcess* process) {
-    const QString text = core::cleanQtNoise(
-        QString::fromLocal8Bit(process->readAllStandardOutput()));
+    const QByteArray outputBytes = process->readAllStandardOutput();
+    d_->operationStdout += outputBytes;
+    // Progress and summary lines are display-only; decoding a chunk here
+    // cannot affect the verification parse, which uses operationStdout.
+    const QString text = core::cleanQtNoise(QString::fromLocal8Bit(outputBytes));
     const QString errorText = core::cleanQtNoise(
         QString::fromLocal8Bit(process->readAllStandardError()));
+    d_->operationStderr += errorText;
     for (const QString& chunk : {text, errorText}) {
       if (chunk.isEmpty()) continue;
-      d_->operationOutput += chunk;
       const auto lines = chunk.split(QRegularExpression(QStringLiteral("[\r\n]+")));
       for (const QString& line : lines) {
         const QString clean = line.trimmed();
@@ -1625,6 +1640,8 @@ void MainWindow::setStatus(const QString& text) {
 }
 
 void MainWindow::startCompare() {
+  // A cancel that ended an earlier listing must not swallow this result.
+  d_->cancelled = false;
   d_->suppressLocationStale = true;
   d_->source->setText(withTrailingSlash(d_->source->text()));
   d_->destination->setText(withTrailingSlash(d_->destination->text()));
@@ -1821,6 +1838,12 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   // while verifying or synchronizing. Leaving a bright 100% bar on screen
   // after Compare was a visible mismatch.
   d_->comparisonAwaitingMetadata = true;
+  // Compare stays disabled until finishComparison(): a second compare
+  // started now would run alongside this listing on the same endpoints,
+  // and the listing would then complete the new comparison with old data.
+  // Cancel stays available for a slow remote listing.
+  d_->compare->setEnabled(false);
+  if (d_->cancel != nullptr) d_->cancel->setEnabled(true);
   d_->progress->hide();
   setStatus(QStringLiteral("Gathering destination metadata..."));
 }
@@ -1848,6 +1871,7 @@ void MainWindow::startDestinationInventory() {
 }
 
 void MainWindow::startInventory() {
+  d_->cancelled = false;
   d_->inventoryChanges.clear();
   d_->destinationInventoryForUnchanged = false;
   const core::ProcessSpec spec =
@@ -1907,7 +1931,14 @@ void MainWindow::mergeInventoryChanges() {
 }
 
 void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
-  if (d_->cancelled) return;
+  if (d_->cancelled) {
+    // Consume the cancel; leaving it set made the next compare or sync
+    // report "cancelled" and drop its result.
+    d_->cancelled = false;
+    d_->progress->hide();
+    setStatus(QStringLiteral("Listing cancelled"));
+    return;
+  }
   const QString sourceText = core::cleanQtNoise(
       QString::fromLocal8Bit(d_->inventoryProcess->readAllStandardOutput()));
   d_->inventoryChanges = core::parseInventory(sourceText);
@@ -1931,7 +1962,20 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
 }
 
 void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
-  if (d_->cancelled) return;
+  if (d_->cancelled) {
+    d_->cancelled = false;
+    d_->destinationInventoryForUnchanged = false;
+    // A cancelled metadata listing still completes the comparison, without
+    // destination sizes and dates; otherwise Compare stayed disabled.
+    if (d_->comparisonAwaitingMetadata) {
+      appendJournalLine(QStringLiteral(
+          "Destination metadata listing cancelled; sizes and dates are not shown."));
+      finishComparison();
+    } else {
+      setStatus(QStringLiteral("Listing cancelled"));
+    }
+    return;
+  }
   core::ScopedPerf parsePerf("compare.destinationParse");
   const QString text = core::cleanQtNoise(
       QString::fromLocal8Bit(d_->destinationInventoryProcess->readAllStandardOutput()));
@@ -2086,6 +2130,8 @@ void MainWindow::verifyPlan() {
       d_->plan.comparisonSignature.isEmpty()) {
     refreshPlan();
   }
+  // One rules file per operation; the previous one is no longer used.
+  delete d_->filterFile;
   d_->filterFile = new QTemporaryFile(
       QDir::tempPath() + QStringLiteral("/qt-rsync-plan-XXXXXX.rules"), this);
   if (!d_->filterFile->open()) {
@@ -2101,7 +2147,9 @@ void MainWindow::verifyPlan() {
   clearCommandPreview();
   d_->syncing = false;
   d_->verifying = true;
-  d_->operationOutput.clear();
+  d_->cancelled = false;
+  d_->operationStdout.clear();
+  d_->operationStderr.clear();
   setOperationControls(true);
   setStatus(QStringLiteral("Verifying..."));
   d_->operationProcess->start(spec.program, spec.arguments);
@@ -2112,6 +2160,7 @@ void MainWindow::synchronize() {
       d_->plan.comparisonSignature.isEmpty()) {
     refreshPlan();
   }
+  delete d_->filterFile;
   d_->filterFile = new QTemporaryFile(
       QDir::tempPath() + QStringLiteral("/qt-rsync-plan-XXXXXX.rules"), this);
   if (!d_->filterFile->open()) {
@@ -2131,8 +2180,10 @@ void MainWindow::synchronize() {
   clearCommandPreview();
   d_->syncing = true;
   d_->verifying = false;
+  d_->cancelled = false;
   d_->syncProgressClock.restart();
-  d_->operationOutput.clear();
+  d_->operationStdout.clear();
+  d_->operationStderr.clear();
   setOperationControls(true);
   d_->progress->show();
   d_->progress->setValue(0);
@@ -2153,19 +2204,25 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     return;
   }
   d_->progress->hide();
-  const QString stderr = QString::fromLocal8Bit(d_->operationProcess->readAllStandardError());
+  d_->operationStdout += d_->operationProcess->readAllStandardOutput();
+  d_->operationStderr += core::cleanQtNoise(
+      QString::fromLocal8Bit(d_->operationProcess->readAllStandardError()));
+  const QString stderr = d_->operationStderr.trimmed();
   const bool ok = status == QProcess::NormalExit && exitCode == 0;
+  // What went wrong, like qpy: rsync's exit status explained, then stderr.
+  const auto failure = [&]() {
+    QString detail = status == QProcess::NormalExit
+                         ? core::explainRsyncExit(exitCode)
+                         : QStringLiteral("rsync terminated unexpectedly.");
+    if (!stderr.isEmpty()) detail += QLatin1Char(' ') + stderr;
+    return detail;
+  };
   if (d_->syncing) {
     d_->syncing = false;
-    if (!ok) {
-      setStatus(QStringLiteral("Synchronization failed"));
-      setStatus(QStringLiteral("Synchronization failed: %1")
-                              .arg(stderr.trimmed()));
-      playCompletionSound(QStringLiteral("error"));
-      return;
-    }
-    // Writing changes the destination, so this comparison is stale immediately.
-    // An automatic re-compare runs only if the confirmation dialog asked for it.
+    // Writing changes the destination, so this comparison is stale whether
+    // the run succeeded or failed part way (exit 23/24 still wrote files).
+    // An automatic re-compare runs only after a successful run that the
+    // confirmation dialog asked for.
     d_->stale = true;
     d_->verified = false;
     updateStateIcons();
@@ -2174,6 +2231,12 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->stateLabel->setText(
         QStringLiteral("State: Stale after synchronization"));
     d_->stateLabel->setStyleSheet(QStringLiteral("color: #EA580C;"));
+    if (!ok) {
+      appendJournalLine(QStringLiteral("Synchronization failed: ") + failure());
+      setStatus(QStringLiteral("Synchronization failed: %1").arg(failure()));
+      playCompletionSound(QStringLiteral("error"));
+      return;
+    }
     const auto& summary = d_->plan.summary;
     appendJournalLine(
         QStringLiteral("Synchronized: %1 item(s), %2")
@@ -2192,11 +2255,12 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
   setStatus(QStringLiteral("Verification finished"));
   if (!ok) {
     d_->verified = false;
-    setStatus(QStringLiteral("Verification failed: %1").arg(stderr.trimmed()));
+    setStatus(QStringLiteral("Verification failed: %1").arg(failure()));
     return;
   }
   const core::ParseResult parsed = core::parseOutput(
-      d_->operationOutput, d_->profile.transfer.mirrorEnabled());
+      core::cleanQtNoise(QString::fromLocal8Bit(d_->operationStdout)),
+      d_->profile.transfer.mirrorEnabled());
   const core::PlanMismatch mismatch = core::comparePlanToChanges(
       d_->plan, parsed.changes, &d_->comparison->decisions());
   d_->verified = mismatch.valid();
@@ -2232,6 +2296,8 @@ void MainWindow::cancelOperation() {
     target = d_->operationProcess;
   } else if (d_->inventoryProcess->state() != QProcess::NotRunning) {
     target = d_->inventoryProcess;
+  } else if (d_->destinationInventoryProcess->state() != QProcess::NotRunning) {
+    target = d_->destinationInventoryProcess;
   }
   if (target == nullptr) return;
   d_->cancelled = true;
