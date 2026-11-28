@@ -33,6 +33,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   through string views without a per-line string list; itemized codes and
   times are shared between rows (parse 0.68 s to 0.50 s, compare end to end
   7.2 s to 5.5 s on 530k items).
+- Loading a comparison into the view model moves the columns instead of
+  copying them, looks parents up without temporary strings and collects
+  missing parent folders without inserting every ancestor of every row into an
+  ordered set.
 
 ## 0.2.1 — 2026-11-27
 

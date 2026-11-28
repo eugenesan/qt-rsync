@@ -59,13 +59,25 @@ inline QString wrapTooltipPath(const QString& path) {
 #include <fstream>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace qt_rsync::model {
 
 using DecisionHook = void (*)(int path_id, int decision);
+
+// Hash for path_to_id that accepts std::string_view lookups, so parent and
+// ancestor lookups do not build a temporary std::string per row.
+struct PathHash {
+  using is_transparent = void;
+  std::size_t operator()(std::string_view value) const noexcept {
+    return std::hash<std::string_view>{}(value);
+  }
+};
+using PathIndex = std::unordered_map<std::string, int, PathHash, std::equal_to<>>;
 inline DecisionHook g_decision_hook = nullptr;
 
 enum Action { Create = 0, Update = 1, Metadata = 2, Delete = 3, DestOnly = 4, NoChange = 5 };
@@ -103,7 +115,7 @@ struct DataStore {
   mutable std::vector<std::string> folded_paths;
   mutable bool folded_paths_ready_ = false;
   std::vector<char> collapsed;
-  std::unordered_map<std::string, int> path_to_id;
+  PathIndex path_to_id;
   int action_mask = 0;  // 0 means "all actions"
   std::string pattern;
   bool pattern_glob = false;
@@ -178,7 +190,7 @@ struct DataStore {
       std::size_t slash = path.rfind('/');
       parents[i] = -1;
       if (slash != std::string::npos) {
-        auto parent_it = path_to_id.find(path.substr(0, slash));
+        auto parent_it = path_to_id.find(std::string_view(path).substr(0, slash));
         if (parent_it != path_to_id.end()) parents[i] = parent_it->second;
       }
       is_dir[i] = (i < static_cast<int>(kinds.size()) && kinds[i] == 1) ? 1 : 0;
@@ -207,18 +219,20 @@ struct DataStore {
     derive_text(start, end);
   }
 
-  void load_direct(const std::vector<std::string>& paths_,
-                   const std::vector<int>& actions_,
-                   const std::vector<int>& kinds_,
-                   const std::vector<long long>& sizes_,
-                   const std::vector<int>& decisions_,
-                   const std::vector<std::string>& times_) {
-    paths = paths_;
-    actions = actions_;
-    kinds = kinds_;
-    sizes = sizes_;
-    times = times_;
-    decisions = decisions_;
+  // Takes the columns by value: callers that pass temporaries (loadChanges)
+  // move half a million strings in instead of copying them.
+  void load_direct(std::vector<std::string> paths_,
+                   std::vector<int> actions_,
+                   std::vector<int> kinds_,
+                   std::vector<long long> sizes_,
+                   std::vector<int> decisions_,
+                   std::vector<std::string> times_) {
+    paths = std::move(paths_);
+    actions = std::move(actions_);
+    kinds = std::move(kinds_);
+    sizes = std::move(sizes_);
+    times = std::move(times_);
+    decisions = std::move(decisions_);
     const int count = static_cast<int>(paths.size());
     parents.resize(count);
     is_dir.resize(count);
@@ -228,6 +242,7 @@ struct DataStore {
     folded_names.resize(count);
     folded_paths.resize(count);
     path_to_id.clear();
+    path_to_id.reserve(static_cast<std::size_t>(count) + count / 8);
     for (int i = 0; i < count; ++i) path_to_id[paths[i]] = i;
     derive_range(0, count);
     decision_log.clear();
@@ -311,21 +326,31 @@ struct DataStore {
   // lay the rows out in tree order (folder, its files, then its subfolders).
   void add_directories() {
     synthetic.resize(paths.size(), 0);
-    std::set<std::string> dirs;
-    for (const std::string& path : paths) {
-      if (path == root_path()) continue;
-      std::size_t slash = path.rfind('/');
-      std::string parent = slash == std::string::npos ? "" : path.substr(0, slash);
-      while (!parent.empty()) {
-        dirs.insert(parent);
-        std::size_t next = parent.rfind('/');
-        parent = next == std::string::npos ? "" : parent.substr(0, next);
+    // Collect the missing ancestor folders. rsync reports most folders
+    // itself, so the walk up from a path stops at the first ancestor that
+    // is already a row or already collected; inserting every ancestor of
+    // every path into an ordered set cost several string copies per row.
+    std::vector<std::string> dirs;
+    {
+      core::ScopedPerf collectPerf("addDirs.collect");
+      std::unordered_set<std::string_view, PathHash, std::equal_to<>> seen;
+      for (const std::string& path : paths) {
+        if (path == root_path()) continue;
+        std::string_view parent(path);
+        std::size_t slash = parent.rfind('/');
+        while (slash != std::string_view::npos && slash > 0) {
+          parent = parent.substr(0, slash);
+          if (path_to_id.find(parent) != path_to_id.end()) break;
+          if (!seen.insert(parent).second) break;
+          dirs.emplace_back(parent);
+          slash = parent.rfind('/');
+        }
       }
+      // Same id order as before: synthesized folders in path order.
+      std::sort(dirs.begin(), dirs.end());
     }
-    core::ScopedPerf collectPerf("addDirs.collect");
     const int start = static_cast<int>(paths.size());
     for (const std::string& dir : dirs) {
-      if (path_to_id.count(dir)) continue;
       int id = static_cast<int>(paths.size());
       paths.push_back(dir);
       actions.push_back(NoChange);
@@ -1602,9 +1627,9 @@ inline void loadChanges(DataStore& store, const QVector<core::Change>& changes) 
   decisions.reserve(changes.size());
   times.reserve(changes.size());
   for (const core::Change& change : changes) {
-    QString path = change.path;
-    while (path.endsWith('/') && path.size() > 1) path.chop(1);
-    paths.push_back(path.toStdString());
+    QStringView path(change.path);
+    while (path.endsWith(u'/') && path.size() > 1) path.chop(1);
+    paths.push_back(path.toUtf8().toStdString());
     switch (change.action) {
       case core::Action::Create: actions.push_back(Create); break;
       case core::Action::UpdateContent: actions.push_back(Update); break;
@@ -1620,7 +1645,8 @@ inline void loadChanges(DataStore& store, const QVector<core::Change>& changes) 
   }
   {
     core::ScopedPerf perf("loadChanges.load_direct");
-    store.load_direct(paths, actions, kinds, sizes, decisions, times);
+    store.load_direct(std::move(paths), std::move(actions), std::move(kinds),
+                      std::move(sizes), std::move(decisions), std::move(times));
   }
   {
     core::ScopedPerf perf("loadChanges.add_directories");
