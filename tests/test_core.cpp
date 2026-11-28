@@ -118,6 +118,11 @@ class CoreTest : public QObject {
   void askpassEnvironmentRefusesWithoutHelperOrSession();
   void profilesDirectoryIsCreated();
   void backupDirectoryIsInspectedBeforeSync();
+
+  // qpy tests with no Qt counterpart until now
+  void deletedSizeCountsReportedSizesWithoutMetadata();
+  void incrementalProgressAndSummaryLines();
+  void rsyncExitCodesAreExplained();
 };
 
 void CoreTest::changeProperties() {
@@ -1538,6 +1543,77 @@ void CoreTest::backupDirectoryIsInspectedBeforeSync() {
   // A remote Destination's backup folder is not probed.
   QCOMPARE(inspectBackupDirectory(profileWith(QStringLiteral("/recovery"), true)).state,
            BackupDirectoryState::UncheckedRemote);
+}
+
+void CoreTest::deletedSizeCountsReportedSizesWithoutMetadata() {
+  // qpy test_deleted_size_*: without a destination listing, a deleted
+  // child's reported size and an explicit destination size still count,
+  // and the folder itself is not added on top.
+  SyncProfile profile;
+  profile.source = parseEndpoint(QStringLiteral("/src/"));
+  profile.destination = parseEndpoint(QStringLiteral("/dst/"));
+  profile.transfer.mode = SyncMode::Mirror;
+  const auto change = [](const QString& path, Kind kind) {
+    Change result;
+    result.path = path;
+    result.action = Action::Delete;
+    result.kind = kind;
+    result.itemizedCode = QStringLiteral("*deleting");
+    return result;
+  };
+  QVector<Change> changes{change(QStringLiteral("old/"), Kind::Directory),
+                          change(QStringLiteral("old/a"), Kind::File),
+                          change(QStringLiteral("lone.txt"), Kind::File)};
+  changes[1].size = 1000;
+  changes[2].destinationSize = 500;
+  QCOMPARE(buildExecutionPlan(profile, changes, Decisions()).summary.deletedSize,
+           std::int64_t(1500));
+  // A deleted folder inside a deleted folder still contributes its files
+  // (qpy skipped them).
+  changes << change(QStringLiteral("old/sub/"), Kind::Directory)
+          << change(QStringLiteral("old/sub/x"), Kind::File);
+  changes.last().size = 10;
+  QCOMPARE(buildExecutionPlan(profile, changes, Decisions()).summary.deletedSize,
+           std::int64_t(1510));
+  // With destination metadata: files counted once, folders not at all.
+  QVector<Change> listed{change(QStringLiteral("old/"), Kind::Directory),
+                         change(QStringLiteral("old/a"), Kind::File),
+                         change(QStringLiteral("old/b"), Kind::File),
+                         change(QStringLiteral("lone.txt"), Kind::File)};
+  DestinationMetadata metadata;
+  metadata.insert(QStringLiteral("old"), {4096, QStringLiteral("t")});
+  metadata.insert(QStringLiteral("old/a"), {1000, QStringLiteral("t")});
+  metadata.insert(QStringLiteral("old/b"), {2000, QStringLiteral("t")});
+  metadata.insert(QStringLiteral("lone.txt"), {500, QStringLiteral("t")});
+  QCOMPARE(buildExecutionPlan(profile, listed, Decisions(), metadata).summary.deletedSize,
+           std::int64_t(3500));
+}
+
+void CoreTest::incrementalProgressAndSummaryLines() {
+  // A dry run walks the trees incrementally: ir-chk, not to-chk.
+  const auto progress = parseSyncProgress(QStringLiteral(
+      "              0   0%    0.00kB/s    0:00:00 (xfr#0, ir-chk=1017/1581)"));
+  QVERIFY(progress.has_value());
+  QCOMPARE(progress->filesCompleted, 0);
+  QCOMPARE(progress->filesRemaining, 1017);
+  QCOMPARE(progress->filesTotal, 1581);
+  QCOMPARE(progress->percent, 36);
+  // Only summaries and errors reach the journal from operation output.
+  QVERIFY(isRsyncSummaryLine(QStringLiteral("Number of files: 10")));
+  QVERIFY(isRsyncSummaryLine(QStringLiteral("sent 1,234 bytes  received 56 bytes")));
+  QVERIFY(isRsyncSummaryLine(QStringLiteral("rsync: failed: permission denied")));
+  QVERIFY(!isRsyncSummaryLine(QStringLiteral(
+      ">f+++++++++|qpy-rsync|8|qpy-rsync|2024/01/01|qpy-rsync|file.txt")));
+  QVERIFY(!isRsyncSummaryLine(
+      QStringLiteral("  8 100%    0.00kB/s    0:00:00 (xfr#1, to-chk=0/1)")));
+}
+
+void CoreTest::rsyncExitCodesAreExplained() {
+  QVERIFY(explainRsyncExit(23).contains(QStringLiteral("partial transfer")));
+  QVERIFY(explainRsyncExit(24).contains(QStringLiteral("vanished")));
+  QVERIFY(explainRsyncExit(1).contains(QStringLiteral("syntax or usage")));
+  QVERIFY(explainRsyncExit(30).contains(QStringLiteral("timed out")));
+  QCOMPARE(explainRsyncExit(99), QStringLiteral("rsync exited with status 99."));
 }
 
 QTEST_MAIN(CoreTest)

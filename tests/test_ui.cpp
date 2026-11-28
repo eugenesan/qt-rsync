@@ -252,6 +252,16 @@ class UiTest : public QObject {
   void syncDialogSaysWhatVerificationRan();
   void conflictReviewFollowsTheDetectionSetting();
   void backupStatusIsJournaledOnce();
+
+  // Batch C: advanced listing options
+  void preloadListsSourceWithDestination();
+  void twoPassListsWhatTheFiltersHid();
+
+  // Batch C: qpy tests with no Qt counterpart until now
+  void verificationFollowsDecisionsAndStaleness();
+  void undoButtonFollowsDecisionHistory();
+  void unknownDestinationSizeIsBlank();
+  void crashedCompareIsReportedAsAFailure();
 };
 
 void UiTest::initTestCase() {
@@ -4211,6 +4221,246 @@ void UiTest::backupStatusIsJournaledOnce() {
   QVERIFY2(journalText(window).contains(QStringLiteral(
                "Backup is inside Destination. Backup directory does not exist yet")),
            qPrintable(journalText(window)));
+}
+
+namespace {
+// Writes settingsrc into a fresh config folder for the lifetime of the
+// object and restores XDG_CONFIG_HOME afterwards.
+class ScopedSettings {
+ public:
+  explicit ScopedSettings(const QByteArray& ini) : old_(qgetenv("XDG_CONFIG_HOME")) {
+    QDir().mkpath(dir_.path() + QStringLiteral("/qt-rsync"));
+    QFile file(dir_.path() + QStringLiteral("/qt-rsync/settingsrc"));
+    if (file.open(QIODevice::WriteOnly)) file.write(ini);
+    qputenv("XDG_CONFIG_HOME", dir_.path().toUtf8());
+  }
+  ~ScopedSettings() { qputenv("XDG_CONFIG_HOME", old_); }
+  ScopedSettings(const ScopedSettings&) = delete;
+  ScopedSettings& operator=(const ScopedSettings&) = delete;
+
+ private:
+  QTemporaryDir dir_;
+  QByteArray old_;
+};
+
+QString readFile(const QString& path) {
+  QFile file(path);
+  return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+}  // namespace
+
+void UiTest::preloadListsSourceWithDestination() {
+  // With inventory_preload the source listing runs while the destination
+  // metadata is still being listed, and unchanged items need no later rsync.
+  ScopedSettings settings("[advanced]\ninventory_preload=true\n");
+  QTemporaryDir log;
+  const QByteArray calls = (log.path() + QStringLiteral("/calls")).toUtf8();
+  FakeRsync rsync("case \"$*\" in\n"
+                  "  *--dry-run*) printf '%s\\n' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|new.txt' ;;\n"
+                  "  *--list-only*/dst/*) echo dst-begin >> '" + calls + "'; sleep 0.5;\n"
+                  "    printf '%s\\n' '-rw-r--r--          7 2026/11/20 10:00:00 same.txt';\n"
+                  "    echo dst-end >> '" + calls + "' ;;\n"
+                  "  *--list-only*) echo src >> '" + calls + "';\n"
+                  "    printf '%s\\n' '-rw-r--r--          7 2026/11/20 10:00:00 same.txt' "
+                  "'-rw-r--r--          1 2026/11/20 10:00:00 new.txt' ;;\n"
+                  "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Unchanged items: 1")),
+                           5000);
+  QCOMPARE(readFile(QString::fromUtf8(calls)).split(QLatin1Char('\n'), Qt::SkipEmptyParts),
+           (QStringList{QStringLiteral("dst-begin"), QStringLiteral("src"),
+                        QStringLiteral("dst-end")}));
+  const QString journal = journalText(window);
+  QVERIFY(journal.contains(QStringLiteral("Comparison complete: 1 changed item(s)")));
+  QVERIFY(journal.contains(QStringLiteral("Unchanged items: 1 of 2 listed object(s)")));
+  const model::DataStore& store = window.findChild<ui::ComparisonView*>()->store();
+  QCOMPARE(store.path_to_id.count("same.txt"), std::size_t(1));
+  // Showing unchanged items now lists nothing again.
+  QTest::qWait(200);
+  QCOMPARE(readFile(QString::fromUtf8(calls)).count(QStringLiteral("src")), 1);
+}
+
+void UiTest::twoPassListsWhatTheFiltersHid() {
+  QTemporaryDir log;
+  const QByteArray calls = (log.path() + QStringLiteral("/calls")).toUtf8();
+  const QByteArray script =
+      "echo \"$*\" >> '" + calls + "'\n"
+      "case \"$*\" in\n"
+      "  *--dry-run*) printf '%s\\n' "
+      "'.f..t......|qpy-rsync|1|qpy-rsync|2026/11/20-10:00:00|qpy-rsync|hidden.txt' ;;\n"
+      "  *--list-only*excluded/*) printf '%s\\n' "
+      "'-rw-r--r--          7 2026/11/20 10:00:00 other.txt' ;;\n"
+      "  *--list-only*) printf '%s\\n' "
+      "'-rw-r--r--          9 2026/11/21 11:00:00 hidden.txt' "
+      "'-rw-r--r--          5 2026/11/21 11:00:00 excluded/big.bin' ;;\n"
+      "esac\n";
+  QTemporaryDir profiles;
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("filtered");
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
+  profile.filterText = QStringLiteral("- excluded/");
+  profile.filters = core::filterTextToRules(profile.filterText);
+  const QString path = profiles.path() + QStringLiteral("/filtered.json");
+  core::storage::saveProfile(path, profile);
+  const auto run = [&](const QByteArray& ini) -> QStringList {
+    ScopedSettings settings(ini);
+    FakeRsync rsync(script);
+    QFile::remove(QString::fromUtf8(calls));
+    ui::MainWindow window;
+    QMetaObject::invokeMethod(&window, "loadProfileFile", Q_ARG(QString, path));
+    buttonWithText(window, QStringLiteral("Compare"))->click();
+    auto* status = window.findChild<QLineEdit*>("status-label");
+    if (!QTest::qWaitFor(
+            [status]() {
+              return status->text().startsWith(QStringLiteral("Comparison complete"));
+            },
+            5000)) {
+      return {QStringLiteral("timeout"), status->text(), journalText(window)};
+    }
+    const model::DataStore& store = window.findChild<ui::ComparisonView*>()->store();
+    const int id = store.path_to_id.at("hidden.txt");
+    QStringList result{
+        QString::number(readFile(QString::fromUtf8(calls)).count(QStringLiteral("--list-only"))),
+        QString::number(store.dest_sizes.at(id)), journalText(window)};
+    QFile::remove(QString::fromUtf8(calls));
+    return result;
+  };
+  // Default: one filtered listing; the hidden item gets no destination size.
+  QStringList off = run("[advanced]\ndest_metadata_two_pass=false\n");
+  QCOMPARE(off.at(0), QStringLiteral("1"));
+  QCOMPARE(off.at(1), QStringLiteral("0"));
+  // Two passes: an unfiltered listing fills in only what the filters hid.
+  QStringList on = run("[advanced]\ndest_metadata_two_pass=true\n");
+  QCOMPARE(on.at(0), QStringLiteral("2"));
+  QCOMPARE(on.at(1), QStringLiteral("9"));
+  QVERIFY2(on.at(2).contains(QStringLiteral(
+               "Destination metadata, unfiltered pass: 1 of 1 object(s) hidden by the "
+               "filters found")),
+           qPrintable(on.at(2)));
+}
+
+void UiTest::verificationFollowsDecisionsAndStaleness() {
+  // qpy's execution gate, observed through the sync confirmation: verified
+  // after Verify, revoked by a decision change, granted again by another
+  // Verify, and blocked while the comparison is stale.
+  FakeRsync rsync("case \"$*\" in\n"
+                  "  *--dry-run*) printf '%s\\n' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|b.txt' ;;\n"
+                  "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QTest::qWait(200);
+  QAbstractButton* sync = buttonWithText(window, QStringLiteral("Synchronize"));
+  QVERIFY(sync != nullptr);
+  // Opens the confirmation, records its heading and cancels it.
+  const auto confirmationHeading = [&]() {
+    QString heading;
+    QTimer::singleShot(50, [&heading]() {
+      QWidget* modal = QApplication::activeModalWidget();
+      if (modal == nullptr) return;
+      if (auto* label = modal->findChild<QLabel*>(QStringLiteral("confirmation-heading"))) {
+        heading = label->text();
+      }
+      modal->close();
+    });
+    sync->click();
+    return heading.section(QLatin1Char(' '), 0, 2);
+  };
+  QCOMPARE(confirmationHeading(), QStringLiteral("Review selected synchronization"));
+  QMetaObject::invokeMethod(&window, "verifyPlan");
+  QCOMPARE(status->text(), QStringLiteral("Selected decisions verified."));
+  QCOMPARE(confirmationHeading(), QStringLiteral("Review verified synchronization"));
+  // A decision change revokes the verification.
+  auto* view = window.findChild<ui::ComparisonView*>();
+  view->applyDecision(QStringLiteral("b.txt"), static_cast<int>(core::Decision::Exclude));
+  QCOMPARE(confirmationHeading(), QStringLiteral("Review selected synchronization"));
+  // Verify can run again after a success.
+  QMetaObject::invokeMethod(&window, "verifyPlan");
+  QCOMPARE(status->text(), QStringLiteral("Selected decisions verified."));
+  QCOMPARE(confirmationHeading(), QStringLiteral("Review verified synchronization"));
+  // A changed method makes the comparison stale; Verify is then blocked.
+  auto* mode = window.findChild<QComboBox*>(QStringLiteral("mode-selector"));
+  if (mode == nullptr) {
+    for (QComboBox* box : window.findChildren<QComboBox*>()) {
+      if (box->count() >= 3) mode = box;
+    }
+  }
+  QVERIFY(mode != nullptr);
+  mode->setCurrentIndex((mode->currentIndex() + 1) % mode->count());
+  QMetaObject::invokeMethod(&window, "verifyPlan");
+  QCOMPARE(status->text(),
+           QStringLiteral("Verification blocked: the comparison is stale. Compare again."));
+}
+
+void UiTest::undoButtonFollowsDecisionHistory() {
+  ui::MainWindow window;
+  auto* view = window.findChild<ui::ComparisonView*>();
+  view->setChanges(fileChanges({QStringLiteral("a.txt")}));
+  auto* undo = window.findChild<QToolButton*>(QStringLiteral("undo-button"));
+  QVERIFY(undo != nullptr);
+  QVERIFY(!undo->isEnabled());
+  view->applyDecision(QStringLiteral("a.txt"), static_cast<int>(core::Decision::Exclude));
+  QVERIFY(undo->isEnabled());
+  undo->click();
+  QVERIFY(!undo->isEnabled());
+  QVERIFY(!view->decisions().hasExplicit());
+}
+
+void UiTest::unknownDestinationSizeIsBlank() {
+  // A size the destination listing did not report is unknown, not 0 B.
+  ui::ComparisonView view;
+  QVector<core::Change> changes = fileChanges({QStringLiteral("updated.txt"),
+                                               QStringLiteral("gone.txt")});
+  changes[0].action = core::Action::UpdateContent;
+  changes[0].size = 500;
+  changes[1].action = core::Action::Delete;
+  changes[1].size.reset();
+  view.setChanges(changes);
+  QHash<QString, QPair<qlonglong, QString>> metadata;
+  metadata.insert(QStringLiteral("gone.txt"), {320, QStringLiteral("t")});
+  view.applyDestinationMetadata(metadata);
+  auto* destination = view.findChildren<QTableView*>().value(2);
+  QVERIFY(destination != nullptr);
+  const auto& store = view.store();
+  const auto shown = [&](const char* path) {
+    const int row = store.row_of_id.at(store.path_to_id.at(path));
+    return destination->model()->index(row, 7).data().toString();
+  };
+  QCOMPARE(shown("updated.txt"), QString());
+  QCOMPARE(shown("gone.txt"), QStringLiteral("320 B"));
+}
+
+void UiTest::crashedCompareIsReportedAsAFailure() {
+  // An rsync that dies from a signal is a failure, not an empty result.
+  FakeRsync rsync("printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n"
+                  "kill -SEGV $$\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(!status->text().startsWith(QStringLiteral("Comparing")) &&
+                               !status->text().isEmpty() &&
+                               status->text() != QStringLiteral("No profile loaded"),
+                           5000);
+  QVERIFY2(!status->text().startsWith(QStringLiteral("Comparison complete")),
+           qPrintable(status->text()));
+  QVERIFY2(status->text().contains(QStringLiteral("fail"), Qt::CaseInsensitive) ||
+               status->text().contains(QStringLiteral("crash"), Qt::CaseInsensitive),
+           qPrintable(status->text()));
+  QVERIFY(buttonWithText(window, QStringLiteral("Compare"))->isEnabled());
 }
 
 QTEST_MAIN(UiTest)

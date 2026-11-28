@@ -153,6 +153,17 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   of them. The backup folder's state (missing, empty, not empty, not a folder,
   remote) and backup validation problems are journaled once when the profile
   or backup changes and before Sync.
+- Advanced settings now act: Preload the source listing lists the source
+  together with the destination metadata after each compare, so unchanged
+  items need no later rsync (about half the wall time when the endpoints do
+  not compete for one disk); Use two rsync runs adds an unfiltered destination
+  listing only when changed items are missing from the filtered one. The
+  default stays one filtered listing, which skips excluded subtrees (3.5x
+  faster in a test with 80% excluded) and keeps excluded objects out of the
+  unchanged items. Without a destination listing, the plan's deleted size
+  counts the sizes reported on the deletions instead of 0 B. New tests for the
+  verification lifecycle, the Undo button, blank unknown destination sizes, a
+  crashed rsync, incremental progress and rsync exit codes.
 
 ## 0.2.1 — 2026-11-27
 

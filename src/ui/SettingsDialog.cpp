@@ -472,11 +472,12 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
       settings.value(QStringLiteral("advanced/dest_metadata_two_pass"), false).toBool());
   twoPass_->setToolTip(
       QStringLiteral(
-          "Off by default: one unfiltered rsync listing fills in destination "
-          "sizes and dates after a compare. Turn on to run a filtered listing "
-          "first and an unfiltered one only for paths the filters hid. This "
-          "can be faster when the profile excludes very large subtrees, but "
-          "normally costs an extra rsync process and SSH handshake."));
+          "Off by default: one rsync listing with the profile filters fills "
+          "in destination sizes and dates after a compare; excluded subtrees "
+          "are not listed. Turn on to add an unfiltered listing, run only when "
+          "changed items are missing from the filtered one (filter rules that "
+          "depend on the receiving side, such as per-directory merge files). "
+          "It costs an extra rsync process and SSH handshake when it runs."));
   advancedLayout->addWidget(twoPass_);
   inventoryPreload_ = new QCheckBox(
       QStringLiteral("Preload the source listing for unchanged items"),

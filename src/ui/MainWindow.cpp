@@ -302,6 +302,15 @@ class MainWindow::Private {
   bool verifiedByDryRun = false;
   // The last backup status journaled by updateBackupStatus().
   QString lastBackupMessage;
+  // advanced/inventory_preload: the source listing was started together
+  // with the destination metadata listing for this comparison, and has
+  // finished while the comparison still waited for the metadata.
+  bool sourcePreloaded = false;
+  bool sourceListingReady = false;
+  // advanced/dest_metadata_two_pass: the unfiltered listing for changed
+  // paths the profile filters hid from the first, filtered one.
+  bool metadataSecondPass = false;
+  QSet<QString> metadataMissing;
   QTimer* settingsTimer = nullptr;
   QTimer* searchTimer = nullptr;
   QHash<QString, QVariant> pendingSettings;
@@ -2197,10 +2206,25 @@ void MainWindow::startDestinationInventory() {
       core::buildInventorySpec(d_->profile, d_->profile.destination);
   d_->listingBytes.remove(d_->destinationInventoryProcess);
   d_->listingLines.remove(d_->destinationInventoryProcess);
+  d_->metadataSecondPass = false;
+  d_->metadataMissing.clear();
   beginRsyncRun(d_->destinationInventoryProcess, QStringLiteral("destination listing"),
                 spec);
   setProcessEnvironment(spec, d_->destinationInventoryProcess);
   startRsyncProcess(d_->destinationInventoryProcess, spec);
+  // Preload: list the source at the same time, so showing unchanged items
+  // needs no rsync later. Two listings at once help when the endpoints are
+  // separate disks (measured: about half the wall time), and can compete on
+  // a single disk, hence opt-in as in qpy.
+  d_->sourcePreloaded = false;
+  d_->sourceListingReady = false;
+  if (!d_->unchangedLoaded &&
+      core::storage::Settings()
+          .value(QStringLiteral("advanced/inventory_preload"), false)
+          .toBool()) {
+    d_->sourcePreloaded = true;
+    startInventory();
+  }
 }
 
 void MainWindow::startInventory() {
@@ -2311,6 +2335,12 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   appendJournalLine(QStringLiteral("Source listing: %1 object(s), parsed in %2 s.")
                         .arg(d_->inventoryChanges.size())
                         .arg(parseClock.elapsed() / 1000.0, 0, 'f', 2));
+  if (d_->comparisonAwaitingMetadata) {
+    // A preloaded source listing finished first: matching it needs the
+    // destination listing, which finishComparison() completes.
+    d_->sourceListingReady = true;
+    return;
+  }
   if (!d_->destinationListingCache.isEmpty()) {
     completeUnchangedItems();
     d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
@@ -2405,6 +2435,27 @@ void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
   parseClock.start();
   const QString text = takeListingText(d_->destinationInventoryProcess);
   const auto metadata = parseListingMetadata(text);
+  if (d_->metadataSecondPass) {
+    // Only the paths the filtered pass missed: the cache also feeds the
+    // unchanged items, and excluded objects must not show up there.
+    d_->metadataSecondPass = false;
+    int found = 0;
+    for (const QString& path : std::as_const(d_->metadataMissing)) {
+      const auto entry = metadata.constFind(path);
+      if (entry == metadata.cend()) continue;
+      d_->destinationListingCache.insert(path, entry.value());
+      ++found;
+    }
+    appendJournalLine(QStringLiteral("Destination metadata, unfiltered pass: %1 of %2 "
+                                     "object(s) hidden by the filters found, parsed in "
+                                     "%3 s.")
+                          .arg(found)
+                          .arg(d_->metadataMissing.size())
+                          .arg(parseClock.elapsed() / 1000.0, 0, 'f', 2));
+    d_->metadataMissing.clear();
+    finishComparison();
+    return;
+  }
   if (!metadata.isEmpty()) {
     d_->destinationListingCache = metadata;
   }
@@ -2414,6 +2465,39 @@ void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
   if (d_->destinationInventoryForUnchanged) {
     d_->destinationInventoryForUnchanged = false;
     completeUnchangedItems();
+  } else if (d_->comparisonAwaitingMetadata && !d_->profile.filters.isEmpty() &&
+             core::storage::Settings()
+                 .value(QStringLiteral("advanced/dest_metadata_two_pass"), false)
+                 .toBool()) {
+    // Two passes (qpy's two_pass): rules that depend on the receiving side
+    // (per-directory merge files, protect rules) can hide changed objects
+    // from the filtered listing. List again without filters, only then.
+    for (const core::Change& change : std::as_const(d_->changes)) {
+      if (change.action != core::Action::UpdateContent &&
+          change.action != core::Action::UpdateMetadata &&
+          change.action != core::Action::DestinationOnly &&
+          change.action != core::Action::Delete) {
+        continue;
+      }
+      QString path = change.path;
+      while (path.endsWith(QLatin1Char('/')) && path.size() > 1) path.chop(1);
+      if (!d_->destinationListingCache.contains(path)) d_->metadataMissing.insert(path);
+    }
+    if (!d_->metadataMissing.isEmpty()) {
+      core::SyncProfile unfiltered = d_->profile;
+      unfiltered.filters.clear();
+      const core::ProcessSpec spec =
+          core::buildInventorySpec(unfiltered, unfiltered.destination);
+      d_->metadataSecondPass = true;
+      d_->metadataWatchdog->start();
+      d_->listingBytes.remove(d_->destinationInventoryProcess);
+      d_->listingLines.remove(d_->destinationInventoryProcess);
+      beginRsyncRun(d_->destinationInventoryProcess,
+                    QStringLiteral("unfiltered destination listing"), spec);
+      setProcessEnvironment(spec, d_->destinationInventoryProcess);
+      startRsyncProcess(d_->destinationInventoryProcess, spec);
+      return;
+    }
   }
   finishComparison();
 }
@@ -2461,7 +2545,19 @@ void MainWindow::finishComparison() {
     // comparison (merged hidden until Unchanged is shown), and a checked
     // Unchanged box gathers them for the new comparison too. Both toggles
     // were ignored here before.
-    if (d_->inventoryAfter->isChecked() || d_->filterBar->showUnchanged()) {
+    if (d_->sourceListingReady) {
+      // The preloaded source listing is waiting for this destination
+      // listing; without one (failed or timed out) it cannot be matched.
+      d_->sourceListingReady = false;
+      if (!d_->destinationListingCache.isEmpty()) {
+        completeUnchangedItems();
+        d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
+        d_->overview->rebuildForDecision(d_->comparison->store());
+      } else {
+        setOperationControls(false);
+      }
+    } else if (!d_->sourcePreloaded &&
+               (d_->inventoryAfter->isChecked() || d_->filterBar->showUnchanged())) {
       startInventory();
     }
   }

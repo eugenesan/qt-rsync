@@ -209,6 +209,7 @@ ExecutionPlan buildExecutionPlan(const SyncProfile& profile,
   const bool hasExplicit = decisions.hasExplicit();
   QHash<QString, Kind> deleteKinds;
   QSet<QString> deletePaths;
+  QHash<QString, std::int64_t> deleteSizes;
 
   // One pass: resolve each decision and accumulate items and summary counts.
   for (const Change& change : changes) {
@@ -258,6 +259,13 @@ ExecutionPlan buildExecutionPlan(const SyncProfile& profile,
           ++plan.summary.deletions;
           deletePaths.insert(clean);
           deleteKinds.insert(clean, change.kind);
+          // Rsync deletion records carry no size; keep what was reported so a
+          // missing destination listing does not make the deletion 0 B.
+          if (const std::int64_t reported =
+                  change.destinationSize.value_or(change.size.value_or(0));
+              reported > 0) {
+            deleteSizes.insert(clean, reported);
+          }
           break;
         default: break;
       }
@@ -268,9 +276,21 @@ ExecutionPlan buildExecutionPlan(const SyncProfile& profile,
     }
   }
 
-  // Count deleted bytes once per top-level deleted subtree.
+  // Count deleted bytes once per top-level deleted subtree. Without
+  // destination metadata for it, a subtree counts the sizes reported on its
+  // deletions (qpy's deleted_size fallback; nested deleted folders included).
   const QHash<QString, std::int64_t> descendantSizes =
       buildDescendantSizes(metadata);
+  QHash<QString, std::int64_t> reportedBelow;
+  for (auto it = deleteSizes.cbegin(); it != deleteSizes.cend(); ++it) {
+    QString top = it.key();
+    QString parent = top.section('/', 0, -2);
+    while (!parent.isEmpty()) {
+      if (deletePaths.contains(parent)) top = parent;
+      parent = parent.section('/', 0, -2);
+    }
+    reportedBelow[top] += it.value();
+  }
   for (const QString& path : deletePaths) {
     bool hasDeleteAncestor = false;
     QString parent = path.section('/', 0, -2);
@@ -282,8 +302,9 @@ ExecutionPlan buildExecutionPlan(const SyncProfile& profile,
       parent = parent.section('/', 0, -2);
     }
     if (!hasDeleteAncestor) {
-      plan.summary.deletedSize += destinationSubtreeSize(
+      const std::int64_t listed = destinationSubtreeSize(
           path, deleteKinds.value(path, Kind::File), metadata, descendantSizes);
+      plan.summary.deletedSize += listed > 0 ? listed : reportedBelow.value(path, 0);
     }
   }
 
