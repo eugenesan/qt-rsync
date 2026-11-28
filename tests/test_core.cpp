@@ -77,6 +77,7 @@ class CoreTest : public QObject {
   void liveCountAgreesWithParserOnBytes();
   void listingLinesFollowTheListingFormat();
   void profileFingerprintIgnoresIdentity();
+  void profileFileKeepsEveryProperty();
   void selectedDestinationOnlyBecomesDelete();
   void includedSizeCountsOnlyTransferredData();
   void deletedSizeUsesMetadataWithoutDoubleCounting();
@@ -508,6 +509,85 @@ void CoreTest::listingLinesFollowTheListingFormat() {
   QCOMPARE(inventory.at(0).kind, Kind::Directory);
   QCOMPARE(inventory.at(0).size.value_or(0), 4096);
   QCOMPARE(inventory.at(1).modifiedTime, QStringLiteral("2026/11/20-10:00:01"));
+}
+
+void CoreTest::profileFileKeepsEveryProperty() {
+  // Every property differs from its default, so a field that is not written
+  // or not read back shows up by name.
+  SyncProfile profile;
+  profile.id = QStringLiteral("id-1");
+  profile.name = QStringLiteral("nightly");
+  profile.description = QStringLiteral("all fields");
+  profile.source = parseEndpoint(QStringLiteral("alice@server:/srv/data/"));
+  profile.destination = parseEndpoint(QStringLiteral("/backup/data/"));
+  profile.preservation.archive = false;
+  profile.preservation.hardLinks = true;
+  profile.preservation.acls = true;
+  profile.preservation.xattrs = true;
+  profile.preservation.numericIds = true;
+  profile.transfer.mode = SyncMode::Mirror;
+  profile.transfer.deleteTiming = DeleteTiming::Delay;
+  profile.transfer.fuzzy = true;
+  profile.transfer.copyLinks = true;
+  profile.transfer.wholeFile = true;
+  profile.transfer.relative = true;
+  profile.transfer.compress = true;
+  profile.transfer.checksum = true;
+  profile.transfer.partialDir = QStringLiteral(".partial");
+  profile.transfer.inplace = true;
+  profile.transfer.oneFileSystem = true;
+  profile.transfer.sparse = true;
+  profile.transfer.ignoreTimes = true;
+  profile.backup.directory = QStringLiteral("/backup/old");
+  profile.backup.protectNested = false;
+  profile.conflict = ConflictPolicy::Unselect;
+  profile.filterText = QStringLiteral("- *.tmp\n+ keep/\n");
+  profile.filters = filterTextToRules(profile.filterText);
+  profile.inventoryAfterCompare = true;
+
+  QTemporaryDir dir;
+  const QString path = dir.path() + QStringLiteral("/p.json");
+  storage::saveProfile(path, profile);
+  const SyncProfile loaded = storage::loadProfile(path);
+  const auto same = [](const char* name, const auto& a, const auto& b) {
+    if (!(a == b)) QWARN(qPrintable(QStringLiteral("profile field lost: %1").arg(name)));
+    return a == b;
+  };
+  bool ok = true;
+  ok &= same("id", loaded.id, profile.id);
+  ok &= same("name", loaded.name, profile.name);
+  ok &= same("description", loaded.description, profile.description);
+  ok &= same("source.kind", loaded.source.kind, profile.source.kind);
+  ok &= same("source.path", loaded.source.path, profile.source.path);
+  ok &= same("source.host", loaded.source.host, profile.source.host);
+  ok &= same("source.user", loaded.source.user, profile.source.user);
+  ok &= same("destination.path", loaded.destination.path, profile.destination.path);
+  ok &= same("preservation.archive", loaded.preservation.archive, profile.preservation.archive);
+  ok &= same("preservation.hardLinks", loaded.preservation.hardLinks, profile.preservation.hardLinks);
+  ok &= same("preservation.acls", loaded.preservation.acls, profile.preservation.acls);
+  ok &= same("preservation.xattrs", loaded.preservation.xattrs, profile.preservation.xattrs);
+  ok &= same("preservation.numericIds", loaded.preservation.numericIds, profile.preservation.numericIds);
+  ok &= same("transfer.mode", loaded.transfer.mode, profile.transfer.mode);
+  ok &= same("transfer.deleteTiming", loaded.transfer.deleteTiming, profile.transfer.deleteTiming);
+  ok &= same("transfer.fuzzy", loaded.transfer.fuzzy, profile.transfer.fuzzy);
+  ok &= same("transfer.copyLinks", loaded.transfer.copyLinks, profile.transfer.copyLinks);
+  ok &= same("transfer.wholeFile", loaded.transfer.wholeFile, profile.transfer.wholeFile);
+  ok &= same("transfer.relative", loaded.transfer.relative, profile.transfer.relative);
+  ok &= same("transfer.compress", loaded.transfer.compress, profile.transfer.compress);
+  ok &= same("transfer.checksum", loaded.transfer.checksum, profile.transfer.checksum);
+  ok &= same("transfer.partialDir", loaded.transfer.partialDir, profile.transfer.partialDir);
+  ok &= same("transfer.inplace", loaded.transfer.inplace, profile.transfer.inplace);
+  ok &= same("transfer.oneFileSystem", loaded.transfer.oneFileSystem, profile.transfer.oneFileSystem);
+  ok &= same("transfer.sparse", loaded.transfer.sparse, profile.transfer.sparse);
+  ok &= same("transfer.ignoreTimes", loaded.transfer.ignoreTimes, profile.transfer.ignoreTimes);
+  ok &= same("backup.directory", loaded.backup.directory, profile.backup.directory);
+  ok &= same("backup.protectNested", loaded.backup.protectNested, profile.backup.protectNested);
+  ok &= same("conflict", loaded.conflict, profile.conflict);
+  ok &= same("filterText", loaded.filterText, profile.filterText);
+  ok &= same("filters", loaded.filters.size(), profile.filters.size());
+  ok &= same("inventoryAfterCompare", loaded.inventoryAfterCompare, profile.inventoryAfterCompare);
+  QVERIFY(ok);
+  QCOMPARE(loaded.fingerprint(), profile.fingerprint());
 }
 
 void CoreTest::profileFingerprintIgnoresIdentity() {

@@ -26,6 +26,7 @@
 #include <QTextBlock>
 #include <QTextFragment>
 #include <QTextCursor>
+#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStatusBar>
@@ -89,6 +90,7 @@ class UiTest : public QObject {
   void preserveToggleDecidesWhatACompareKeeps();
   void journalKeepsCommandsTimingsAndSummaries();
   void inventoryToggleGathersUnchangedAfterCompare();
+  void temporaryProfileCopyKeepsEveryOption();
   void excludedCheckboxShowsExcludedRows();
   void unchangedOnlyShownWhenToggled();
   void layoutModesRearrangeWidgets();
@@ -1134,6 +1136,101 @@ void UiTest::inventoryToggleGathersUnchangedAfterCompare() {
   QVERIFY(store.path_to_id.count("same.txt") == 1);
   qputenv("PATH", oldPath);
   qputenv("XDG_CONFIG_HOME", oldConfig);
+}
+
+void UiTest::temporaryProfileCopyKeepsEveryOption() {
+  // The profile is open in another instance; the user continues with a
+  // temporary copy. The copy compares with every option of the original:
+  // backup, method, inventory toggle and conflict policy are shown and used.
+  QTemporaryDir dir;
+  const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+  const QByteArray oldState = qgetenv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  QDir().mkpath(core::paths::profilesDirectory());
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(QStringLiteral("/src/"));
+  profile.destination = core::parseEndpoint(QStringLiteral("/dst/"));
+  profile.transfer.mode = core::SyncMode::Mirror;
+  profile.backup.directory = QStringLiteral("/backups/nightly");
+  profile.conflict = core::ConflictPolicy::Skip;
+  profile.inventoryAfterCompare = true;
+  const QString original = core::paths::profilesDirectory() + QStringLiteral("/nightly.json");
+  core::storage::saveProfile(original, profile);
+  core::storage::setCurrentProfilePath(original);
+  // Another running instance holds the lock (a lock with this process's own
+  // PID counts as stale and would be taken over).
+  QProcess otherInstance;
+  otherInstance.start(QStringLiteral("sleep"), {QStringLiteral("30")});
+  QVERIFY(otherInstance.waitForStarted());
+  {
+    QFile lock(original + QStringLiteral(".lock"));
+    QVERIFY(lock.open(QIODevice::WriteOnly));
+    lock.write(QByteArray::number(otherInstance.processId()));
+  }
+
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--list-only*) exit 0 ;;\n"
+             "esac\n"
+             "printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+
+  QTimer::singleShot(100, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = qobject_cast<QDialog*>(widget);
+      if (dialog == nullptr || dialog->windowTitle() != QLatin1String("Profile already open")) {
+        continue;
+      }
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text() == QLatin1String("Use temporary profile")) button->click();
+      }
+    }
+  });
+  ui::MainWindow window;
+  window.applyStartupOptions(app::StartupOptions{});
+  auto* mode = window.findChild<QComboBox*>();
+  QVERIFY(mode != nullptr);
+  QCOMPARE(mode->currentText(), QStringLiteral("Mirror"));
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* inventory = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Inventory")) inventory = button;
+  }
+  QVERIFY(compare && inventory);
+  QVERIFY(inventory->isChecked());
+  QCOMPARE(window.findChild<QLineEdit*>("source-edit")->text(), QStringLiteral("/src/"));
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Unchanged items")) ||
+                               status->text().startsWith(QStringLiteral("Comparison complete")),
+                           5000);
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
+  }
+  const QString text = journal->toPlainText();
+  QVERIFY2(text.contains(QStringLiteral("--backup-dir=")), qPrintable(text));
+  QVERIFY2(text.contains(QStringLiteral("--delete-during")), qPrintable(text));
+  QVERIFY2(text.contains(QStringLiteral("backup on")), qPrintable(text));
+  // The copy on disk is identical to the original.
+  const core::SyncProfile copy = core::storage::loadProfile(
+      core::paths::profilesDirectory() + QStringLiteral("/nightly~tmp.json"));
+  QCOMPARE(copy.fingerprint(), core::storage::loadProfile(original).fingerprint());
+  QCOMPARE(copy.backup.directory, profile.backup.directory);
+  QCOMPARE(copy.conflict, core::ConflictPolicy::Skip);
+  otherInstance.kill();
+  otherInstance.waitForFinished();
+  qputenv("PATH", oldPath);
+  qputenv("XDG_CONFIG_HOME", oldConfig);
+  qputenv("XDG_STATE_HOME", oldState);
 }
 
 void UiTest::excludedFileIsNotTransferredByRealSync() {

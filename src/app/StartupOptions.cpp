@@ -70,6 +70,7 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   result.qtArguments = positional + qtArgs;
   result.backup = p.value(QStringLiteral("backup"));
   result.mode = p.value(QStringLiteral("mode"));
+  result.modeSet = p.isSet(QStringLiteral("mode"));
   result.compare = p.isSet(QStringLiteral("compare"));
   result.logFile = p.value(QStringLiteral("log-file"));
   result.noLogFile = p.isSet(QStringLiteral("no-log-file"));

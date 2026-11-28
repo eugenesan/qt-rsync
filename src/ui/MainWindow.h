@@ -84,6 +84,10 @@ class MainWindow : public QMainWindow {
   void reportListingProgress(QProcess* process, const QByteArray& bytes,
                              const QString& format);
   QString takeListingText(QProcess* process);
+  void syncProfileControls();
+  void applyLoadedProfile(const core::SyncProfile& profile);
+  bool openTemporaryProfileCopy(const QString& original, QString name);
+  void editProfileSection(const QString& section);
   void completeUnchangedItems();
   void setProfilePath(const QString& path);
   void openSessionLog(const QString& name);

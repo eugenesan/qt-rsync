@@ -12,6 +12,8 @@ struct StartupOptions {
   QString destination;
   QString backup;
   QString mode = QStringLiteral("update");
+  // --mode was given; otherwise the profile's own mode is kept.
+  bool modeSet = false;
   bool compare = false;
   bool noLogFile = false;
   QString logFile;

@@ -510,6 +510,10 @@ MainWindow::MainWindow(QWidget* parent)
           "changed ones. The unchanged button then reuses this result "
           "instead of running the inventory a second time."));
   d_->inventoryAfter->setCheckable(true);
+  // The toggle is part of the profile, as in qpy; clicking it used to change
+  // only the button, so Save dropped it.
+  connect(d_->inventoryAfter, &QAbstractButton::toggled, this,
+          [this](bool checked) { d_->profile.inventoryAfterCompare = checked; });
 
   // Toolbar: Verify/Synchronize/Cancel/Pause operation controls.
   toolbarLayout->addWidget(verticalSeparator(toolbarRow));
@@ -633,15 +637,7 @@ MainWindow::MainWindow(QWidget* parent)
       return;
     }
     if (d_->profile.backup.directory.trimmed().isEmpty()) {
-      ProfileEditorDialog dialog(d_->profile, this, QStringLiteral("backup"));
-      if (dialog.exec() == QDialog::Accepted) {
-        const core::SyncProfile updated = dialog.profile();
-        d_->profile.backup = updated.backup;
-        d_->profile.transfer = updated.transfer;
-        d_->profile.preservation = updated.preservation;
-        updateOpenButtonStates();
-        updateStateIcons();
-      }
+      editProfileSection(QStringLiteral("backup"));
       return;
     }
     QDesktopServices::openUrl(QUrl::fromLocalFile(d_->profile.backup.directory));
@@ -682,15 +678,7 @@ MainWindow::MainWindow(QWidget* parent)
       }
       return;
     }
-    ProfileEditorDialog dialog(d_->profile, this, QStringLiteral("backup"));
-    if (dialog.exec() == QDialog::Accepted) {
-      const core::SyncProfile updated = dialog.profile();
-      d_->profile.backup = updated.backup;
-      d_->profile.transfer = updated.transfer;
-      d_->profile.preservation = updated.preservation;
-      updateOpenButtonStates();
-      updateStateIcons();
-    }
+    editProfileSection(QStringLiteral("backup"));
   };
   // A real QMenu owned by the button avoids nested menu.exec() loops: clicking
   // the other button closes this menu and opens the right one instead of
@@ -1604,12 +1592,23 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
   if (!options.destination.isEmpty()) {
     d_->destination->setText(withTrailingSlash(options.destination));
   }
-  d_->profile.backup.directory = options.backup;
-  if (options.mode == QLatin1String("mirror")) {
-    d_->profile.transfer.mode = core::SyncMode::Mirror;
-  } else if (options.mode == QLatin1String("new-only")) {
-    d_->profile.transfer.mode = core::SyncMode::NewOnly;
+  // Startup options override the restored profile only when given. The
+  // backup directory used to be assigned unconditionally, so every launch
+  // without --backup cleared the profile's backup directory (and a later
+  // Save wrote the empty value back).
+  if (!options.backup.isEmpty()) d_->profile.backup.directory = options.backup;
+  // "update" is the default value, so it overrides only when given; any
+  // other mode was given explicitly.
+  if (options.modeSet || options.mode != QLatin1String("update")) {
+    if (options.mode == QLatin1String("mirror")) {
+      d_->profile.transfer.mode = core::SyncMode::Mirror;
+    } else if (options.mode == QLatin1String("new-only")) {
+      d_->profile.transfer.mode = core::SyncMode::NewOnly;
+    } else {
+      d_->profile.transfer.mode = core::SyncMode::Update;
+    }
   }
+  syncProfileControls();
   if (options.compare && !options.source.isEmpty() && !options.destination.isEmpty()) {
     startCompare();
   }
@@ -2981,18 +2980,70 @@ void MainWindow::setProfilePath(const QString& path) {
   updateStateIcons();
 }
 
-void MainWindow::loadProfileFile(const QString& path) {
-  d_->profile = core::storage::loadProfile(path);
+void MainWindow::applyLoadedProfile(const core::SyncProfile& profile) {
+  // One place shows a loaded profile, like qpy's _apply_profile: locations,
+  // toolbar controls and the unmodified-profile baseline.
+  d_->profile = profile;
   d_->suppressLocationStale = true;
   d_->source->setText(d_->profile.source.rsyncOperand());
   d_->destination->setText(d_->profile.destination.rsyncOperand());
-  d_->locationBaselineSource = d_->source->text();
-  d_->locationBaselineDestination = d_->destination->text();
   d_->suppressLocationStale = false;
-  setProfilePath(path);
   d_->baselineProfile = d_->profile;
   d_->hasBaseline = true;
+  syncProfileControls();
+  if (d_->changes.isEmpty()) {
+    d_->locationBaselineSource = d_->source->text();
+    d_->locationBaselineDestination = d_->destination->text();
+  } else {
+    // A comparison is on screen: it is stale if it compared other locations.
+    onLocationChanged();
+  }
+}
+
+void MainWindow::loadProfileFile(const QString& path) {
+  applyLoadedProfile(core::storage::loadProfile(path));
+  setProfilePath(path);
   setStatus(QStringLiteral("Profile loaded: %1").arg(QFileInfo(path).fileName()));
+}
+
+bool MainWindow::openTemporaryProfileCopy(const QString& original, QString name) {
+  // Used by both locked-profile prompts (startup and Load...). The Load...
+  // copy used to keep the previous profile's locations, toolbar and log.
+  if (name.isEmpty()) name = QFileInfo(original).completeBaseName() + QStringLiteral("~tmp");
+  if (!name.endsWith(QLatin1String(".json"))) name += QLatin1String(".json");
+  const QString path = core::paths::profilesDirectory() + '/' + name;
+  auto tempLock = std::make_unique<core::storage::FileLock>(path, 0);
+  if (!tempLock->acquire()) {
+    setStatus(QStringLiteral("Temporary profile name is locked."));
+    return false;
+  }
+  const core::SyncProfile profile = core::storage::loadProfile(original);
+  core::storage::saveProfile(path, profile);
+  d_->profileLock = std::move(tempLock);
+  d_->tempProfile = true;
+  applyLoadedProfile(profile);
+  d_->profilePath = path;
+  d_->profileButton->setText(QFileInfo(path).completeBaseName() +
+                             QStringLiteral(" (temporary)"));
+  openSessionLog(QFileInfo(path).completeBaseName());
+  updateStateIcons();
+  setStatus(QStringLiteral("Using temporary profile: %1").arg(QFileInfo(path).fileName()));
+  return true;
+}
+
+void MainWindow::syncProfileControls() {
+  // The toolbar shows the profile's method and inventory choice. Loading a
+  // profile used to leave both controls as they were, so a Mirror profile
+  // compared and synchronized as Mirror while the selector said Update.
+  const int index = d_->mode->findData(static_cast<int>(d_->profile.transfer.mode));
+  if (index >= 0 && index != d_->mode->currentIndex()) {
+    const bool blocked = d_->mode->blockSignals(true);
+    d_->mode->setCurrentIndex(index);
+    d_->mode->blockSignals(blocked);
+  }
+  const bool blocked = d_->inventoryAfter->blockSignals(true);
+  d_->inventoryAfter->setChecked(d_->profile.inventoryAfterCompare);
+  d_->inventoryAfter->blockSignals(blocked);
 }
 
 void MainWindow::restoreProfile() {
@@ -3021,30 +3072,9 @@ void MainWindow::restoreProfile() {
       d_->profileLock = std::move(result.lock);
       loadProfileFile(current);
       return;
-    case LockedChoice::Temporary: {
-      QString name = result.name;
-      if (name.isEmpty()) name = suggested;
-      if (!name.endsWith(QLatin1String(".json"))) name += QLatin1String(".json");
-      const QString path = core::paths::profilesDirectory() + '/' + name;
-      auto tempLock = std::make_unique<core::storage::FileLock>(path, 0);
-      if (!tempLock->acquire()) {
-        setStatus(QStringLiteral("Temporary profile name is locked."));
-        return;
-      }
-      d_->profile = core::storage::loadProfile(current);
-      core::storage::saveProfile(path, d_->profile);
-      d_->profileLock = std::move(tempLock);
-      d_->tempProfile = true;
-      d_->source->setText(d_->profile.source.rsyncOperand());
-      d_->destination->setText(d_->profile.destination.rsyncOperand());
-      d_->profilePath = path;
-      d_->profileButton->setText(QFileInfo(path).completeBaseName() +
-                                 QStringLiteral(" (temporary)"));
-      openSessionLog(QFileInfo(path).completeBaseName());
-      setStatus(QStringLiteral("Using temporary profile: %1")
-                    .arg(QFileInfo(path).fileName()));
+    case LockedChoice::Temporary:
+      openTemporaryProfileCopy(current, result.name);
       return;
-    }
   }
 }
 
@@ -3096,15 +3126,7 @@ void MainWindow::loadProfile() {
       loadProfileFile(path);
       return;
     }
-    const QString tempPath = core::paths::profilesDirectory() + '/' +
-                             result.name + QStringLiteral(".json");
-    d_->profile = core::storage::loadProfile(path);
-    core::storage::saveProfile(tempPath, d_->profile);
-    d_->profileLock = std::make_unique<core::storage::FileLock>(tempPath, 0);
-    d_->profileLock->acquire();
-    d_->tempProfile = true;
-    d_->profilePath = tempPath;
-    setStatus(QStringLiteral("Using temporary profile copy"));
+    openTemporaryProfileCopy(path, result.name);
     return;
   }
   d_->profileLock = std::move(lock);
@@ -3124,6 +3146,7 @@ void MainWindow::resetProfile() {
   d_->source->clear();
   d_->destination->clear();
   d_->profile = core::SyncProfile{};
+  syncProfileControls();
   setStatus(QStringLiteral("Profile reset"));
 }
 
@@ -3447,19 +3470,29 @@ void MainWindow::findPrevious() {
   stepSearch(-1);
 }
 
-void MainWindow::editProfile() {
+void MainWindow::editProfile() { editProfileSection(QString()); }
+
+void MainWindow::editProfileSection(const QString& section) {
   const QString previousFilters = d_->profile.filterText;
-  ProfileEditorDialog dialog(d_->profile, this);
+  ProfileEditorDialog dialog(d_->profile, this, section);
   if (dialog.exec() != QDialog::Accepted) return;
   const core::SyncProfile updated = dialog.profile();
+  // Everything the editor can change. The conflict policy was never copied
+  // back, and the editor opened from the Backup menu also dropped filter
+  // and inventory edits.
   d_->profile.transfer = updated.transfer;
   d_->profile.preservation = updated.preservation;
   d_->profile.backup = updated.backup;
+  d_->profile.conflict = updated.conflict;
   d_->profile.filterText = updated.filterText;
   d_->profile.filters = updated.filters;
   d_->profile.inventoryAfterCompare = updated.inventoryAfterCompare;
-  d_->mode->setCurrentIndex(static_cast<int>(d_->profile.transfer.mode));
+  // Through the selector's own signal, so a changed method marks the
+  // comparison stale.
+  d_->mode->setCurrentIndex(
+      qMax(0, d_->mode->findData(static_cast<int>(d_->profile.transfer.mode))));
   d_->inventoryAfter->setChecked(d_->profile.inventoryAfterCompare);
+  updateOpenButtonStates();
   if (d_->profile.filterText != previousFilters) {
     d_->stale = true;
     updateStateIcons();

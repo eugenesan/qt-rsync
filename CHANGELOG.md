@@ -114,6 +114,17 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   With the GUI thread busy half of the time, the benchmark's dry run took 29 s
   to drain through the pipe and 0.2 s through the spool (compare end to end 41
   s to 3.4 s).
+- Fixed: every launch without --backup cleared the restored profile's backup
+  directory (and a later Save wrote the empty value back); --backup and --mode
+  now override the profile only when given. Loading a profile now updates the
+  method selector and the Inventory toggle (a Mirror profile ran as Mirror
+  while the selector showed Update), the Inventory toggle is saved with the
+  profile, and the profile editor keeps conflict-policy changes (and, when
+  opened from the Backup menu, filter and inventory changes). The temporary
+  copy offered for a profile open in another instance now behaves like a
+  normal load from both the startup prompt and Load...; the Load... copy used
+  to keep the previous profile's locations, toolbar and log. Loading a profile
+  with other locations marks a shown comparison stale.
 
 ## 0.2.1 — 2026-11-27
 
