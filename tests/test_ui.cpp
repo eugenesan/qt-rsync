@@ -67,6 +67,7 @@ class UiTest : public QObject {
   void initTestCase();
   void compareRendersFakeRsyncOutput();
   void spaceExcludesEverySelectedItem();
+  void spaceOnSelectionIsOneDecisionStep();
   void settingsDialogPersistsDiagnostics();
   void verifyAndSyncKeepComparisonStale();
   void restoresCachedProfileOnStartup();
@@ -268,6 +269,54 @@ void UiTest::spaceExcludesEverySelectedItem() {
   QVERIFY(decisionTable->model()->rowCount() > hiddenRows);
   QVERIFY(!undo->isEnabled());
   qputenv("PATH", oldPath);
+}
+
+void UiTest::spaceOnSelectionIsOneDecisionStep() {
+  // A folder and one of its files are selected together. Each row toggles
+  // from the state shown when Space was pressed, the views refresh once and
+  // a single undo restores everything.
+  ui::ComparisonView view;
+  QVector<core::Change> changes;
+  core::Change folder;
+  folder.path = QStringLiteral("d");
+  folder.action = core::Action::UpdateMetadata;
+  folder.kind = core::Kind::Directory;
+  core::Change first;
+  first.path = QStringLiteral("d/a.txt");
+  first.action = core::Action::Create;
+  first.kind = core::Kind::File;
+  core::Change second = first;
+  second.path = QStringLiteral("d/b.txt");
+  changes << folder << first << second;
+  view.setChanges(changes);
+  const auto tables = view.findChildren<QTableView*>();
+  QCOMPARE(tables.size(), 3);
+  QTableView* decisionTable = tables.at(1);
+  QAbstractItemModel* model = decisionTable->model();
+  int folderRow = -1;
+  int fileRow = -1;
+  for (int row = 0; row < model->rowCount(); ++row) {
+    const QString path = model->index(row, 4).data(Qt::UserRole).toString();
+    if (path == QLatin1String("d")) folderRow = row;
+    if (path == QLatin1String("d/a.txt")) fileRow = row;
+  }
+  QVERIFY(folderRow >= 0 && fileRow >= 0);
+  QItemSelection selection;
+  selection.select(model->index(folderRow, 4), model->index(folderRow, 4));
+  selection.select(model->index(fileRow, 4), model->index(fileRow, 4));
+  decisionTable->selectionModel()->select(
+      selection, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+  QSignalSpy changed(&view, &ui::ComparisonView::decisionChanged);
+  QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+  QApplication::sendEvent(decisionTable, &space);
+  QCOMPARE(changed.count(), 1);
+  QCOMPARE(view.decisions().explicitDecision(QStringLiteral("d")),
+           core::Decision::Exclude);
+  QCOMPARE(view.decisions().explicitDecision(QStringLiteral("d/a.txt")),
+           core::Decision::Exclude);
+  QVERIFY(view.undoDecision());
+  QVERIFY(!view.decisions().hasExplicit());
+  QVERIFY(!view.undoDecision());
 }
 
 void UiTest::settingsDialogPersistsDiagnostics() {

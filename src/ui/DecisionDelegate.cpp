@@ -1,5 +1,7 @@
 #include "ui/DecisionDelegate.h"
 
+#include <algorithm>
+
 #include "model/DataStore.h"
 
 #include <QApplication>
@@ -124,7 +126,17 @@ bool DecisionKeyFilter::eventFilter(QObject* watched, QEvent* event) {
     view = dynamic_cast<QTableView*>(watched->parent());
   }
   if (view == nullptr) return false;
-  QSet<QString> paths;
+  // Read every selected row's decision before the first toggle. Toggling
+  // in row order from that snapshot is deterministic; reading the state back
+  // after each toggle depended on QSet order (a parent could flip its
+  // selected child first) and needed a full scan of the rows per path.
+  struct Pending {
+    int row;
+    QString path;
+    int current;
+  };
+  QVector<Pending> pending;
+  QSet<QString> seen;
   const QString root = QString::fromStdString(model::DataStore::root_path());
   if (view->selectionModel() != nullptr) {
     for (const QModelIndex& index : view->selectionModel()->selectedRows()) {
@@ -132,30 +144,22 @@ bool DecisionKeyFilter::eventFilter(QObject* watched, QEvent* event) {
       if (path.isEmpty() || path == root) continue;
       const int row = index.row();
       if (row < 0) continue;
-      const QVariant decision =
-          view->model()->data(view->model()->index(row, 0), Qt::UserRole + 24);
-      if (decision.toInt() == model::DeleteRequest) continue;
-      paths.insert(path);
+      const int decision =
+          view->model()->data(view->model()->index(row, 0), Qt::UserRole + 24).toInt();
+      if (decision == model::DeleteRequest) continue;
+      if (seen.contains(path)) continue;
+      seen.insert(path);
+      pending.append({row, path, decision});
     }
   }
-  if (!paths.isEmpty()) emit batchStarted();
-  for (const QString& path : paths) {
-    const int current = view->model()->data(
-        view->model()->index(indexOfPath(view, path), 0),
-        Qt::UserRole + 24).toInt();
-    emit decisionToggled(path, nextDecision(current));
+  std::sort(pending.begin(), pending.end(),
+            [](const Pending& left, const Pending& right) { return left.row < right.row; });
+  if (!pending.isEmpty()) emit batchStarted();
+  for (const Pending& item : pending) {
+    emit decisionToggled(item.path, nextDecision(item.current));
   }
-  if (!paths.isEmpty()) emit batchFinished();
+  if (!pending.isEmpty()) emit batchFinished();
   return true;
-}
-
-int DecisionKeyFilter::indexOfPath(QTableView* view, const QString& path) {
-  for (int row = 0; row < view->model()->rowCount(); ++row) {
-    if (view->model()->data(view->model()->index(row, 0), Qt::UserRole).toString() == path) {
-      return row;
-    }
-  }
-  return -1;
 }
 
 }  // namespace qt_rsync::ui

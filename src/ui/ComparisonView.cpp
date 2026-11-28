@@ -395,12 +395,22 @@ void ComparisonView::endDecisionBatch() {
     decisionHistory_.append(batchBefore_);
     if (decisionHistory_.size() > 100) decisionHistory_.removeFirst();
     redoHistory_.clear();
+    // Decisions inside a batch only touch the decision store; the views and
+    // everything listening to decisionChanged are refreshed once here. Doing
+    // it per item made excluding a few hundred selected rows take tens of
+    // seconds on a large comparison.
+    {
+      core::ScopedPerf phase("ui.decision.batchSync");
+      syncDecisionsToStore();
+      store_.rebuild_visible();
+      for (model::TableModel* model : models_) model->reset();
+    }
+    emit decisionChanged();
     emit undoAvailable(true);
     emit redoAvailable(false);
   }
   batchBefore_.clear();
-  // A batch rebuilds the visible rows after every decision. Restore the
-  // cursor once, after the whole selection was removed.
+  // Restore the cursor once, after the whole selection was removed.
   restoreFocusAfterDecision(batchOldVisible_, batchAffectedPaths_);
   batchOldVisible_.clear();
   batchAffectedPaths_.clear();
@@ -435,22 +445,31 @@ void ComparisonView::restoreFocusAfterDecision(
   int lastOldIndex = -1;
   QVector<int> affectedRows;
   bool anyHidden = false;
+  std::vector<char> affected(store_.paths.size(), 0);
+  bool anyAffected = false;
   for (const QString& path : affectedPaths) {
     const auto found = store_.path_to_id.find(path.toStdString());
     if (found == store_.path_to_id.end()) continue;
     const int id = found->second;
-    for (int index = 0; index < static_cast<int>(oldVisible.size()); ++index) {
-      if (oldVisible[index] == id) {
-        lastOldIndex = qMax(lastOldIndex, index);
-        break;
-      }
-    }
+    affected[id] = 1;
+    anyAffected = true;
     const int row = id < static_cast<int>(store_.row_of_id.size())
                         ? store_.row_of_id[id] : -1;
     if (row >= 0) {
       affectedRows.append(row);
     } else {
       anyHidden = true;
+    }
+  }
+  // One pass over the old order finds the last affected position; a scan per
+  // path was quadratic for a large selection.
+  if (anyAffected) {
+    for (int index = static_cast<int>(oldVisible.size()) - 1; index >= 0; --index) {
+      const int id = oldVisible[index];
+      if (id >= 0 && id < static_cast<int>(affected.size()) && affected[id]) {
+        lastOldIndex = index;
+        break;
+      }
     }
   }
   if (!anyHidden && !affectedRows.isEmpty()) {
@@ -531,14 +550,15 @@ void ComparisonView::applyDecision(const QString& path, int decision) {
   }
   const core::Decision value = static_cast<core::Decision>(decision);
   if (decisions_.explicitDecision(path) == value) return;
-  const bool single = !batching_;
-  std::vector<int> oldVisible;
-  if (single) oldVisible = store_.visible;
-  if (batching_) batchAffectedPaths_.append(path);
-  if (!batching_) {
-    decisionHistory_.append(decisions_.explicitItemsAsHash());
-    if (decisionHistory_.size() > 100) decisionHistory_.removeFirst();
+  if (batching_) {
+    // endDecisionBatch() records one undo step and refreshes the views once.
+    batchAffectedPaths_.append(path);
+    decisions_.set(path, value);
+    return;
   }
+  const std::vector<int> oldVisible = store_.visible;
+  decisionHistory_.append(decisions_.explicitItemsAsHash());
+  if (decisionHistory_.size() > 100) decisionHistory_.removeFirst();
   decisions_.set(path, value);
   {
     core::ScopedPerf phase("ui.decision.syncDecisions");
@@ -552,7 +572,7 @@ void ComparisonView::applyDecision(const QString& path, int decision) {
     core::ScopedPerf phase("ui.decision.modelReset");
     for (model::TableModel* model : models_) model->reset();
   }
-  if (single) {
+  {
     core::ScopedPerf phase("ui.decision.restoreFocus");
     restoreFocusAfterDecision(oldVisible, {path});
   }

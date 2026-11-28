@@ -10,6 +10,12 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   Troubleshooting and a worked CLI example; the Keyboard table now lists the
   current shortcuts. The new-session bootstrap prompt is kept in the tree as
   `docs/bootstrap.md`.
+- Excluding a multi-row selection with Space refreshes the views, the overview
+  and the plan state once for the whole selection instead of once per row (200
+  rows on a 530k-item comparison: 24.8 s to 0.13 s). Each selected row now
+  toggles from the state it showed when Space was pressed, in row order, so
+  the result no longer depends on hash order when a folder and its children
+  are selected together.
 
 ## 0.2.1 — 2026-11-27
 
