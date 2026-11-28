@@ -905,6 +905,14 @@ struct DataStore {
     // what makes a single visible file stay reachable in the tree.
     std::vector<char> keep_ancestor(paths.size(), 0);
     for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
+      // A row the walk below hides (an excluded one while Show excluded is
+      // off) keeps no ancestor: a folder whose only changes are excluded
+      // stayed listed as an empty "unchanged" row, typically after a sync
+      // left only the excluded items different.
+      if (!show_excluded && i < static_cast<int>(decisions.size()) &&
+          decisions[i] == Exclude) {
+        continue;
+      }
       if (!matches(i)) continue;
       if (!dirs_only && !show_unchanged && i < static_cast<int>(is_dir.size()) &&
           is_dir[i] && i < static_cast<int>(actions.size()) &&

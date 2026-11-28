@@ -223,6 +223,12 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   The action signs in the Decisions column now line up on every row, with or
   without a checkbox. qpy's Python view already had this rule; its hybrid
   view, which this view was ported from, did not.
+- Fixed: with Show excluded off, a folder whose only changes are excluded
+  stayed listed as an empty "unchanged" row with a checkbox. It showed up
+  mostly after a sync, when the excluded items are all that still differs, and
+  also whenever the last visible item of a folder was excluded. Such folders
+  are now hidden with their items and come back with Show excluded.
+
 ## 0.2.1 — 2026-11-27
 
 Maintenance release carrying the post-0.2.0 parity and stability work.

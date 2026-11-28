@@ -294,6 +294,7 @@ class UiTest : public QObject {
   void overviewVisualAndSyncModes();
   void overviewVisualCountsExcludedRows();
   void unchangedItemsCannotBeExcluded();
+  void foldersHoldingOnlyExcludedItemsAreHidden();
   void reviewDialogRequiresVerificationWhenEnabled();
   void reviewDialogVerifyIsOptionalAndStoppable();
   void menuActionsShowTheirShortcuts();
@@ -2123,6 +2124,44 @@ void UiTest::rootHasNoExcludeDecision() {
   view.applyDecision(root, static_cast<int>(core::Decision::Exclude));
   QCOMPARE(view.decisions().explicitItems().size(), 0);
   QCOMPARE(store.visible.size(), static_cast<std::size_t>(3));
+}
+
+void UiTest::foldersHoldingOnlyExcludedItemsAreHidden() {
+  // With Show excluded off, a folder whose only changes are excluded is not
+  // listed: it used to stay as an empty "unchanged" row with a checkbox,
+  // typically after a sync left only the excluded items different.
+  ui::ComparisonView view;
+  ui::ActionFilterBar bar;
+  view.setFilterBar(&bar);
+  auto& store = view.store();
+  const auto listed = [&store]() {
+    QStringList paths;
+    for (int id : store.visible) {
+      if (store.paths[id] != model::DataStore::root_path()) {
+        paths << QString::fromStdString(store.paths[id]);
+      }
+    }
+    return paths;
+  };
+  view.setChanges(fileChanges({QStringLiteral("a/x.txt"), QStringLiteral("a/z.txt"),
+                               QStringLiteral("b/y.txt")}),
+                  true, false);
+  view.applyDecision(QStringLiteral("a/x.txt"), static_cast<int>(core::Decision::Exclude));
+  QCOMPARE(listed(), (QStringList{QStringLiteral("a"), QStringLiteral("a/z.txt"),
+                                  QStringLiteral("b"), QStringLiteral("b/y.txt")}));
+  // Excluding the last visible item of a folder hides the folder too.
+  view.applyDecision(QStringLiteral("b/y.txt"), static_cast<int>(core::Decision::Exclude));
+  QCOMPARE(listed(), (QStringList{QStringLiteral("a"), QStringLiteral("a/z.txt")}));
+  view.applyDecision(QStringLiteral("b/y.txt"), static_cast<int>(core::Decision::Inherit));
+
+  // After the sync only the excluded item still differs; Preserve keeps it.
+  view.setChanges(fileChanges({QStringLiteral("a/x.txt")}), true, false);
+  QCOMPARE(view.decisions().explicitDecision(QStringLiteral("a/x.txt")),
+           core::Decision::Exclude);
+  QVERIFY(listed().isEmpty());
+  // Show excluded brings back the item with its folder.
+  bar.findChild<QCheckBox*>(QStringLiteral("excluded-checkbox"))->setChecked(true);
+  QCOMPARE(listed(), (QStringList{QStringLiteral("a"), QStringLiteral("a/x.txt")}));
 }
 
 void UiTest::unchangedItemsCannotBeExcluded() {
