@@ -41,4 +41,16 @@ bool looksLikeItemizedRecord(const QString& rawLine);
 bool looksLikeItemizedRecord(QByteArrayView rawLine);
 QVector<Change> parseInventory(const QString& text);
 
+// One line of `rsync --list-only`: "<mode> <size> <yyyy/mm/dd> <hh:mm:ss>
+// <name>". The views point into the line. Accepts exactly what the
+// listing regular expression accepted, without running it per line.
+struct ListingLine {
+  QStringView mode;
+  QStringView size;  // digits and thousands separators
+  QStringView date;
+  QStringView time;
+  QStringView name;  // the rest of the line
+};
+std::optional<ListingLine> parseListingLine(QStringView line);
+
 }  // namespace qt_rsync::core

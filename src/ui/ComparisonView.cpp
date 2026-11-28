@@ -315,13 +315,15 @@ void ComparisonView::setChanges(const QVector<core::Change>& changes) {
 
 void ComparisonView::applyDestinationMetadata(
     const QHash<QString, QPair<qlonglong, QString>>& metadata) {
+  core::ScopedPerf perf("ui.applyDestinationMetadata");
   std::unordered_map<std::string, std::pair<long long, std::string>> converted;
+  converted.reserve(static_cast<std::size_t>(metadata.size()));
   for (auto it = metadata.cbegin(); it != metadata.cend(); ++it) {
     converted.emplace(it.key().toStdString(),
                       std::make_pair(static_cast<long long>(it.value().first),
                                      it.value().second.toStdString()));
   }
-  store_.apply_destination_metadata(converted, false);
+  store_.apply_destination_metadata(std::move(converted), false);
   for (model::TableModel* model : models_) model->reset();
   // Destination sizes and dates are not a decision: emitting
   // decisionChanged here dropped the verified state and dirtied the plan

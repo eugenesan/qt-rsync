@@ -73,6 +73,7 @@ class CoreTest : public QObject {
   void planFreshnessDetectsChanges();
   void planSignaturesAreStable();
   void liveCountAgreesWithParserOnBytes();
+  void listingLinesFollowTheListingFormat();
   void profileFingerprintIgnoresIdentity();
   void selectedDestinationOnlyBecomesDelete();
   void includedSizeCountsOnlyTransferredData();
@@ -477,6 +478,33 @@ void CoreTest::liveCountAgreesWithParserOnBytes() {
              parseRecord(line).has_value());
     QCOMPARE(looksLikeItemizedRecord(line), parseRecord(line).has_value());
   }
+}
+
+void CoreTest::listingLinesFollowTheListingFormat() {
+  const auto entry = parseListingLine(
+      QStringLiteral("  -rw-r--r--      1,234 2026/11/20 10:00:00  name with  spaces "));
+  QVERIFY(entry.has_value());
+  QCOMPARE(entry->mode.toString(), QStringLiteral("-rw-r--r--"));
+  QCOMPARE(entry->size.toString(), QStringLiteral("1,234"));
+  QCOMPARE(entry->date.toString(), QStringLiteral("2026/11/20"));
+  QCOMPARE(entry->time.toString(), QStringLiteral("10:00:00"));
+  QCOMPARE(entry->name.toString(), QStringLiteral("name with  spaces"));
+  // Malformed sizes, dates and times are rejected; only ASCII digits count.
+  QVERIFY(!parseListingLine(QStringLiteral("-rw 1.2 2026/11/20 10:00:00 a")));
+  QVERIFY(!parseListingLine(QStringLiteral("-rw 12 2026-11-20 10:00:00 a")));
+  QVERIFY(!parseListingLine(QStringLiteral("-rw 12 2026/11/20 10:00 a")));
+  QVERIFY(!parseListingLine(QStringLiteral("-rw 12 2026/11/20 10:00:00")));
+  QVERIFY(!parseListingLine(QStringLiteral("-rw ٣ 2026/11/20 10:00:00 a")));
+  const auto inventory = parseInventory(QStringLiteral(
+      "drwxr-xr-x 4,096 2026/11/20 10:00:00 dir/\n"
+      "-rw-r--r-- 7 2026/11/20 10:00:01 dir/a.txt\n"
+      "crw------- 0 2026/11/20 10:00:02 dev\n"
+      "drwxr-xr-x 4,096 2026/11/20 10:00:00 .\n"));
+  QCOMPARE(inventory.size(), 2);
+  QCOMPARE(inventory.at(0).path, QStringLiteral("dir"));
+  QCOMPARE(inventory.at(0).kind, Kind::Directory);
+  QCOMPARE(inventory.at(0).size.value_or(0), 4096);
+  QCOMPARE(inventory.at(1).modifiedTime, QStringLiteral("2026/11/20-10:00:01"));
 }
 
 void CoreTest::profileFingerprintIgnoresIdentity() {

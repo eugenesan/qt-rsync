@@ -47,6 +47,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - Rebuilding the visible rows computes folder totals, destination counts and
   folded rows in single passes over the tree order instead of walking every
   row's ancestor chain.
+- The destination and inventory listings are tokenized instead of matched with
+  a regular expression per line, and the destination metadata is moved into
+  the view model instead of copied (post-compare metadata phase 1.1 s to 0.7 s
+  on 530k items).
 
 ## 0.2.1 — 2026-11-27
 

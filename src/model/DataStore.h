@@ -503,11 +503,16 @@ struct DataStore {
     }
   }
 
+  // Takes the listing by value so a caller handing over a temporary moves
+  // it in instead of copying every key and date.
   void apply_destination_metadata(
-      const std::unordered_map<std::string, std::pair<long long, std::string>>& metadata,
+      std::unordered_map<std::string, std::pair<long long, std::string>> metadata,
       bool merge) {
-    if (!merge) dest_metadata.clear();
-    for (const auto& entry : metadata) dest_metadata[entry.first] = entry.second;
+    if (!merge) {
+      dest_metadata = std::move(metadata);
+    } else {
+      for (auto& entry : metadata) dest_metadata[entry.first] = std::move(entry.second);
+    }
     dest_sizes.assign(paths.size(), 0);
     dest_times.assign(paths.size(), "");
     dest_items.assign(paths.size(), 0);

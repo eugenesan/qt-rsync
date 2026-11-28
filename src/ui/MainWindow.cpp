@@ -174,19 +174,22 @@ void playCompletionSoundNow(const QString& kind) {
 QHash<QString, QPair<qlonglong, QString>> parseListingMetadata(
     const QString& text) {
   QHash<QString, QPair<qlonglong, QString>> metadata;
-  static const QRegularExpression line(
-      QStringLiteral("^\\S+\\s+([\\d,]+)\\s+(\\d{4}/\\d{2}/\\d{2})\\s+"
-                     "(\\d{2}:\\d{2}:\\d{2})\\s+(.+)$"));
-  for (const QString& entry : text.split('\n')) {
-    const auto match = line.match(entry.trimmed());
-    if (!match.hasMatch()) continue;
-    QString path = match.captured(4).trimmed();
-    while (path.endsWith('/') && path.size() > 1) path.chop(1);
+  const QStringView all(text);
+  qsizetype start = 0;
+  while (start <= all.size()) {
+    qsizetype end = all.indexOf(u'\n', start);
+    if (end < 0) end = all.size();
+    const auto entry = core::parseListingLine(all.mid(start, end - start));
+    start = end + 1;
+    if (!entry.has_value()) continue;
+    QStringView path = entry->name.trimmed();
+    while (path.endsWith(u'/') && path.size() > 1) path.chop(1);
     bool ok = false;
-    const qlonglong size = match.captured(1).remove(',').toLongLong(&ok);
-    metadata.insert(path,
-                    {ok ? size : 0,
-                     match.captured(2) + QLatin1Char(' ') + match.captured(3)});
+    const qlonglong size = entry->size.toString().remove(',').toLongLong(&ok);
+    QString when;
+    when.reserve(entry->date.size() + 1 + entry->time.size());
+    when.append(entry->date).append(QLatin1Char(' ')).append(entry->time);
+    metadata.insert(path.toString(), {ok ? size : 0, when});
   }
   return metadata;
 }
@@ -1929,6 +1932,7 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
 
 void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
   if (d_->cancelled) return;
+  core::ScopedPerf parsePerf("compare.destinationParse");
   const QString text = core::cleanQtNoise(
       QString::fromLocal8Bit(d_->destinationInventoryProcess->readAllStandardOutput()));
   const auto metadata = parseListingMetadata(text);

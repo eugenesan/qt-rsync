@@ -247,27 +247,115 @@ std::optional<Change> parseRecord(const QString& rawLine, bool deleteEnabled) {
   return parseRecordView(rawLine, deleteEnabled, nullptr, nullptr);
 }
 
+namespace {
+
+// The listing regex used PCRE's default (ASCII) \s and \d classes.
+bool isRegexSpace(QChar character) {
+  const char16_t value = character.unicode();
+  return value == u' ' || (value >= u'\t' && value <= u'\r');
+}
+
+bool isRegexDigit(QChar character) {
+  return character.unicode() >= u'0' && character.unicode() <= u'9';
+}
+
+qsizetype skipSpaces(QStringView text, qsizetype at) {
+  while (at < text.size() && isRegexSpace(text.at(at))) ++at;
+  return at;
+}
+
+qsizetype skipNonSpaces(QStringView text, qsizetype at) {
+  while (at < text.size() && !isRegexSpace(text.at(at))) ++at;
+  return at;
+}
+
+bool allDigits(QStringView text) {
+  for (const QChar character : text) {
+    if (!isRegexDigit(character)) return false;
+  }
+  return true;
+}
+
+// "dddd/dd/dd" or "dd:dd:dd" style fixed patterns: digit groups of the
+// given sizes joined by one separator.
+bool matchesGroups(QStringView text, std::initializer_list<int> groups, QChar separator) {
+  qsizetype at = 0;
+  bool first = true;
+  for (const int group : groups) {
+    if (!first) {
+      if (at >= text.size() || text.at(at) != separator) return false;
+      ++at;
+    }
+    first = false;
+    if (at + group > text.size() || !allDigits(text.mid(at, group))) return false;
+    at += group;
+  }
+  return at == text.size();
+}
+
+}  // namespace
+
+std::optional<ListingLine> parseListingLine(QStringView raw) {
+  const QStringView line = raw.trimmed();
+  ListingLine result;
+  qsizetype at = 0;
+  qsizetype end = skipNonSpaces(line, at);
+  if (end == at) return std::nullopt;
+  result.mode = line.mid(at, end - at);
+  // Each field must be followed by at least one space.
+  const auto nextField = [&](QStringView& field) {
+    const qsizetype start = skipSpaces(line, end);
+    if (start == end || start >= line.size()) return false;
+    end = skipNonSpaces(line, start);
+    field = line.mid(start, end - start);
+    return true;
+  };
+  if (!nextField(result.size)) return std::nullopt;
+  for (const QChar character : result.size) {
+    if (!isRegexDigit(character) && character != QLatin1Char(',')) return std::nullopt;
+  }
+  if (!nextField(result.date) ||
+      !matchesGroups(result.date, {4, 2, 2}, QLatin1Char('/'))) {
+    return std::nullopt;
+  }
+  if (!nextField(result.time) ||
+      !matchesGroups(result.time, {2, 2, 2}, QLatin1Char(':'))) {
+    return std::nullopt;
+  }
+  const qsizetype nameStart = skipSpaces(line, end);
+  if (nameStart == end || nameStart >= line.size()) return std::nullopt;
+  result.name = line.mid(nameStart);
+  return result;
+}
+
 QVector<Change> parseInventory(const QString& text) {
   QVector<Change> changes;
-  static const QRegularExpression line(
-      QStringLiteral("^([-dDL])\\S*\\s+([\\d,]+)\\s+(\\d{4}/\\d{2}/\\d{2})\\s+"
-                     "(\\d{2}:\\d{2}:\\d{2})\\s+(.+)$"));
-  for (const QString& entry : text.split('\n')) {
-    const auto match = line.match(entry.trimmed());
-    if (!match.hasMatch()) continue;
-    QString path = match.captured(5).trimmed();
+  const QStringView all(text);
+  qsizetype start = 0;
+  while (start <= all.size()) {
+    qsizetype end = all.indexOf(u'\n', start);
+    if (end < 0) end = all.size();
+    const auto entry = parseListingLine(all.mid(start, end - start));
+    start = end + 1;
+    if (!entry.has_value()) continue;
+    const QChar type = entry->mode.at(0);
+    if (type != QLatin1Char('-') && type != QLatin1Char('d') &&
+        type != QLatin1Char('D') && type != QLatin1Char('L')) {
+      continue;
+    }
+    QStringView path = entry->name.trimmed();
     if (path.isEmpty() || path == QLatin1String(".") || path == QLatin1String("./")) continue;
-    while (path.endsWith('/')) path.chop(1);
+    while (path.endsWith(u'/')) path.chop(1);
     Change change;
-    change.path = path;
+    change.path = path.toString();
     change.action = Action::NoChange;
-    change.kind = match.captured(1) == QLatin1String("d") ? Kind::Directory : Kind::File;
+    change.kind = type == QLatin1Char('d') ? Kind::Directory : Kind::File;
     change.itemizedCode = QStringLiteral("=");
     bool ok = false;
-    const qlonglong size = match.captured(2).remove(',').toLongLong(&ok);
+    const qlonglong size = entry->size.toString().remove(',').toLongLong(&ok);
     if (ok) change.size = size;
-    change.modifiedTime =
-        match.captured(3) + QLatin1Char('-') + match.captured(4);
+    change.modifiedTime.reserve(entry->date.size() + 1 + entry->time.size());
+    change.modifiedTime.append(entry->date).append(QLatin1Char('-')).append(entry->time);
     changes.append(change);
   }
   return changes;
