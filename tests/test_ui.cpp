@@ -2129,7 +2129,8 @@ void UiTest::unchangedItemsCannotBeExcluded() {
   // Unchanged files have nothing to synchronize: no checkbox and no include
   // or exclude by any route, but Delete on Destination still applies. qpy's
   // Python view has this rule; its hybrid view, which this view was ported
-  // from, did not. Unchanged folders that hold rows stay excludable.
+  // from, did not. An unchanged folder stays excludable only while a
+  // changed row sits somewhere below it.
   ui::ComparisonView view;
   ui::ActionFilterBar bar;
   view.setFilterBar(&bar);
@@ -2140,9 +2141,11 @@ void UiTest::unchangedItemsCannotBeExcluded() {
   same.kind = core::Kind::File;
   same.size = 5;
   changes << same;
-  same.path = QStringLiteral("keep/inner.txt");
+  same.path = QStringLiteral("quiet/inner.txt");
   changes << same;
-  for (const QString& folder : {QStringLiteral("keep"), QStringLiteral("empty")}) {
+  changes << fileChanges({QStringLiteral("keep/deep/changed.txt")});
+  for (const QString& folder : {QStringLiteral("keep"), QStringLiteral("keep/deep"),
+                                QStringLiteral("quiet"), QStringLiteral("empty")}) {
     core::Change directory;
     directory.path = folder;
     directory.action = core::Action::NoChange;
@@ -2156,7 +2159,8 @@ void UiTest::unchangedItemsCannotBeExcluded() {
   QVERIFY(store.row_of_id[id("same.txt")] >= 0);
   QVERIFY(store.decidable(id("new.txt")));
   QVERIFY(!store.decidable(id("same.txt")));
-  QVERIFY(store.decidable(id("keep")));    // unchanged, but holds a row
+  QVERIFY(store.decidable(id("keep")));    // unchanged, a changed row below
+  QVERIFY(!store.decidable(id("quiet")));  // unchanged, only unchanged rows
   QVERIFY(!store.decidable(id("empty")));  // unchanged and empty
 
   // No checkbox, not checkable, model edits refused.
@@ -2175,10 +2179,41 @@ void UiTest::unchangedItemsCannotBeExcluded() {
   QApplication::sendEvent(source->viewport(), &space);
   view.applyDecision(QStringLiteral("same.txt"), static_cast<int>(core::Decision::Exclude));
   view.applyDecision(QStringLiteral("empty"), static_cast<int>(core::Decision::Exclude));
+  view.applyDecision(QStringLiteral("quiet"), static_cast<int>(core::Decision::Exclude));
   QVERIFY(view.decisions().explicitItems().isEmpty());
   QCOMPARE(store.decisions[id("same.txt")], static_cast<int>(model::Inherit));
 
-  // The folder that holds rows can still be excluded as a whole.
+  // The action sign keeps its column with or without a checkbox: the
+  // unchanged file and the unchanged "keep" folder (which has a checkbox)
+  // paint the same sign at the same place.
+  {
+    ui::NativeDelegate delegate(&store, 1);
+    const auto render = [&](const char* path) {
+      QImage image(80, 24, QImage::Format_ARGB32_Premultiplied);
+      image.fill(Qt::white);
+      QPainter painter(&image);
+      QStyleOptionViewItem option;
+      option.rect = QRect(0, 0, 80, 24);
+      option.palette = QApplication::palette();
+      delegate.paint(&painter, option, decisions.index(store.row_of_id[id(path)], 4));
+      painter.end();
+      return image;
+    };
+    QVERIFY(store.row_of_id[id("keep")] >= 0);
+    const QRect slot(20 + 24, 4, 16, 16);  // (80 - 40) / 2 + 24
+    const QImage file = render("same.txt").copy(slot);
+    const QImage folder = render("keep").copy(slot);
+    QCOMPARE(file, folder);
+    bool drawn = false;
+    for (int y = 0; y < 16 && !drawn; ++y) {
+      for (int x = 0; x < 16; ++x) {
+        if (file.pixelColor(x, y) != QColor(Qt::white)) { drawn = true; break; }
+      }
+    }
+    QVERIFY(drawn);
+  }
+
+  // A folder with a changed row below can still be excluded as a whole.
   view.applyDecision(QStringLiteral("keep"), static_cast<int>(core::Decision::Exclude));
   QCOMPARE(view.decisions().explicitDecision(QStringLiteral("keep")), core::Decision::Exclude);
   view.applyDecision(QStringLiteral("keep"), static_cast<int>(core::Decision::Inherit));

@@ -217,7 +217,9 @@ void NativeDelegate::paintCheck(QPainter* painter, const QStyleOptionViewItem& o
   const bool hasCheckbox = index.data(Qt::CheckStateRole).isValid() &&
                            !deleteRequest;
   const bool checked = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
-  const int groupWidth = hasCheckbox ? 16 + 8 + 16 : 16;
+  // The checkbox slot and the action slot keep their places on every row, so
+  // the action signs line up whether or not a row has a checkbox.
+  const int groupWidth = 16 + 8 + 16;
   const int start = opt.rect.left() + qMax(0, (opt.rect.width() - groupWidth) / 2);
   QRect box(start, opt.rect.center().y() - 8, 16, 16);
   if (hasCheckbox) {
@@ -248,8 +250,7 @@ void NativeDelegate::paintCheck(QPainter* painter, const QStyleOptionViewItem& o
   if (deleteRequest) action = Delete;
   const QIcon icon = icons::actionIcon(action);
   if (!icon.isNull()) {
-    icon.paint(painter, QRect(hasCheckbox ? start + 24 : start,
-                              opt.rect.center().y() - 8, 16, 16));
+    icon.paint(painter, QRect(start + 24, opt.rect.center().y() - 8, 16, 16));
   }
 }
 

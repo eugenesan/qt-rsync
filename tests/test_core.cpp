@@ -167,19 +167,25 @@ void CoreTest::reconcileDiscardsChangedIdentity() {
 }
 
 void CoreTest::reconcileDropsDecisionsOnUnchangedFiles() {
-  // An include or exclude on an unchanged file no longer applies; the view
-  // has no checkbox to clear it. Folders with rows below keep theirs.
+  // An include or exclude on an unchanged item no longer applies unless a
+  // changed row sits below it; the view has no checkbox to clear it.
   QVector<Change> changes{makeChange("a.txt", Action::UpdateContent),
                           makeChange("dir", Action::NoChange, Kind::Directory),
-                          makeChange("dir/b.txt", Action::NoChange)};
+                          makeChange("dir/b.txt", Action::NoChange),
+                          makeChange("busy", Action::NoChange, Kind::Directory),
+                          makeChange("busy/c.txt", Action::Create)};
   Decisions decisions;
   decisions.reconcile(changes, true);
   decisions.set("a.txt", Decision::Exclude);
-  decisions.set("dir", Decision::Exclude);
+  decisions.set("busy", Decision::Exclude);
   changes[0].action = Action::NoChange;
   QCOMPARE(decisions.reconcile(changes, true), 1);
   QCOMPARE(decisions.explicitDecision("a.txt"), Decision::Inherit);
-  QCOMPARE(decisions.explicitDecision("dir"), Decision::Exclude);
+  QCOMPARE(decisions.explicitDecision("busy"), Decision::Exclude);
+  // A folder with only unchanged rows below loses its exclude too.
+  decisions.set("dir", Decision::Exclude);
+  QCOMPARE(decisions.reconcile(changes, true), 1);
+  QCOMPARE(decisions.explicitDecision("dir"), Decision::Inherit);
   // A delete request on an unchanged file is kept.
   decisions.set("dir/b.txt", Decision::Delete);
   QCOMPARE(decisions.reconcile(changes, true), 0);

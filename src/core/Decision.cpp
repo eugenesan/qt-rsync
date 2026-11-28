@@ -352,9 +352,14 @@ int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
   // of string copies per comparison.
   const KeyIndex& index = keyIndex();
   QSet<QStringView> withDescendants;
+  QSet<QStringView> withChangedDescendants;  // a row other than NoChange below
   for (auto it = current.cbegin(); it != current.cend(); ++it) {
+    const bool changed = it.value().first != Action::NoChange;
     forEachAncestor(QStringView(it.key()), [&](QStringView ancestor) {
-      if (index.byPath.contains(ancestor)) withDescendants.insert(ancestor);
+      if (index.byPath.contains(ancestor)) {
+        withDescendants.insert(ancestor);
+        if (changed) withChangedDescendants.insert(ancestor);
+      }
       return true;
     });
   }
@@ -387,11 +392,12 @@ int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
       continue;
     }
 
-    // An include or exclude on an unchanged file no longer applies: there is
-    // nothing to synchronize, and the view offers no checkbox to clear it.
-    if (exists && !hasDescendants && row.value().first == Action::NoChange &&
-        row.value().second != Kind::Directory &&
-        (decision == Decision::Exclude || decision == Decision::Include)) {
+    // An include or exclude on an unchanged item no longer applies when
+    // nothing at or below it changed: there is nothing to synchronize, and
+    // the view offers no checkbox to clear it (DataStore::decidable).
+    if ((decision == Decision::Exclude || decision == Decision::Include) &&
+        !path.isEmpty() && (!exists || row.value().first == Action::NoChange) &&
+        !withChangedDescendants.contains(QStringView(path))) {
       stale.insert(path);
       continue;
     }

@@ -159,6 +159,8 @@ struct DataStore {
   std::vector<std::string> dest_times;
   std::vector<long long> dest_items;
   std::vector<char> dir_has_children;
+  // Folders with a changed row (any action but NoChange) somewhere below.
+  std::vector<char> changed_below;
   std::unordered_map<std::string, QIcon> file_icons;
   // Bumped whenever rows are added, removed or reordered by id, so views
   // that cache per-id structure (the overview) know when to rebuild.
@@ -438,6 +440,15 @@ struct DataStore {
         dir_has_children[parent] = 1;
       }
     }
+    changed_below.assign(count, 0);
+    for (int i = 0; i < count; ++i) {
+      if (i >= static_cast<int>(actions.size()) || actions[i] == NoChange) continue;
+      int parent = i < static_cast<int>(parents.size()) ? parents[i] : -1;
+      while (parent >= 0 && parent < count && !changed_below[parent]) {
+        changed_below[parent] = 1;
+        parent = parent < static_cast<int>(parents.size()) ? parents[parent] : -1;
+      }
+    }
     tree_order_dirty_ = true;
     folded_paths_ready_ = false;
     children_dirty_ = true;
@@ -457,17 +468,17 @@ struct DataStore {
   // Whether the user can include or exclude a row. Unchanged files (most of
   // them added by an inventory) have nothing to synchronize, so excluding
   // one only confused the plan and the counts; Delete on Destination still
-  // applies to them. A folder stays decidable while it holds rows, even when
-  // its own record is unchanged, so a folder can always be excluded as a
-  // whole. The compared folder is the container, never a decidable row.
+  // applies to them. An unchanged folder is decidable only while it holds a
+  // changed row somewhere below, so it can be excluded as a whole. The
+  // compared folder is the container, never a decidable row.
   bool decidable(int id) const {
     if (id < 0 || id >= static_cast<int>(paths.size())) return false;
     if (paths[id] == root_path()) return false;
     const int action = id < static_cast<int>(actions.size()) ? actions[id] : NoChange;
     if (action != NoChange) return true;
     const bool directory = id < static_cast<int>(is_dir.size()) && is_dir[id] != 0;
-    return directory && id < static_cast<int>(dir_has_children.size()) &&
-           dir_has_children[id] != 0;
+    return directory && id < static_cast<int>(changed_below.size()) &&
+           changed_below[id] != 0;
   }
 
   // A row is an item of its parent folder when it survives the filters.

@@ -175,9 +175,11 @@ ported from, does not):
 17. **Unchanged items are not decidable** — `DataStore::decidable`: no
     checkbox, and `ComparisonView::applyDecision` ignores include/exclude
     from every route (checkbox, Space, context menu, overview, model edits);
-    Delete on Destination still applies. `Decisions::reconcile` drops an
-    include/exclude left on an unchanged file. **Difference:** qpy's Python
-    view also blocks unchanged folders; Qt keeps a folder that holds rows
+    Delete on Destination still applies. An unchanged folder is decidable
+    only while a changed row sits below it (`DataStore::changed_below`).
+    `Decisions::reconcile` drops an include/exclude left on an unchanged
+    item with no changed row below. **Difference:** qpy's Python view
+    blocks every unchanged folder; Qt keeps one with changes below
     excludable.
 
 Also ported: the conflict review filter (`DataStore::conflict`,

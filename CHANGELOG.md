@@ -217,11 +217,12 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   changed ones, which confused the plan and the counts. They now carry no
   checkbox, and Space, the context menu, the overview and model edits leave
   them alone; Delete on Destination still applies, and Exclude via Filter
-  still keeps them out of future comparisons. An unchanged folder that holds
-  items can still be excluded as a whole. A compare drops an include or
-  exclude left on an unchanged file. qpy's Python view already had this rule;
-  its hybrid view, which this view was ported from, did not.
-
+  still keeps them out of future comparisons. An unchanged folder can still be
+  excluded as a whole while it holds a changed item somewhere below. A compare
+  drops an include or exclude left on an unchanged item with no changes below.
+  The action signs in the Decisions column now line up on every row, with or
+  without a checkbox. qpy's Python view already had this rule; its hybrid
+  view, which this view was ported from, did not.
 ## 0.2.1 — 2026-11-27
 
 Maintenance release carrying the post-0.2.0 parity and stability work.
