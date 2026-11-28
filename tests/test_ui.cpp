@@ -7,6 +7,7 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QTextEdit>
 #include "ui/ActionFilterBar.h"
 #include <QContextMenuEvent>
 #include <QDateTime>
@@ -116,6 +117,11 @@ QAbstractButton* buttonWithText(QWidget& window, const QString& text) {
     if (button->text() == text) return button;
   }
   return nullptr;
+}
+
+QString readFile(const QString& path) {
+  QFile file(path);
+  return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
 QString journalText(QWidget& window) {
@@ -262,6 +268,10 @@ class UiTest : public QObject {
   void undoButtonFollowsDecisionHistory();
   void unknownDestinationSizeIsBlank();
   void crashedCompareIsReportedAsAFailure();
+
+  // Report 3
+  void revertedOptionsMakeTheComparisonCurrent();
+  void comparisonHasTheFocusAfterCompare();
 };
 
 void UiTest::initTestCase() {
@@ -2724,8 +2734,10 @@ void UiTest::useAsLocationMakesComparisonStale() {
   QVERIFY(invoked);
   QCOMPARE(edits.at(0)->text(), gSrc + QStringLiteral("/docs/"));
   QCOMPARE(edits.at(1)->text(), gDst + QStringLiteral("/docs/"));
+  // No comparison yet, so nothing is stale; the status says what to do.
   auto* status = window.findChild<QLineEdit*>("status-label");
-  QVERIFY(status->text().startsWith(QStringLiteral("Stale comparison")));
+  QVERIFY2(status->text().startsWith(QStringLiteral("Locations changed to docs.")),
+           qPrintable(status->text()));
 }
 
 void UiTest::syncIsDisabledOnStartup() {
@@ -4088,16 +4100,50 @@ void UiTest::rsyncVerificationMismatchDoesNotBlockSync() {
         status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
     QTest::qWait(200);
     QString message;
-    closeNextModal(&message);
+    bool detailsButton = false;
+    bool detailBox = true;
+    QTimer::singleShot(50, [&]() {
+      auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      if (box == nullptr) return;
+      message = box->text();
+      detailsButton = box->findChild<QPushButton*>(QStringLiteral("mismatch-details")) != nullptr;
+      detailBox = box->findChild<QTextEdit*>() != nullptr;
+      box->close();
+    });
     QMetaObject::invokeMethod(&window, "verifyPlan");
     QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 5000);
     QVERIFY(message.contains(QStringLiteral("Synchronization is not blocked")));
+    // Details are a file, not a text box in the dialog.
+    QVERIFY(detailsButton);
+    QVERIFY(!detailBox);
     QCOMPARE(status->text(),
              QStringLiteral("Verification found a mismatch: 1 missing, 1 unexpected."));
+    // The journal has the summary and the report files, not the mismatches.
     const QString journal = journalText(window);
-    QVERIFY(journal.contains(QStringLiteral("Missing: a.txt (create, file)")));
-    QVERIFY(journal.contains(QStringLiteral("Unexpected: b.txt (create, file)")));
+    QVERIFY(!journal.contains(QStringLiteral("a.txt (create")));
     QVERIFY(journal.contains(QStringLiteral("rsync verification finished in")));
+    const QRegularExpression reportLine(QStringLiteral("Verification mismatch report: (\\S+)"));
+    const QString reportPath = reportLine.match(journal).captured(1);
+    QVERIFY2(reportPath.endsWith(QStringLiteral("-report.txt")), qPrintable(journal));
+    const QRegularExpression listsLine(
+        QStringLiteral("Full lists for a diff tool: (\\S+) (\\S+)"));
+    const auto lists = listsLine.match(journal);
+    QVERIFY(lists.captured(1).endsWith(QStringLiteral("-plan.txt")));
+    QVERIFY(lists.captured(2).endsWith(QStringLiteral("-rsync.txt")));
+    const QString report = readFile(reportPath);
+    QVERIFY2(report.contains(QStringLiteral("1 missing (plan only), 1 unexpected (rsync only)")),
+             qPrintable(report));
+    const QStringList rows = report.split(QLatin1Char('\n'));
+    const auto row = [&rows](const QString& path) {
+      for (const QString& line : rows) {
+        if (line.endsWith(QLatin1Char(' ') + path)) return line.simplified();
+      }
+      return QString();
+    };
+    QCOMPARE(row(QStringLiteral("a.txt")), QStringLiteral("create, file - a.txt"));
+    QCOMPARE(row(QStringLiteral("b.txt")), QStringLiteral("- create, file b.txt"));
+    QCOMPARE(readFile(lists.captured(1)).simplified(), QStringLiteral("create, file a.txt"));
+    QCOMPARE(readFile(lists.captured(2)).simplified(), QStringLiteral("create, file b.txt"));
     QAbstractButton* sync = buttonWithText(window, QStringLiteral("Synchronize"));
     QVERIFY(sync != nullptr && sync->isEnabled());
   }
@@ -4243,10 +4289,6 @@ class ScopedSettings {
   QByteArray old_;
 };
 
-QString readFile(const QString& path) {
-  QFile file(path);
-  return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
-}
 }  // namespace
 
 void UiTest::preloadListsSourceWithDestination() {
@@ -4461,6 +4503,85 @@ void UiTest::crashedCompareIsReportedAsAFailure() {
                status->text().contains(QStringLiteral("crash"), Qt::CaseInsensitive),
            qPrintable(status->text()));
   QVERIFY(buttonWithText(window, QStringLiteral("Compare"))->isEnabled());
+}
+
+void UiTest::revertedOptionsMakeTheComparisonCurrent() {
+  // Staleness follows what the comparison was made with: changing an option
+  // or a location and changing it back makes the comparison current again,
+  // with its verification.
+  FakeRsync rsync("case \"$*\" in\n"
+                  "  *--dry-run*) printf '%s\\n' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QTest::qWait(200);
+  QMetaObject::invokeMethod(&window, "verifyPlan");
+  QCOMPARE(status->text(), QStringLiteral("Selected decisions verified."));
+  QAbstractButton* sync = buttonWithText(window, QStringLiteral("Synchronize"));
+  QComboBox* mode = nullptr;
+  for (QComboBox* box : window.findChildren<QComboBox*>()) {
+    if (box->count() >= 3) mode = box;
+  }
+  QVERIFY(mode != nullptr && sync != nullptr);
+  const int original = mode->currentIndex();
+  mode->setCurrentIndex((original + 1) % mode->count());
+  QVERIFY(status->text().startsWith(QStringLiteral("Stale comparison: synchronization mode")));
+  QVERIFY(!sync->isEnabled());
+  mode->setCurrentIndex(original);
+  QCOMPARE(status->text(),
+           QStringLiteral("Comparison options restored; the comparison is current again."));
+  QVERIFY(sync->isEnabled());
+  // The verification made before the change is still valid.
+  QString heading;
+  QTimer::singleShot(50, [&heading]() {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (modal == nullptr) return;
+    if (auto* label = modal->findChild<QLabel*>(QStringLiteral("confirmation-heading"))) {
+      heading = label->text();
+    }
+    modal->close();
+  });
+  sync->click();
+  QVERIFY2(heading.startsWith(QStringLiteral("Review verified synchronization")),
+           qPrintable(heading));
+  // Two changes, reverted one at a time: current only after both.
+  auto* destination = window.findChild<QLineEdit*>("destination-edit");
+  const QString location = destination->text();
+  mode->setCurrentIndex((original + 1) % mode->count());
+  destination->setText(gSrc + QLatin1Char('/'));
+  mode->setCurrentIndex(original);
+  QVERIFY(status->text().startsWith(QStringLiteral("Stale comparison")));
+  QVERIFY(!sync->isEnabled());
+  destination->setText(location);
+  QVERIFY(sync->isEnabled());
+}
+
+void UiTest::comparisonHasTheFocusAfterCompare() {
+  FakeRsync rsync("case \"$*\" in\n"
+                  "  *--dry-run*) printf '%s\\n' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "esac\n");
+  ui::MainWindow window;
+  window.show();
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = buttonWithText(window, QStringLiteral("Compare"));
+  compare->setFocus();
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  auto* view = window.findChild<ui::ComparisonView*>();
+  QWidget* focused = window.focusWidget();
+  QVERIFY(focused != nullptr);
+  QVERIFY2(qobject_cast<QTableView*>(focused) != nullptr && view->isAncestorOf(focused),
+           focused->metaObject()->className());
 }
 
 QTEST_MAIN(UiTest)

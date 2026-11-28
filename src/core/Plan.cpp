@@ -322,6 +322,7 @@ ExecutionPlan buildExecutionPlan(const SyncProfile& profile,
     plan.comparisonSignature = comparisonSignature(changes, syntheticPaths);
   }
   plan.profileFingerprint = profile.fingerprint();
+  plan.deletes = profile.transfer.mirrorEnabled();
   plan.sourceOperand = profile.source.rsyncOperand();
   plan.destinationOperand = profile.destination.rsyncOperand();
   return plan;
@@ -428,8 +429,13 @@ QStringList decisionFilterLines(const ExecutionPlan& plan) {
   }
 
   // Pass 4: protect deleted paths and exclude the remaining items.
+  // Without deletion (Update, New only) a destination-only item is never
+  // touched, so it needs no rule. Writing two per item made rsync match
+  // every file against tens of thousands of patterns: a Verify dry run in
+  // Update mode was CPU-bound and many times slower than the Compare.
   for (const PlanItem& item : plan.items) {
     if (item.included) continue;
+    if (!plan.deletes && item.action == Action::DestinationOnly) continue;
     if (item.action == Action::Delete || item.action == Action::DestinationOnly) {
       lines << QStringLiteral("P ") + patternFor(item);
     }
@@ -442,16 +448,15 @@ QString decisionFilterText(const ExecutionPlan& plan) {
   return decisionFilterLines(plan).join('\n');
 }
 
-PlanMismatch comparePlanToChanges(const ExecutionPlan& plan,
-                                  const QVector<Change>& changes,
-                                  const Decisions* decisions) {
-  QSet<QString> expected;
+VerificationLists planVerificationLists(const ExecutionPlan& plan,
+                                        const QVector<Change>& changes,
+                                        const Decisions* decisions) {
+  VerificationLists lists;
   for (const PlanItem& item : plan.items) {
     if (!item.included) continue;
-    expected.insert(item.path + QChar('\x1f') + actionName(item.action) +
-                    QChar('\x1f') + kindName(item.kind));
+    lists.expected << item.path + QChar('\x1f') + actionName(item.action) +
+                          QChar('\x1f') + kindName(item.kind);
   }
-  QSet<QString> actual;
   for (const Change& change : changes) {
     if (change.action == Action::NoChange || change.action == Action::Message ||
         change.action == Action::DestinationOnly) {
@@ -461,10 +466,23 @@ PlanMismatch comparePlanToChanges(const ExecutionPlan& plan,
         decisions->inherited(change.path) == Decision::Exclude) {
       continue;
     }
-    actual.insert(normalized(change.path) + QChar('\x1f') +
-                  actionName(change.action) + QChar('\x1f') +
-                  kindName(change.kind));
+    lists.actual << normalized(change.path) + QChar('\x1f') +
+                        actionName(change.action) + QChar('\x1f') +
+                        kindName(change.kind);
   }
+  lists.expected.sort();
+  lists.expected.removeDuplicates();
+  lists.actual.sort();
+  lists.actual.removeDuplicates();
+  return lists;
+}
+
+PlanMismatch comparePlanToChanges(const ExecutionPlan& plan,
+                                  const QVector<Change>& changes,
+                                  const Decisions* decisions) {
+  const VerificationLists lists = planVerificationLists(plan, changes, decisions);
+  const QSet<QString> expected(lists.expected.cbegin(), lists.expected.cend());
+  const QSet<QString> actual(lists.actual.cbegin(), lists.actual.cend());
   PlanMismatch result;
   // QSet::subtract mutates its receiver, so compare two independent copies.
   QSet<QString> missing = expected;

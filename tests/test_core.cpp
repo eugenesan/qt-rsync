@@ -757,13 +757,22 @@ void CoreTest::retainedDestinationOnlyIsProtected() {
   const QVector<Change> changes{makeChange("extra.txt", Action::DestinationOnly)};
   Decisions decisions;
   decisions.reconcile(changes, false);
-  const auto retained = buildExecutionPlan(testProfile(), changes, decisions);
+  // Mirror deletes, so a retained destination-only item is protected.
+  SyncProfile mirror = testProfile();
+  mirror.transfer.mode = SyncMode::Mirror;
+  const auto retained = buildExecutionPlan(mirror, changes, decisions);
   QCOMPARE(decisionFilterLines(retained), QStringList({
       QStringLiteral("P /extra.txt"),
       QStringLiteral("- /extra.txt"),
   }));
+  // Without deletion nothing touches it: no rules (they cost rsync a
+  // pattern match per file and rule).
+  SyncProfile update = testProfile();
+  update.transfer.mode = SyncMode::Update;
+  QVERIFY(!update.transfer.mirrorEnabled());
+  QVERIFY(decisionFilterLines(buildExecutionPlan(update, changes, decisions)).isEmpty());
   decisions.set("extra.txt", Decision::Include);
-  const auto selected = buildExecutionPlan(testProfile(), changes, decisions);
+  const auto selected = buildExecutionPlan(mirror, changes, decisions);
   QVERIFY(decisionFilterLines(selected).isEmpty());
 }
 

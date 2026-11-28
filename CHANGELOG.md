@@ -164,6 +164,16 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   counts the sizes reported on the deletions instead of 0 B. New tests for the
   verification lifecycle, the Undo button, blank unknown destination sizes, a
   crashed rsync, incremental progress and rsync exit codes.
+- In Update and New Only, retained destination-only items no longer get two
+  decision rules each. Nothing deletes them in those modes, and rsync matched
+  every file against every rule: with 20k such items a dry run took 21 s
+  instead of 0.45 s, which made Verify (and Sync) CPU-bound. A verification
+  mismatch writes a side-by-side report and two full sorted lists (for a diff
+  tool) beside the logs; the dialog's Show Details opens the report, and the
+  journal has only the summary and file names. The comparison has the keyboard
+  focus after Compare. Staleness follows what the comparison was made with
+  (Compare options, method and locations): reverting every change makes it
+  current again, with its verification.
 
 ## 0.2.1 — 2026-11-27
 

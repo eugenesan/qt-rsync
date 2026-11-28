@@ -112,6 +112,11 @@ class MainWindow : public QMainWindow {
   void updateVerificationVisibility();
   void updateConflictUi();
   void updateBackupStatus();
+  // Compares what the comparison was made with to the current options and
+  // locations: stale when they differ (or after a sync), current again when
+  // every change was reverted.
+  [[nodiscard]] QString comparisonKey() const;
+  void refreshStaleness(const QString& reason, const QString& restoredMessage = {});
   void updateStateIcons();
   void applyLayoutMode(const QString& mode);
   void playCompletionSound(const QString& kind);
@@ -123,7 +128,12 @@ class MainWindow : public QMainWindow {
   // Sets the status and returns true when a spec must not start (see
   // ProcessSpec::error).
   bool refuseToStart(const core::ProcessSpec& spec);
-  void finishVerification(const core::PlanMismatch& mismatch, bool secondDryRun);
+  void finishVerification(const QVector<core::Change>& actualChanges,
+                          const core::Decisions* decisions, bool secondDryRun);
+  // Writes the side-by-side report and the two full lists; returns their
+  // paths (report, plan list, other list) or nothing on failure.
+  QStringList writeMismatchReports(const core::VerificationLists& lists,
+                                   const core::PlanMismatch& mismatch, bool secondDryRun);
   static QString sessionLogTimestamp();
   // "Source: <path> does not exist." for each local endpoint that is
   // missing or not a directory; remote endpoints are not checked.

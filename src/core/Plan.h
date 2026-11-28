@@ -52,9 +52,23 @@ struct ExecutionPlan {
   QString comparisonSignature;
   QString sourceOperand;
   QString destinationOperand;
+  // The run deletes on the destination (Mirror). Without deletion, rules
+  // that protect or exclude destination-only items do nothing.
+  bool deletes = false;
 
   [[nodiscard]] QVector<PlanItem> includedItems() const;
 };
+
+// What Verify compares, as sorted "path<US>action<US>kind" keys: the plan's
+// included items, and the changes that would run (Message, NoChange and
+// destination-only rows, and items excluded by `decisions`, left out).
+struct VerificationLists {
+  QStringList expected;
+  QStringList actual;
+};
+VerificationLists planVerificationLists(const ExecutionPlan& plan,
+                                        const QVector<Change>& changes,
+                                        const Decisions* decisions = nullptr);
 
 struct PlanMismatch {
   QStringList missing;
