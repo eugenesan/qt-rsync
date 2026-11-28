@@ -1,5 +1,6 @@
 #include "ui/ActionFilterBar.h"
 
+#include <QGuiApplication>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QEvent>
