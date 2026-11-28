@@ -2368,7 +2368,7 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   d_->progress->hide();
 }
 
-void MainWindow::completeUnchangedItems() {
+void MainWindow::completeUnchangedItems(bool sound) {
   QElapsedTimer matchClock;
   matchClock.start();
   const int listed = d_->inventoryChanges.size();
@@ -2383,6 +2383,7 @@ void MainWindow::completeUnchangedItems() {
                         .arg(matched)
                         .arg(listed)
                         .arg(matchClock.elapsed() / 1000.0, 0, 'f', 2));
+  if (sound) playCompletionSound(QStringLiteral("success"));
 }
 
 void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
@@ -2555,7 +2556,8 @@ void MainWindow::finishComparison() {
       // listing; without one (failed or timed out) it cannot be matched.
       d_->sourceListingReady = false;
       if (!d_->destinationListingCache.isEmpty()) {
-        completeUnchangedItems();
+        // Finishes together with the comparison, whose sound just played.
+        completeUnchangedItems(false);
         d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
         d_->overview->rebuildForDecision(d_->comparison->store());
       } else {
@@ -2888,6 +2890,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
   if (!ok) {
     d_->verified = false;
     setStatus(QStringLiteral("Verification failed: %1").arg(failure()));
+    playCompletionSound(QStringLiteral("error"));
     return;
   }
   const core::ParseResult parsed = core::parseOutput(
@@ -2901,6 +2904,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     setStatus(QStringLiteral(
                   "Verification failed: could not parse rsync output: %1")
                   .arg(parsed.error));
+    playCompletionSound(QStringLiteral("error"));
     return;
   }
   // qpy compares the second run without decisions: the rules file already
@@ -2931,6 +2935,7 @@ void MainWindow::finishVerification(const QVector<core::Change>& actualChanges,
             .arg(summary.included == 1 ? QStringLiteral("item") : QStringLiteral("items"))
             .arg(model::qpy_format_size(summary.includedSize)));
     setStatus(QStringLiteral("Selected decisions verified."));
+    playCompletionSound(QStringLiteral("success"));
     return;
   }
   const QStringList reports = writeMismatchReports(lists, mismatch, secondDryRun);
@@ -2978,6 +2983,7 @@ void MainWindow::finishVerification(const QVector<core::Change>& actualChanges,
   // With a second button Qt picks no escape button, and Esc or closing the
   // window would do nothing.
   box.setEscapeButton(ok);
+  playCompletionSound(QStringLiteral("warning"));
   box.exec();
   if (details != nullptr && box.clickedButton() == details) {
     QDesktopServices::openUrl(QUrl::fromLocalFile(reports.at(0)));

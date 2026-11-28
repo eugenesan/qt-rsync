@@ -272,6 +272,7 @@ class UiTest : public QObject {
   // Report 3
   void revertedOptionsMakeTheComparisonCurrent();
   void comparisonHasTheFocusAfterCompare();
+  void preservedDecisionsKeepTheirUndoSteps();
 };
 
 void UiTest::initTestCase() {
@@ -1081,15 +1082,15 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
   }
   QVERIFY(excluded != nullptr);
 
-  // Preserve on: both decisions survive; the excluded count is not reset
-  // and undo cannot replay snapshots of the previous comparison.
+  // Preserve on: both decisions survive, the excluded count is not reset,
+  // and so do their undo steps.
   runCompare();
   QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("a.txt")),
            core::Decision::Delete);
   QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("b.txt")),
            core::Decision::Exclude);
   QCOMPARE(excluded->text(), QStringLiteral("1"));
-  QVERIFY(!undo->isEnabled());
+  QVERIFY(undo->isEnabled());
   // The view shows the preserved decisions: the excluded row is hidden and
   // the delete request is marked, exactly as the plan will treat them.
   {
@@ -4582,6 +4583,35 @@ void UiTest::comparisonHasTheFocusAfterCompare() {
   QVERIFY(focused != nullptr);
   QVERIFY2(qobject_cast<QTableView*>(focused) != nullptr && view->isAncestorOf(focused),
            focused->metaObject()->className());
+}
+
+void UiTest::preservedDecisionsKeepTheirUndoSteps() {
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt"),
+                               QStringLiteral("c.txt")}));
+  view.applyDecision(QStringLiteral("a.txt"), static_cast<int>(core::Decision::Exclude));
+  view.markDelete(QStringLiteral("c.txt"));
+  view.applyDecision(QStringLiteral("b.txt"), static_cast<int>(core::Decision::Exclude));
+  // Re-compare with Preserve: c.txt is gone, so its delete request is
+  // dropped; the excludes and their steps stay.
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}), true);
+  auto& decisions = view.decisions();
+  QCOMPARE(decisions.explicitDecision(QStringLiteral("c.txt")), core::Decision::Inherit);
+  QVERIFY(view.undoDecision());
+  QCOMPARE(decisions.explicitDecision(QStringLiteral("b.txt")), core::Decision::Inherit);
+  QCOMPARE(decisions.explicitDecision(QStringLiteral("a.txt")), core::Decision::Exclude);
+  // Undo never brings back the dropped delete request.
+  QCOMPARE(decisions.explicitDecision(QStringLiteral("c.txt")), core::Decision::Inherit);
+  QVERIFY(view.undoDecision());
+  QCOMPARE(decisions.explicitDecision(QStringLiteral("a.txt")), core::Decision::Inherit);
+  QCOMPARE(decisions.explicitDecision(QStringLiteral("c.txt")), core::Decision::Inherit);
+  QVERIFY(!view.undoDecision());
+  // Redo replays what is still valid.
+  QVERIFY(view.redoDecision());
+  QCOMPARE(decisions.explicitDecision(QStringLiteral("a.txt")), core::Decision::Exclude);
+  // Without Preserve the comparison starts fresh, history included.
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}), false);
+  QVERIFY(!view.undoDecision());
 }
 
 QTEST_MAIN(UiTest)

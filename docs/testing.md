@@ -11,7 +11,7 @@ ctest --test-dir /tmp/opencode/qt-rsync-build --output-on-failure
 `build.sh` only builds; `test.sh` builds and runs `ctest`. With a custom build
 directory set `QT_RSYNC_BUILD_DIR` for both scripts. Qt tests use `Qt6::Test`;
 `test.sh` sets `QT_QPA_PLATFORM=offscreen`. There are three CTest targets:
-`core` (70 cases), `ui` (111 cases) and `install` (packaging staging check).
+`core` (70 cases), `ui` (112 cases) and `install` (packaging staging check).
 
 ## Oracle strategy
 

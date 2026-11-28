@@ -310,14 +310,39 @@ int ComparisonView::setChanges(const QVector<core::Change>& changes, bool preser
     currentPath = views_.first()->currentIndex().data(Qt::UserRole).toString();
   }
   int dropped = 0;
+  const auto before = decisions_.explicitItemsAsHash();
   {
     core::ScopedPerf phase("ui.setChanges.reconcile");
     dropped = decisions_.reconcile(changes, preserve, detectInherited);
   }
-  // Undo snapshots refer to the previous comparison's rows; replaying one
-  // would restore decisions (including deletes) the reconcile just dropped.
-  decisionHistory_.clear();
-  redoHistory_.clear();
+  if (preserve) {
+    // Preserved decisions keep their undo and redo steps. A step must not
+    // bring back a decision (a delete, say) that this comparison dropped,
+    // so those paths leave every step, and steps that became equal to their
+    // neighbour go.
+    const auto after = decisions_.explicitItemsAsHash();
+    QStringList gone;
+    for (auto it = before.cbegin(); it != before.cend(); ++it) {
+      if (!after.contains(it.key())) gone << it.key();
+    }
+    const auto prune = [&gone](QVector<QHash<QString, core::Decision>>& steps,
+                               const QHash<QString, core::Decision>& current) {
+      QVector<QHash<QString, core::Decision>> kept;
+      for (QHash<QString, core::Decision> step : std::as_const(steps)) {
+        for (const QString& path : gone) step.remove(path);
+        if (!kept.isEmpty() && kept.last() == step) continue;
+        kept.append(std::move(step));
+      }
+      while (!kept.isEmpty() && kept.last() == current) kept.removeLast();
+      steps = std::move(kept);
+    };
+    prune(decisionHistory_, after);
+    prune(redoHistory_, after);
+  } else {
+    // A fresh start: the old steps describe decisions that are gone.
+    decisionHistory_.clear();
+    redoHistory_.clear();
+  }
   {
     core::ScopedPerf phase("ui.setChanges.loadChanges");
     loadChanges(store_, changes);
@@ -346,8 +371,8 @@ int ComparisonView::setChanges(const QVector<core::Change>& changes, bool preser
                           : -1;
   selectRow(keptRow > 0 ? keptRow : firstItemRow());
   emit decisionChanged();
-  emit undoAvailable(false);
-  emit redoAvailable(false);
+  emit undoAvailable(!decisionHistory_.isEmpty());
+  emit redoAvailable(!redoHistory_.isEmpty());
   return dropped;
 }
 

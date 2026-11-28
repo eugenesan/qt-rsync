@@ -174,6 +174,12 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   focus after Compare. Staleness follows what the comparison was made with
   (Compare options, method and locations): reverting every change makes it
   current again, with its verification.
+- Verify and Inventory runs play the completion sound (success; warning on a
+  mismatch; error on a failure); an inventory that completes together with its
+  comparison does not play a second sound. Preserve keeps the undo and redo
+  steps across a re-compare; decisions the re-compare dropped are removed from
+  every step, so undo cannot bring them back. Without Preserve the history
+  starts fresh.
 
 ## 0.2.1 — 2026-11-27
 

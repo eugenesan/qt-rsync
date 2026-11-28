@@ -88,7 +88,8 @@ class MainWindow : public QMainWindow {
   void applyLoadedProfile(const core::SyncProfile& profile);
   bool openTemporaryProfileCopy(const QString& original, QString name);
   void editProfileSection(const QString& section);
-  void completeUnchangedItems();
+  // Plays the completion sound unless the comparison just played its own.
+  void completeUnchangedItems(bool sound = true);
   void setProfilePath(const QString& path);
   void openSessionLog(const QString& name);
   void closeSessionLog();
