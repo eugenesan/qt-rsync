@@ -110,6 +110,11 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 ### 4. UI (`src/ui/`)
 
 - **`MainWindow.h/.cpp`** — application controller with pimpl `Private* d_`.
+  Every rsync run starts through `startRsyncProcess` (stdout spooled to a
+  temporary file by `OutputSpool`, polled every 100 ms, so rsync never waits
+  for the GUI thread) and is journaled by `beginRsyncRun`/`endRsyncRun`; raw
+  output goes to `rsync-<profile>.log` via `recordRsyncOutput` when
+  `logging/rsync_output` is on.
   Constructor builds toolbar, menus, locations/filter bar, splitters, status
   bar, four `QProcess`es and their stdout handlers, window-level `QShortcut`s
   (duplicated because KDE exports menu actions to a global menu), settings

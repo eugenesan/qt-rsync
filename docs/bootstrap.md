@@ -90,7 +90,7 @@ QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests -functions
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (58) and `tests/test_ui.cpp` (83) plus `install`.
+- Tests: `tests/test_core.cpp` (58) and `tests/test_ui.cpp` (86) plus `install`.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark (see testing.md).
 
 ### Key architecture patterns
@@ -257,7 +257,7 @@ indirectly by storage/core cases, not dedicated round-trips).
 - `docs/decisions.md` — ADR-001/002/003/005/008 in force; ADR-004/006/007 are
   one-line "resolved" notes; ADR-006 records qt-rsync-native XDG paths with no
   qpy import and no base64; ADR-008 records direct QProcess + fake-rsync tests.
-- `docs/testing.md` — commands, oracle strategy, current 141-case status,
+- `docs/testing.md` — commands, oracle strategy, current 145-case status,
   deliberate N/A differences, timing diagnostics, remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
