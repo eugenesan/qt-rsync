@@ -31,7 +31,12 @@ class ComparisonView : public QWidget {
   void setFilterBar(ActionFilterBar* bar);
   void setExternalTools(const QVector<core::ExternalTool>& tools);
   [[nodiscard]] core::Decisions& decisions() { return decisions_; }
-  void setChanges(const QVector<core::Change>& changes);
+  // Loads a new comparison. Decisions are reconciled against it (preserve
+  // and detectInherited as in core::Decisions::reconcile) and the undo and
+  // redo history, which refers to the previous comparison, is cleared.
+  // Returns the number of decisions dropped because they no longer apply.
+  int setChanges(const QVector<core::Change>& changes, bool preserve = true,
+                 bool detectInherited = false);
   void setShowUnchanged(bool show);
   void setStale(bool stale);
   void setActionColours(const QVector<QString>& colours);

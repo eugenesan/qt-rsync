@@ -1791,9 +1791,26 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   core::ScopedPerf viewPerf("compare.viewBuild");
   d_->viewClock.start();
   // setChanges() emits decisionChanged, which already rebuilt the overview
-  // for the new rows.
-  d_->comparison->setChanges(parsed.changes);
-  d_->filterBar->setExcludedCount(0);
+  // and set the excluded count (preserved excludes are not zero).
+  // The Preserve button and the opt-in inherited-conflict setting decide how
+  // earlier decisions carry over; both used to be ignored (always preserve,
+  // never detect).
+  const bool detectInherited =
+      core::storage::Settings()
+          .value(QStringLiteral("decisions/detect-inherited"), false)
+          .toBool();
+  const int dropped = d_->comparison->setChanges(
+      parsed.changes, d_->preserve->isChecked(), detectInherited);
+  if (dropped > 0) {
+    appendJournalLine(QStringLiteral("%1 earlier decision(s) no longer apply and "
+                                     "were dropped.")
+                          .arg(dropped));
+  }
+  const auto conflicts = d_->comparison->decisions().conflicts();
+  for (auto it = conflicts.cbegin(); it != conflicts.cend(); ++it) {
+    appendJournalLine(QStringLiteral("Decision conflict: %1: %2")
+                          .arg(it.key(), it.value()));
+  }
   appendJournalLine(
       QStringLiteral("Comparison view built in %1 s.")
           .arg(d_->viewClock.elapsed() / 1000.0, 0, 'f', 2));

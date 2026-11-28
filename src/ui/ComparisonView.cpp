@@ -296,12 +296,18 @@ void ComparisonView::setActionColours(const QVector<QString>& colours) {
   for (QTableView* view : views_) view->viewport()->update();
 }
 
-void ComparisonView::setChanges(const QVector<core::Change>& changes) {
+int ComparisonView::setChanges(const QVector<core::Change>& changes, bool preserve,
+                               bool detectInherited) {
   core::ScopedPerf perf("ui.setChanges");
+  int dropped = 0;
   {
     core::ScopedPerf phase("ui.setChanges.reconcile");
-    decisions_.reconcile(changes, true);
+    dropped = decisions_.reconcile(changes, preserve, detectInherited);
   }
+  // Undo snapshots refer to the previous comparison's rows; replaying one
+  // would restore decisions (including deletes) the reconcile just dropped.
+  decisionHistory_.clear();
+  redoHistory_.clear();
   {
     core::ScopedPerf phase("ui.setChanges.loadChanges");
     loadChanges(store_, changes);
@@ -311,6 +317,9 @@ void ComparisonView::setChanges(const QVector<core::Change>& changes) {
     for (model::TableModel* model : models_) model->reset();
   }
   emit decisionChanged();
+  emit undoAvailable(false);
+  emit redoAvailable(false);
+  return dropped;
 }
 
 void ComparisonView::applyDestinationMetadata(

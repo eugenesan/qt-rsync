@@ -82,6 +82,7 @@ class UiTest : public QObject {
   void excludedFileIsNotTransferredByRealSync();
   void failedSyncExplainsAndMarksStale();
   void cancelledListingDoesNotSwallowNextCompare();
+  void preserveToggleDecidesWhatACompareKeeps();
   void excludedCheckboxShowsExcludedRows();
   void unchangedOnlyShownWhenToggled();
   void layoutModesRearrangeWidgets();
@@ -887,6 +888,78 @@ void UiTest::cancelledListingDoesNotSwallowNextCompare() {
   QVERIFY2(status->text().startsWith(QStringLiteral("Comparison complete")),
            qPrintable(status->text()));
   qputenv("PATH", oldPath);
+}
+
+void UiTest::preserveToggleDecidesWhatACompareKeeps() {
+  QTemporaryDir dir;
+  // The Preserve button persists its state; keep it out of the real config.
+  const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--list-only*) exit 0 ;;\n"
+             "esac\n"
+             "printf '%s\\n' "
+             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
+             "'>f+++++++++|qpy-rsync|2|qpy-rsync||qpy-rsync|b.txt'\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* preserve = nullptr;
+  QAbstractButton* undo = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Preserve")) preserve = button;
+    if (button->text() == QLatin1String("Undo")) undo = button;
+  }
+  QVERIFY(compare && preserve && undo);
+  if (!preserve->isChecked()) preserve->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  const auto runCompare = [&]() {
+    compare->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  };
+  runCompare();
+  auto* comparison = window.findChild<ui::ComparisonView*>();
+  comparison->markDelete(QStringLiteral("a.txt"));
+  comparison->applyDecision(QStringLiteral("b.txt"),
+                            static_cast<int>(core::Decision::Exclude));
+  QVERIFY(undo->isEnabled());
+  QCheckBox* excluded = nullptr;
+  for (QCheckBox* box : window.findChildren<QCheckBox*>()) {
+    if (box->accessibleName() == QLatin1String("Show excluded items")) excluded = box;
+  }
+  QVERIFY(excluded != nullptr);
+
+  // Preserve on: both decisions survive; the excluded count is not reset
+  // and undo cannot replay snapshots of the previous comparison.
+  runCompare();
+  QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("a.txt")),
+           core::Decision::Delete);
+  QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("b.txt")),
+           core::Decision::Exclude);
+  QCOMPARE(excluded->text(), QStringLiteral("1"));
+  QVERIFY(!undo->isEnabled());
+
+  // Preserve off: the delete request is dropped, the unchanged exclude stays.
+  preserve->click();
+  QVERIFY(!preserve->isChecked());
+  runCompare();
+  QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("a.txt")),
+           core::Decision::Inherit);
+  QCOMPARE(comparison->decisions().explicitDecision(QStringLiteral("b.txt")),
+           core::Decision::Exclude);
+  qputenv("PATH", oldPath);
+  qputenv("XDG_CONFIG_HOME", oldConfig);
 }
 
 void UiTest::excludedFileIsNotTransferredByRealSync() {

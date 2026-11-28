@@ -66,6 +66,13 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   that phase, and a listing that fails to start no longer leaves the
   comparison waiting. Each Verify or Sync replaces the previous temporary
   rules file instead of keeping it until exit.
+- Fixed: the Preserve button had no effect (every comparison reconciled as if
+  it were on, while the journal could say decisions were reset), the opt-in
+  inherited-conflict setting was saved but never used, the excluded count read
+  0 after a re-compare that kept exclusions, and Undo could replay decisions
+  from the previous comparison. A comparison now honours both settings,
+  journals dropped decisions and conflicts, keeps the real excluded count and
+  starts a fresh undo history, as in qpy.
 
 ## 0.2.1 — 2026-11-27
 
