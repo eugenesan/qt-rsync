@@ -151,6 +151,9 @@ struct DataStore {
   std::vector<long long> dest_items;
   std::vector<char> dir_has_children;
   std::unordered_map<std::string, QIcon> file_icons;
+  // Bumped whenever rows are added, removed or reordered by id, so views
+  // that cache per-id structure (the overview) know when to rebuild.
+  std::uint64_t structure_generation = 0;
   QIcon folder_icon;
   QIcon root_icon;
   static const char* root_path() {
@@ -159,6 +162,7 @@ struct DataStore {
   }
 
   void generate(int count) {
+    ++structure_generation;
     paths.clear();
     actions.clear();
     kinds.clear();
@@ -227,6 +231,7 @@ struct DataStore {
                    std::vector<long long> sizes_,
                    std::vector<int> decisions_,
                    std::vector<std::string> times_) {
+    ++structure_generation;
     paths = std::move(paths_);
     actions = std::move(actions_);
     kinds = std::move(kinds_);
@@ -266,6 +271,7 @@ struct DataStore {
                      const std::vector<long long>& sizes_,
                      const std::vector<int>& decisions_,
                      const std::vector<std::string>& times_) {
+    ++structure_generation;
     const int start = static_cast<int>(paths.size());
     const int added = static_cast<int>(paths_.size());
     paths.insert(paths.end(), paths_.begin(), paths_.end());
@@ -295,6 +301,7 @@ struct DataStore {
   // Drop trailing records when unchanged items are removed.
   void truncate(int count) {
     if (count < 0 || count >= static_cast<int>(paths.size())) return;
+    ++structure_generation;
     paths.resize(count);
     actions.resize(count);
     kinds.resize(count);
@@ -325,6 +332,7 @@ struct DataStore {
   // Synthesize one row per parent directory plus a virtual root row, then
   // lay the rows out in tree order (folder, its files, then its subfolders).
   void add_directories() {
+    ++structure_generation;
     synthetic.resize(paths.size(), 0);
     // Collect the missing ancestor folders. rsync reports most folders
     // itself, so the walk up from a path stops at the first ancestor that
@@ -1344,6 +1352,13 @@ struct OverviewNode {
   long long total_size = 0;
   OverviewNode* parent = nullptr;
   std::vector<OverviewNode*> children;
+  // A folder's synthetic "Files" child, when it has one.
+  OverviewNode* files = nullptr;
+  // Scratch totals used while recounting a folder's direct objects.
+  int pending_count = 0;
+  long long pending_size = 0;
+  // name as a QString, for the case-insensitive sort.
+  QString sort_name = QString::fromStdString(name);
 };
 
 class OverviewModel : public QAbstractItemModel {
@@ -1366,6 +1381,7 @@ class OverviewModel : public QAbstractItemModel {
     auto* total = new OverviewNode{"Total", "", 0, 0, 0, 0, root_, {}};
     root_->children.push_back(total);
     nodes_.push_back(total);
+    total_ = total;
 
     // Build the same hierarchy as the Python overview: folders nested by
     // path, with a "Files" child holding the direct files of each folder.
@@ -1373,8 +1389,7 @@ class OverviewModel : public QAbstractItemModel {
     // parent chain already lives in DataStore, so the per-item pass needs
     // neither path parsing nor string hashing; that pass used to dominate
     // filter changes on deep trees.
-    std::vector<OverviewNode*> node_by_id(store.paths.size(), nullptr);
-    std::unordered_map<OverviewNode*, OverviewNode*> files_nodes;
+    node_by_id_.assign(store.paths.size(), nullptr);
     for (int i = 0; i < static_cast<int>(store.paths.size()); ++i) {
       if (i >= static_cast<int>(store.is_dir.size()) || !store.is_dir[i]) continue;
       const std::string& path = store.paths[i];
@@ -1383,67 +1398,37 @@ class OverviewModel : public QAbstractItemModel {
                                     ? store.names[i] : path;
       auto* node = new OverviewNode{name, path, 0, 0, 0, 0, nullptr, {}};
       nodes_.push_back(node);
-      node_by_id[i] = node;
+      node_by_id_[i] = node;
     }
-    for (int i = 0; i < static_cast<int>(node_by_id.size()); ++i) {
-      OverviewNode* node = node_by_id[i];
+    for (int i = 0; i < static_cast<int>(node_by_id_.size()); ++i) {
+      OverviewNode* node = node_by_id_[i];
       if (node == nullptr) continue;
       const int parent = i < static_cast<int>(store.parents.size()) ? store.parents[i] : -1;
       OverviewNode* parentNode = parent >= 0 &&
-                                         parent < static_cast<int>(node_by_id.size())
-                                     ? node_by_id[parent] : nullptr;
+                                         parent < static_cast<int>(node_by_id_.size())
+                                     ? node_by_id_[parent] : nullptr;
       node->parent = parentNode != nullptr ? parentNode : total;
       node->parent->children.push_back(node);
     }
-    auto add_files = [&](OverviewNode* folder) {
-      auto found = files_nodes.find(folder);
-      if (found != files_nodes.end()) return found->second;
+    {
+      core::ScopedPerf perf("overview.build.nodes");
+      count_objects(store, visible_only);
+    }
+    const std::size_t folders = nodes_.size();
+    for (std::size_t index = 0; index < folders; ++index) {
+      OverviewNode* folder = nodes_[index];
+      if (folder->pending_count == 0) continue;
+      // Every direct object of a folder lives in its synthetic "Files" row.
       auto* files = new OverviewNode{"Files", "", 0, 0, 0, 0, folder, {}};
       folder->children.push_back(files);
       nodes_.push_back(files);
-      files_nodes.emplace(folder, files);
-      return files;
-    };
-
-    auto consider = [&](int i) {
-      if (i < 0 || i >= static_cast<int>(store.paths.size())) return;
-      const std::string& path = store.paths[i];
-      if (path == DataStore::root_path() || path.empty()) return;
-      if (!store.counts_as_item(i)) return;
-      const bool dir_row = i < static_cast<int>(store.is_dir.size()) && store.is_dir[i];
-      const int parent = i < static_cast<int>(store.parents.size()) ? store.parents[i] : -1;
-      OverviewNode* folder = parent >= 0 &&
-                                     parent < static_cast<int>(node_by_id.size())
-                                 ? node_by_id[parent] : nullptr;
-      if (folder == nullptr) folder = total;
-      // Every direct object of a folder lives in its synthetic "Files" row.
-      // A reported directory is one of its parent's objects; its own node is
-      // already created above and holds its contents.
-      OverviewNode* files = add_files(folder);
-      ++files->count;
-      if (!dir_row) {
-        files->size += i < static_cast<int>(store.sizes.size()) ? store.sizes[i] : 0;
-      }
-    };
-    {
-      core::ScopedPerf perf("overview.build.nodes");
-      if (visible_only) {
-        for (int id : store.visible) consider(id);
-      } else {
-        for (int i = 0; i < static_cast<int>(store.paths.size()); ++i) consider(i);
-      }
+      folder->files = files;
+      files->count = folder->pending_count;
+      files->size = folder->pending_size;
     }
-    std::function<void(OverviewNode*)> sort_children = [&](OverviewNode* node) {
-      std::sort(node->children.begin(), node->children.end(),
-                [](const OverviewNode* a, const OverviewNode* b) {
-                  if (a->size != b->size) return a->size > b->size;
-                  return a->name < b->name;
-                });
-      for (OverviewNode* child : node->children) sort_children(child);
-    };
     {
       core::ScopedPerf perf("overview.build.sort");
-      sort_children(root_);
+      sort_by_size(root_);
     }
     {
       core::ScopedPerf perf("overview.build.totals");
@@ -1453,46 +1438,79 @@ class OverviewModel : public QAbstractItemModel {
     total->total_count = root_->total_count;
     total->total_size = root_->total_size;
     grand_total_ = root_->total_count > 0 ? root_->total_count : 1;
+    built_generation_ = store.structure_generation;
+    built_visible_only_ = visible_only;
+    built_ = true;
     endResetModel();
+  }
+
+  // Recounts the folders' direct objects after a decision or filter change
+  // without rebuilding the tree. A decision never changes the folders, so
+  // the nodes, their expansion state and the selection survive; only the
+  // counts, totals and sibling order are updated (a layout change, not a
+  // reset). Returns false, changing nothing, when the store was reloaded
+  // or a folder gains or loses its "Files" row; the caller then rebuilds.
+  bool update_counts(const DataStore& store) {
+    if (!built_ || built_generation_ != store.structure_generation ||
+        node_by_id_.size() != store.paths.size()) {
+      return false;
+    }
+    count_objects(store, built_visible_only_);
+    for (OverviewNode* folder : nodes_) {
+      if ((folder->pending_count > 0) != (folder->files != nullptr)) return false;
+    }
+    relayout([&]() {
+      for (OverviewNode* folder : nodes_) {
+        if (folder->files == nullptr) continue;
+        folder->files->count = folder->pending_count;
+        folder->files->size = folder->pending_size;
+      }
+      sort_by_size(root_);
+      compute_totals(root_);
+      total_->total_count = root_->total_count;
+      total_->total_size = root_->total_size;
+      grand_total_ = root_->total_count > 0 ? root_->total_count : 1;
+    });
+    return true;
   }
 
   void sort(int column, Qt::SortOrder order = Qt::AscendingOrder) override {
     const bool descending = order == Qt::DescendingOrder;
     if (root_ == nullptr || root_->children.empty()) return;
-    layoutAboutToBeChanged();
-    std::function<void(OverviewNode*)> sort_children = [&](OverviewNode* node) {
-      std::stable_sort(node->children.begin(), node->children.end(),
-                       [column, descending](OverviewNode* a, OverviewNode* b) {
-                         int comparison = 0;
-                         switch (column) {
-                           case 0:
-                             comparison = QString::fromStdString(a->name)
-                                              .compare(QString::fromStdString(b->name),
-                                                      Qt::CaseInsensitive);
-                             break;
-                           case 1:
-                           case 3:
-                             comparison = (a->total_size > b->total_size) -
-                                          (a->total_size < b->total_size);
-                             break;
-                           case 2:
-                             comparison = (a->total_count > b->total_count) -
-                                          (a->total_count < b->total_count);
-                             break;
-                           default:
-                             break;
-                         }
-                         if (comparison == 0) {
-                           comparison = QString::fromStdString(a->name).compare(
-                               QString::fromStdString(b->name),
-                               Qt::CaseInsensitive);
-                         }
-                         return descending ? comparison > 0 : comparison < 0;
-                       });
-      for (OverviewNode* child : node->children) sort_children(child);
-    };
-    sort_children(root_);
-    layoutChanged();
+    // The view's persistent indexes (expanded folders, selection) follow
+    // their nodes to the new rows.
+    relayout([&]() {
+      std::function<void(OverviewNode*)> sort_children = [&](OverviewNode* node) {
+        std::stable_sort(node->children.begin(), node->children.end(),
+                         [&](OverviewNode* a, OverviewNode* b) {
+                           int comparison = 0;
+                           switch (column) {
+                             case 0:
+                               comparison = a->sort_name.compare(b->sort_name,
+                                                                Qt::CaseInsensitive);
+                               break;
+                             case 1:
+                             case 3:
+                               comparison = (a->total_size > b->total_size) -
+                                            (a->total_size < b->total_size);
+                               break;
+                             case 2:
+                               comparison = (a->total_count > b->total_count) -
+                                            (a->total_count < b->total_count);
+                               break;
+                             default:
+                               break;
+                           }
+                           if (comparison == 0) {
+                             comparison = a->sort_name.compare(b->sort_name,
+                                                              Qt::CaseInsensitive);
+                           }
+                           return descending ? comparison > 0 : comparison < 0;
+                         });
+        for (OverviewNode* child : node->children) sort_children(child);
+      };
+      sort_children(root_);
+    });
   }
 
   QModelIndex index_for_path(const std::string& path) const {
@@ -1590,6 +1608,78 @@ class OverviewModel : public QAbstractItemModel {
   }
 
  private:
+  // Accumulates every counted object into its folder's pending totals.
+  void count_objects(const DataStore& store, bool visible_only) {
+    for (OverviewNode* node : nodes_) {
+      node->pending_count = 0;
+      node->pending_size = 0;
+    }
+    auto consider = [&](int i) {
+      if (i < 0 || i >= static_cast<int>(store.paths.size())) return;
+      const std::string& path = store.paths[i];
+      if (path == DataStore::root_path() || path.empty()) return;
+      if (!store.counts_as_item(i)) return;
+      const bool dir_row = i < static_cast<int>(store.is_dir.size()) && store.is_dir[i];
+      const int parent = i < static_cast<int>(store.parents.size()) ? store.parents[i] : -1;
+      OverviewNode* folder = parent >= 0 &&
+                                     parent < static_cast<int>(node_by_id_.size())
+                                 ? node_by_id_[parent] : nullptr;
+      if (folder == nullptr) folder = total_;
+      // A reported directory is one of its parent's objects; its own node
+      // holds its contents.
+      ++folder->pending_count;
+      if (!dir_row) {
+        folder->pending_size += i < static_cast<int>(store.sizes.size()) ? store.sizes[i] : 0;
+      }
+    };
+    if (visible_only) {
+      for (int id : store.visible) consider(id);
+    } else {
+      for (int i = 0; i < static_cast<int>(store.paths.size()); ++i) consider(i);
+    }
+  }
+
+  // Default order: siblings by their own size, then by name.
+  static void sort_by_size(OverviewNode* node) {
+    std::sort(node->children.begin(), node->children.end(),
+              [](const OverviewNode* a, const OverviewNode* b) {
+                if (a->size != b->size) return a->size > b->size;
+                return a->name < b->name;
+              });
+    for (OverviewNode* child : node->children) sort_by_size(child);
+  }
+
+  int row_of(const OverviewNode* node) const {
+    const OverviewNode* parent = node->parent;
+    if (parent == nullptr) return 0;
+    const auto it = std::find(parent->children.begin(), parent->children.end(), node);
+    return static_cast<int>(it - parent->children.begin());
+  }
+
+  // Runs reorder() inside a layout change and moves every persistent index
+  // to its node's new row.
+  template <typename Reorder>
+  void relayout(Reorder&& reorder) {
+    emit layoutAboutToBeChanged();
+    const QModelIndexList before = persistentIndexList();
+    std::vector<OverviewNode*> targets;
+    targets.reserve(before.size());
+    for (const QModelIndex& index : before) {
+      targets.push_back(index.isValid() ? node(index) : nullptr);
+    }
+    reorder();
+    QModelIndexList after;
+    after.reserve(before.size());
+    for (int i = 0; i < before.size(); ++i) {
+      OverviewNode* target = targets[static_cast<std::size_t>(i)];
+      after.append(target == nullptr || target == root_
+                       ? QModelIndex()
+                       : createIndex(row_of(target), before.at(i).column(), target));
+    }
+    changePersistentIndexList(before, after);
+    emit layoutChanged();
+  }
+
   static void compute_totals(OverviewNode* node) {
     for (OverviewNode* child : node->children) compute_totals(child);
     node->total_count = node->count;
@@ -1608,6 +1698,11 @@ class OverviewModel : public QAbstractItemModel {
 
   std::vector<OverviewNode*> nodes_;
   OverviewNode* root_ = nullptr;
+  OverviewNode* total_ = nullptr;
+  std::vector<OverviewNode*> node_by_id_;
+  std::uint64_t built_generation_ = 0;
+  bool built_visible_only_ = false;
+  bool built_ = false;
   long long grand_total_ = 1;
 };
 

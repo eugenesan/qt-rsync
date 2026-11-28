@@ -18,6 +18,10 @@ class OverviewPane : public QWidget {
 
   void rebuild(const model::DataStore& store);
   void refreshStats(const model::DataStore& store);
+  // Refreshes counts, totals and order after decisions, filters or folding
+  // without resetting the tree (expanded folders and selection survive).
+  // Falls back to rebuild() when the rows were reloaded or a folder gained
+  // or lost its "Files" row.
   void rebuildForDecision(const model::DataStore& store);
   void setActionColours(const QVector<QString>& colours);
 

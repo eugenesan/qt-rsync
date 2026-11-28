@@ -132,6 +132,7 @@ class UiTest : public QObject {
   void cellRolesAndPresenceMatchPython();
   void swapEndpointTexts();
   void overviewFollowsActionFilters();
+  void overviewKeepsExpandedFoldersAcrossDecisions();
   void contextMenuOffersExternalTools();
   void foldingRefreshesViewsAndOverview();
   void settingsUsePlainTextFormats();
@@ -2656,6 +2657,59 @@ void UiTest::overviewFollowsActionFilters() {
   QTest::mouseClick(update, Qt::LeftButton);
   QVERIFY(!bar.actionVisible(1));
   QVERIFY(summary->text().startsWith(QStringLiteral("1 item(s)")));
+}
+
+void UiTest::overviewKeepsExpandedFoldersAcrossDecisions() {
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a/x.txt"), QStringLiteral("a/y.txt"),
+                               QStringLiteral("b/deep/z.txt"), QStringLiteral("b/w.txt")}));
+  ui::OverviewPane overview;
+  connect(&view, &ui::ComparisonView::decisionChanged, &overview,
+          [&overview, &view]() { overview.rebuildForDecision(view.store()); });
+  overview.rebuild(view.store());
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  QAbstractItemModel* model = tree->model();
+  std::function<QModelIndex(const QModelIndex&, const QString&)> find =
+      [&](const QModelIndex& parent, const QString& path) -> QModelIndex {
+    for (int row = 0; row < model->rowCount(parent); ++row) {
+      const QModelIndex index = model->index(row, 0, parent);
+      if (index.data(Qt::UserRole).toString() == path) return index;
+      const QModelIndex inner = find(index, path);
+      if (inner.isValid()) return inner;
+    }
+    return {};
+  };
+  const auto totalCount = [&]() {
+    return model->index(0, 2).data().toLongLong();
+  };
+  QCOMPARE(totalCount(), 4);
+  // Open both folders after the last full rebuild.
+  tree->setExpanded(find({}, QStringLiteral("a")), true);
+  tree->setExpanded(find({}, QStringLiteral("b")), true);
+
+  // A decision recounts in place: the folders stay open, the totals follow.
+  view.applyDecision(QStringLiteral("a/x.txt"), static_cast<int>(core::Decision::Exclude));
+  QCOMPARE(totalCount(), 3);
+  QVERIFY(tree->isExpanded(find({}, QStringLiteral("a"))));
+  QVERIFY(tree->isExpanded(find({}, QStringLiteral("b"))));
+
+  // Excluding b's only direct file removes its "Files" row (a rebuild);
+  // the open folders are still remembered.
+  view.applyDecision(QStringLiteral("b/w.txt"), static_cast<int>(core::Decision::Exclude));
+  QCOMPARE(totalCount(), 2);
+  const QModelIndex b = find({}, QStringLiteral("b"));
+  QVERIFY(tree->isExpanded(b));
+  for (int row = 0; row < model->rowCount(b); ++row) {
+    QVERIFY(model->index(row, 0, b).data().toString() != QLatin1String("Files"));
+  }
+
+  // Sorting moves the expanded state with its folder.
+  tree->header()->setSortIndicator(0, Qt::DescendingOrder);
+  tree->header()->setSortIndicator(0, Qt::AscendingOrder);
+  QVERIFY(tree->isExpanded(find({}, QStringLiteral("a"))));
+  QVERIFY(tree->isExpanded(find({}, QStringLiteral("b"))));
+  QVERIFY(!tree->isExpanded(find({}, QStringLiteral("b/deep"))));
 }
 
 void UiTest::contextMenuOffersExternalTools() {

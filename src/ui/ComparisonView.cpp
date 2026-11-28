@@ -323,7 +323,9 @@ void ComparisonView::applyDestinationMetadata(
   }
   store_.apply_destination_metadata(converted, false);
   for (model::TableModel* model : models_) model->reset();
-  emit decisionChanged();
+  // Destination sizes and dates are not a decision: emitting
+  // decisionChanged here dropped the verified state and dirtied the plan
+  // after every compare. Callers refresh the overview themselves.
 }
 
 void ComparisonView::resetDecision(const QString& path) {

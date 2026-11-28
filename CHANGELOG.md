@@ -37,6 +37,13 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   copying them, looks parents up without temporary strings and collects
   missing parent folders without inserting every ancestor of every row into an
   ordered set.
+- Fixed: the overview collapsed every folder opened since its last full
+  rebuild whenever a decision was made, and sorting the overview left expanded
+  and selected state on the wrong rows. Decisions, filters and folding now
+  recount the overview in place (a layout change, not a reset), falling back
+  to a rebuild only when a folder gains or loses its Files row. Applying
+  destination metadata no longer counts as a decision change, so it no longer
+  clears the verified state.
 
 ## 0.2.1 — 2026-11-27
 

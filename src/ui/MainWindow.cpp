@@ -1361,7 +1361,8 @@ MainWindow::MainWindow(QWidget* parent)
 
   // View signals keep the overview, filters and actions in sync.
   connect(d_->comparison, &ComparisonView::viewChanged, this, [this]() {
-    d_->overview->rebuild(d_->comparison->store());
+    // Filters and folding never change the folders: recount in place.
+    d_->overview->rebuildForDecision(d_->comparison->store());
   });
   connect(d_->comparison, &ComparisonView::decisionChanged, this, [this]() {
     d_->verified = false;
@@ -1769,9 +1770,10 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
       d_->profile.destination.kind == core::EndpointKind::Local);
   core::ScopedPerf viewPerf("compare.viewBuild");
   d_->viewClock.start();
+  // setChanges() emits decisionChanged, which already rebuilt the overview
+  // for the new rows.
   d_->comparison->setChanges(parsed.changes);
   d_->filterBar->setExcludedCount(0);
-  d_->overview->rebuild(d_->comparison->store());
   appendJournalLine(
       QStringLiteral("Comparison view built in %1 s.")
           .arg(d_->viewClock.elapsed() / 1000.0, 0, 'f', 2));
@@ -1910,7 +1912,7 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
     filterUnchangedAgainstDestination();
     mergeInventoryChanges();
     d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
-    d_->overview->rebuild(d_->comparison->store());
+    d_->overview->rebuildForDecision(d_->comparison->store());
     d_->progress->hide();
     return;
   }
@@ -1951,7 +1953,7 @@ void MainWindow::finishComparison() {
     const double metadataSeconds = metadataClock.elapsed() / 1000.0;
     QElapsedTimer overviewClock;
     overviewClock.start();
-    d_->overview->rebuild(d_->comparison->store());
+    d_->overview->rebuildForDecision(d_->comparison->store());
     appendJournalLine(
         QStringLiteral("Destination metadata applied in %1 s; overview "
                        "rebuilt in %2 s.")

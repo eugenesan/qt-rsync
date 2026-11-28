@@ -212,9 +212,26 @@ void OverviewPane::rebuild(const model::DataStore& store) {
 }
 
 void OverviewPane::rebuildForDecision(const model::DataStore& store) {
-  // A decision does not change the folder hierarchy, so the expanded-path
-  // scan can be skipped; only counts and totals need to be recomputed.
-  rebuild(store, true);
+  // A decision does not change the folder hierarchy: recount in place so
+  // the tree keeps its expanded folders and selection. The previous reset
+  // re-expanded the folders remembered at the last full rebuild, which
+  // collapsed anything the user had opened since then.
+  core::ScopedPerf perf("ui.overviewRebuild");
+  bool updated = false;
+  {
+    core::ScopedPerf phase("ui.overviewCounts");
+    updated = model_->update_counts(store);
+  }
+  if (!updated) {
+    rebuild(store, false);
+    return;
+  }
+  const int sortSection = tree_->header()->sortIndicatorSection();
+  if (sortSection >= 0) {
+    core::ScopedPerf phase("ui.overviewSort");
+    model_->sort(sortSection, tree_->header()->sortIndicatorOrder());
+  }
+  updateStats(store);
 }
 
 void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
@@ -240,8 +257,15 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
   // totals, like qpy's overview.
   const int sortSection = tree_->header()->sortIndicatorSection();
   const Qt::SortOrder sortOrder = tree_->header()->sortIndicatorOrder();
-  model_->build(store, false);
-  if (sortSection >= 0) model_->sort(sortSection, sortOrder);
+  {
+    core::ScopedPerf phase("ui.overviewBuild");
+    model_->build(store, false);
+  }
+  if (sortSection >= 0) {
+    core::ScopedPerf phase("ui.overviewSort");
+    model_->sort(sortSection, sortOrder);
+  }
+  core::ScopedPerf expandPhase("ui.overviewExpand");
 
   if (firstBuild_) {
     // Expand only the synthetic Total row; every real directory starts
