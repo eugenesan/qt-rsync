@@ -80,6 +80,12 @@ class ExternalToolDialog : public QDialog {
         QStringLiteral("Offer the tool in the context menu"), this);
     enabled_->setChecked(true);
     layout->addWidget(enabled_);
+    // Live warning for a placeholder the tool command does not know.
+    warning_ = new QLabel(this);
+    warning_->setObjectName(QStringLiteral("tool-placeholder-warning"));
+    warning_->setWordWrap(true);
+    warning_->setVisible(false);
+    layout->addWidget(warning_);
 
     auto* helpBox = new QGroupBox(QStringLiteral("Placeholders"), this);
     auto* helpLayout = new QVBoxLayout(helpBox);
@@ -113,6 +119,13 @@ class ExternalToolDialog : public QDialog {
       options_->setText(tool->options);
       enabled_->setChecked(tool->enabled);
     }
+    connect(command_, &QLineEdit::textChanged, this, [this](const QString& text) {
+      QStringList unknown = core::unknownPlaceholders(text);
+      unknown.sort();
+      warning_->setText(QStringLiteral("Unknown placeholder(s): ") +
+                        unknown.join(QStringLiteral(", ")));
+      warning_->setVisible(!unknown.isEmpty());
+    });
   }
 
   ExternalTool tool() const {
@@ -125,9 +138,21 @@ class ExternalToolDialog : public QDialog {
   QLineEdit* command_ = nullptr;
   QLineEdit* options_ = nullptr;
   QCheckBox* enabled_ = nullptr;
+  QLabel* warning_ = nullptr;
 };
 
 }  // namespace
+
+void SettingsDialog::showSection(const QString& section) {
+  // Tab order: general, logging, tools, advanced. An unknown section opens
+  // the first tab, as in qpy.
+  static const QStringList sections{QStringLiteral("general"),
+                                    QStringLiteral("logging"),
+                                    QStringLiteral("tools"),
+                                    QStringLiteral("advanced")};
+  const int index = qMax(0, static_cast<int>(sections.indexOf(section)));
+  if (index < tabs_->count()) tabs_->setCurrentIndex(index);
+}
 
 SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
     : QDialog(parent) {
@@ -137,6 +162,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
 
   auto* layout = new QVBoxLayout(this);
   auto* tabs = new QTabWidget(this);
+  tabs_ = tabs;
   layout->addWidget(tabs);
 
   // General tab: sound and decision colours.
@@ -197,9 +223,12 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
     colours_->setItem(row, 0, new QTableWidgetItem(defaultColours.at(row).first));
     colours_->setItem(row, 1, new QTableWidgetItem(colour));
     colours_->item(row, 1)->setBackground(QColor(colour));
+    // An empty value is the "do not mark this action" choice: show it
+    // unchecked (with the default colour, used again if it is re-checked)
+    // instead of turning it back into the default when saved.
     auto* marked = new QTableWidgetItem;
     marked->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled);
-    marked->setCheckState(Qt::Checked);
+    marked->setCheckState(value.isEmpty() ? Qt::Unchecked : Qt::Checked);
     colours_->setItem(row, 2, marked);
   }
   connect(colours_, &QTableWidget::cellClicked, general, [this](int row, int column) {

@@ -110,6 +110,13 @@ class CoreTest : public QObject {
 
   // Existing smoke checks
   void endpointOperandKeepsSshSyntax();
+
+  // Ported from qpy: diff tool, strict parse, askpass, profiles folder
+  void diffToolFollowsGitConfigThenInstalledTools();
+  void malformedRecordsAreErrors();
+  void recordRulesFollowTheOutputContract();
+  void askpassEnvironmentRefusesWithoutHelperOrSession();
+  void profilesDirectoryIsCreated();
 };
 
 void CoreTest::changeProperties() {
@@ -1287,6 +1294,214 @@ void CoreTest::recentProfilesUseModificationTime() {
   for (const QFileInfo& info : infos) expected.append(info.fileName());
   QCOMPARE(storage::listProfiles(), expected);
   qputenv("XDG_CONFIG_HOME", oldConfig);
+}
+
+void CoreTest::diffToolFollowsGitConfigThenInstalledTools() {
+  const auto config = [](QHash<QString, QString> values) {
+    return [values](const QString& key) { return values.value(key); };
+  };
+  const auto nothingInstalled = [](const QString&) { return QString(); };
+  QString error;
+  // Git's diff.guitool wins, and difftool.<name>.path names its program.
+  DiffTool tool = resolveDiffTool(
+      &error,
+      config({{QStringLiteral("diff.guitool"), QStringLiteral("meld")},
+              {QStringLiteral("difftool.meld.path"), QStringLiteral("/opt/meld")}}),
+      nothingInstalled);
+  QCOMPARE(tool.name, QStringLiteral("meld"));
+  QCOMPARE(tool.executable, QStringLiteral("/opt/meld"));
+  QVERIFY(error.isEmpty());
+  // diff.tool is the fallback key; an installed program is found on PATH.
+  tool = resolveDiffTool(&error, config({{QStringLiteral("diff.tool"),
+                                          QStringLiteral("kompare")}}),
+                         [](const QString& name) {
+                           return name == QLatin1String("kompare")
+                                      ? QStringLiteral("/usr/bin/kompare")
+                                      : QString();
+                         });
+  QCOMPARE(tool.executable, QStringLiteral("/usr/bin/kompare"));
+  // Without configuration the first installed supported tool is used.
+  tool = resolveDiffTool(&error, config({}), [](const QString& name) {
+    return name == QLatin1String("kdiff3") ? QStringLiteral("/usr/bin/kdiff3")
+                                           : QString();
+  });
+  QCOMPARE(tool.name, QStringLiteral("kdiff3"));
+  QCOMPARE(tool.executable, QStringLiteral("/usr/bin/kdiff3"));
+  // A configured tool that is missing is named; no fallback hides it.
+  tool = resolveDiffTool(&error, config({{QStringLiteral("diff.guitool"),
+                                          QStringLiteral("bcompare")}}),
+                         [](const QString& name) {
+                           return name == QLatin1String("meld")
+                                      ? QStringLiteral("/usr/bin/meld")
+                                      : QString();
+                         });
+  QVERIFY(tool.executable.isEmpty());
+  QCOMPARE(error, QStringLiteral("Configured diff tool is not available: bcompare"));
+  // Nothing configured and nothing installed: say what to install.
+  tool = resolveDiffTool(&error, config({}), nothingInstalled);
+  QVERIFY(tool.executable.isEmpty());
+  QVERIFY(error.contains(QStringLiteral("meld, kdiff3, kompare, or vimdiff")));
+}
+
+void CoreTest::malformedRecordsAreErrors() {
+  // qpy's parse contract: a line with the field separator must be a whole
+  // record. These used to be dropped without a word, so the file was
+  // missing from the view and from the plan.
+  const QVector<QPair<QString, QString>> cases{
+      {QStringLiteral(">f+++++++++|qpy-rsync|not-a-size|qpy-rsync|t|qpy-rsync|file"),
+       QStringLiteral("Invalid size field: 'not-a-size'")},
+      {QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync|t|qpy-rsync|bad|qpy-rsync|name"),
+       QStringLiteral("Field separator appears in filename; record is ambiguous")},
+      {QStringLiteral("1,270,991,051 59% 1183.70GB/s 0:00:00 (xfr#9635)*deleting"
+                      "|qpy-rsync|0|qpy-rsync|1970/01/01 00:00:00|qpy-rsync|file.txt"),
+       QStringLiteral("Invalid itemized code: '1,270,991,051 59% 1183.70GB/s "
+                      "0:00:00 (xfr#9635)*deleting'")},
+      {QStringLiteral(">f+++++++++|qpy-rsync|5|qpy-rsync|a.txt"),
+       QStringLiteral("Expected four output fields, got 3")},
+      {QStringLiteral(">f++|qpy-rsync|5|qpy-rsync|t|qpy-rsync|a.txt"),
+       QStringLiteral("Invalid itemized code: '>f++'")},
+  };
+  for (const auto& [line, message] : cases) {
+    QString error;
+    QVERIFY2(!parseRecord(line, true, &error).has_value(), qPrintable(line));
+    QCOMPARE(error, message);
+    // The live count agrees: a broken record is not counted.
+    QVERIFY(!looksLikeItemizedRecord(line));
+    const QByteArray bytes = line.toUtf8();
+    QVERIFY(!looksLikeItemizedRecord(QByteArrayView(bytes)));
+  }
+  // Rsync's own messages are not records and not errors.
+  QString error;
+  QVERIFY(!parseRecord(QStringLiteral("sending incremental file list"), true, &error));
+  QVERIFY(error.isEmpty());
+
+  // A broken record stops the parse and names its line; lines end at
+  // newlines and at the carriage returns of progress output.
+  const ParseResult parsed = parseOutput(QStringLiteral(
+      "sending incremental file list\n"
+      ">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt\r"
+      "  3,000 100%  1.00MB/s 0:00:00 (xfr#1, to-chk=1/3)\n"
+      ">f+++++++++|qpy-rsync|x|qpy-rsync||qpy-rsync|b.txt\n"
+      ">f+++++++++|qpy-rsync|2|qpy-rsync||qpy-rsync|c.txt\n"));
+  QCOMPARE(parsed.error, QStringLiteral("line 4: Invalid size field: 'x'"));
+  QCOMPARE(parsed.errorLine,
+           QStringLiteral(">f+++++++++|qpy-rsync|x|qpy-rsync||qpy-rsync|b.txt"));
+  QCOMPARE(parsed.changes.size(), 1);
+  QCOMPARE(parsed.changes.first().path, QStringLiteral("a.txt"));
+  // Clean output has no error.
+  QVERIFY(parseOutput(QStringLiteral(
+                          ">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt\n"))
+              .error.isEmpty());
+}
+
+void CoreTest::recordRulesFollowTheOutputContract() {
+  // Deletion records carry placeholder size and time: they are not
+  // destination metadata. The kind follows the trailing slash.
+  const ParseResult deletions = parseOutput(
+      QStringLiteral("*deleting  |qpy-rsync|0|qpy-rsync|1969/12/31-17:00:00|qpy-rsync|old.txt\n"
+                     "*deleting  |qpy-rsync|0|qpy-rsync|1969/12/31-17:00:00|qpy-rsync|old-dir/\n"),
+      false);
+  QVERIFY(deletions.error.isEmpty());
+  QCOMPARE(deletions.changes.size(), 2);
+  QVERIFY(deletions.changes.at(0).modifiedTime.isEmpty());
+  QCOMPARE(deletions.changes.at(0).size, Change().size);
+  QCOMPARE(deletions.changes.at(0).kind, Kind::File);
+  QCOMPARE(deletions.changes.at(0).action, Action::DestinationOnly);
+  QCOMPARE(deletions.changes.at(1).kind, Kind::Directory);
+  // A transfer marker means the content is written, even when only the
+  // time differs; attribute-only differences are metadata.
+  const auto action = [](const QString& code) {
+    const auto change = parseRecord(
+        code + QStringLiteral("|qpy-rsync|1|qpy-rsync|2026/11/14-21:22:50|qpy-rsync|file"));
+    return change.has_value() ? change->action : Action::NoChange;
+  };
+  QCOMPARE(action(QStringLiteral(">f..t......")), Action::UpdateContent);
+  QCOMPARE(action(QStringLiteral(">f.st......")), Action::UpdateContent);
+  QCOMPARE(action(QStringLiteral(">fc..t.....")), Action::UpdateContent);
+  QCOMPARE(action(QStringLiteral(".f..t......")), Action::UpdateMetadata);
+  QCOMPARE(action(QStringLiteral(".f..p......")), Action::UpdateMetadata);
+  // The compared folder itself is the root, not an item, and not an error.
+  QString error;
+  QVERIFY(!parseRecord(QStringLiteral(
+                           ".d..t......|qpy-rsync|4096|qpy-rsync|2026/11/12-00:24:14|qpy-rsync|."),
+                       true, &error));
+  QVERIFY(error.isEmpty());
+}
+
+void CoreTest::askpassEnvironmentRefusesWithoutHelperOrSession() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const auto helper = [&dir](const QString& name) {
+    const QString path = dir.path() + QLatin1Char('/') + name;
+    QFile file(path);
+    file.open(QIODevice::WriteOnly);
+    file.write("#!/bin/sh\n");
+    file.close();
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    return path;
+  };
+  const auto environment = [](const QHash<QString, QString>& values) {
+    QProcessEnvironment result;
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+      result.insert(it.key(), it.value());
+    }
+    return result;
+  };
+  const QString explicitHelper = helper(QStringLiteral("my-askpass"));
+  QString error;
+  // An executable SSH_ASKPASS is used; QT_QPA_PLATFORM is never forwarded.
+  auto result = askpassEnvironment(
+      environment({{QStringLiteral("SSH_ASKPASS"), explicitHelper},
+                   {QStringLiteral("PATH"), QString()},
+                   {QStringLiteral("DISPLAY"), QStringLiteral(":0")},
+                   {QStringLiteral("XAUTHORITY"), QStringLiteral("/run/user/1000/xauth")},
+                   {QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("xcb")}}),
+      &error);
+  QVERIFY(error.isEmpty());
+  QCOMPARE(result.value(QStringLiteral("SSH_ASKPASS")), explicitHelper);
+  QCOMPARE(result.value(QStringLiteral("SSH_ASKPASS_REQUIRE")), QStringLiteral("force"));
+  QCOMPARE(result.value(QStringLiteral("DISPLAY")), QStringLiteral(":0"));
+  QCOMPARE(result.value(QStringLiteral("XAUTHORITY")), QStringLiteral("/run/user/1000/xauth"));
+  QVERIFY(!result.contains(QStringLiteral("QT_QPA_PLATFORM")));
+  // A non-executable SSH_ASKPASS falls back to a helper on PATH (Wayland).
+  helper(QStringLiteral("ksshaskpass"));
+  result = askpassEnvironment(
+      environment({{QStringLiteral("SSH_ASKPASS"), dir.path() + QStringLiteral("/none")},
+                   {QStringLiteral("PATH"), dir.path()},
+                   {QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-0")},
+                   {QStringLiteral("XDG_RUNTIME_DIR"), QStringLiteral("/run/user/1000")}}),
+      &error);
+  QVERIFY(error.isEmpty());
+  QCOMPARE(result.value(QStringLiteral("SSH_ASKPASS")),
+           dir.path() + QStringLiteral("/ksshaskpass"));
+  QCOMPARE(result.value(QStringLiteral("WAYLAND_DISPLAY")), QStringLiteral("wayland-0"));
+  // No helper at all: say what to install.
+  result = askpassEnvironment(environment({{QStringLiteral("PATH"), QString()},
+                                           {QStringLiteral("DISPLAY"), QStringLiteral(":0")}}),
+                              &error);
+  QVERIFY(result.isEmpty());
+  QVERIFY(error.contains(QStringLiteral("ksshaskpass")));
+  // A helper but no graphical session: refuse before rsync starts.
+  result = askpassEnvironment(
+      environment({{QStringLiteral("SSH_ASKPASS"), explicitHelper},
+                   {QStringLiteral("PATH"), QString()}}),
+      &error);
+  QVERIFY(result.isEmpty());
+  QVERIFY(error.contains(QStringLiteral("WAYLAND_DISPLAY")));
+  // A local profile needs none of this, so its specs carry no error.
+  SyncProfile local;
+  local.source = parseEndpoint(QStringLiteral("/a/"));
+  local.destination = parseEndpoint(QStringLiteral("/b/"));
+  QVERIFY(buildCompareSpec(local).error.isEmpty());
+}
+
+void CoreTest::profilesDirectoryIsCreated() {
+  const QString directory = paths::profilesDirectory();
+  QCOMPARE(directory, paths::configHome() + QStringLiteral("/qt-rsync/profiles"));
+  QVERIFY(directory.startsWith(QDir::tempPath()));
+  QVERIFY(QFileInfo(directory).isDir());
+  // Asking again keeps the same place and does not fail when it exists.
+  QCOMPARE(paths::profilesDirectory(), directory);
 }
 
 QTEST_MAIN(CoreTest)

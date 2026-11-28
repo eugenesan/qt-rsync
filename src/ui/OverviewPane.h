@@ -30,6 +30,7 @@ class OverviewPane : public QWidget {
   void excludeRequested(const QString& path);
   void restoreRequested(const QString& path);
   void filterRequested(const QString& pattern, const QString& path);
+  void useAsLocationRequested(const QString& path);
 
  private:
   void showFolderMenu(const QString& path, const QPoint& globalPosition);

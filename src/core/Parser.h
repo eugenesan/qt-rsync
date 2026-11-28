@@ -15,6 +15,10 @@ namespace qt_rsync::core {
 struct ParseResult {
   QVector<Change> changes;
   QStringList diagnostics;
+  // Set when a line with the field separator breaks the output contract
+  // ("line N: reason"); the parse stops there and `changes` is incomplete.
+  QString error;
+  QString errorLine;
 };
 
 // Derives progress from rsync's to-chk/ir-chk counters. Rsync's own
@@ -30,7 +34,10 @@ struct SyncProgress {
 std::optional<SyncProgress> parseSyncProgress(const QString& line);
 bool isRsyncSummaryLine(const QString& line);
 
-std::optional<Change> parseRecord(const QString& line, bool deleteEnabled = true);
+// A line that is not a record gives no value and no error; a malformed
+// record gives no value and sets `error`.
+std::optional<Change> parseRecord(const QString& line, bool deleteEnabled = true,
+                                  QString* error = nullptr);
 ParseResult parseOutput(const QString& text, bool deleteEnabled = true);
 QString describeItemized(const QString& code);
 // Cheap structural check used for live progress counting. Accepts exactly the

@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStandardPaths>
 
 namespace qt_rsync::core {
 namespace {
@@ -198,6 +199,54 @@ QStringList buildToolCommand(const QString& command,
     }
   }
   return argv;
+}
+
+QString gitConfigValue(const QString& key) {
+  QProcess git;
+  git.start(QStringLiteral("git"),
+            {QStringLiteral("config"), QStringLiteral("--get"), key});
+  if (!git.waitForFinished(2000)) {
+    git.kill();
+    git.waitForFinished(500);
+    return {};
+  }
+  if (git.exitStatus() != QProcess::NormalExit || git.exitCode() != 0) return {};
+  return QString::fromLocal8Bit(git.readAllStandardOutput()).trimmed();
+}
+
+DiffTool resolveDiffTool(QString* error, const ConfigLookup& configGet,
+                         const ExecutableLookup& executableFind) {
+  const auto config = [&configGet](const QString& key) {
+    return configGet ? configGet(key).trimmed() : QString();
+  };
+  const auto find = [&executableFind](const QString& name) {
+    return executableFind ? executableFind(name)
+                          : QStandardPaths::findExecutable(name);
+  };
+  QString configured = config(QStringLiteral("diff.guitool"));
+  if (configured.isEmpty()) configured = config(QStringLiteral("diff.tool"));
+  const QStringList candidates =
+      configured.isEmpty()
+          ? QStringList{QStringLiteral("meld"), QStringLiteral("kdiff3"),
+                        QStringLiteral("kompare"), QStringLiteral("vimdiff")}
+          : QStringList{configured};
+  for (const QString& name : candidates) {
+    QString executable = config(QStringLiteral("difftool.%1.path").arg(name));
+    if (executable.isEmpty()) executable = find(name);
+    if (!executable.isEmpty()) {
+      if (error) error->clear();
+      return {name, executable};
+    }
+  }
+  if (error) {
+    *error = configured.isEmpty()
+                 ? QStringLiteral(
+                       "No supported diff tool was found. Install meld, kdiff3, "
+                       "kompare, or vimdiff, or configure Git's diff.guitool.")
+                 : QStringLiteral("Configured diff tool is not available: %1")
+                       .arg(configured);
+  }
+  return {};
 }
 
 }  // namespace qt_rsync::core

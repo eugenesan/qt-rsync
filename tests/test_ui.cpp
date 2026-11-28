@@ -7,6 +7,8 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QContextMenuEvent>
+#include <QDateTime>
 #include <QHoverEvent>
 #include <QLabel>
 #include <QAbstractButton>
@@ -67,6 +69,10 @@ namespace {
 // have whenever a test shows a window or a menu. They say nothing about the
 // application; drop exactly those and pass every other message to QtTest.
 QtMessageHandler previousMessageHandler = nullptr;
+// Existing local folders for tests that drive Compare with a fake rsync:
+// Compare refuses local locations that do not exist.
+QString gSrc;
+QString gDst;
 
 void filterPlatformNoise(QtMsgType type, const QMessageLogContext& context,
                          const QString& message) {
@@ -79,6 +85,57 @@ void filterPlatformNoise(QtMsgType type, const QMessageLogContext& context,
   };
   if (type == QtWarningMsg && offscreenNotices.contains(message)) return;
   if (previousMessageHandler != nullptr) previousMessageHandler(type, context, message);
+}
+
+// A fake rsync first on PATH for the lifetime of the object.
+class FakeRsync {
+ public:
+  explicit FakeRsync(const QByteArray& script) : oldPath_(qgetenv("PATH")) {
+    QFile file(dir_.path() + QStringLiteral("/rsync"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+      file.write("#!/bin/sh\n" + script);
+      file.close();
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+    qputenv("PATH", (dir_.path() + QLatin1Char(':') +
+                     QString::fromLocal8Bit(oldPath_)).toLocal8Bit());
+  }
+  ~FakeRsync() { qputenv("PATH", oldPath_); }
+  FakeRsync(const FakeRsync&) = delete;
+  FakeRsync& operator=(const FakeRsync&) = delete;
+
+ private:
+  QTemporaryDir dir_;
+  QByteArray oldPath_;
+};
+
+QAbstractButton* buttonWithText(QWidget& window, const QString& text) {
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == text) return button;
+  }
+  return nullptr;
+}
+
+QString journalText(QWidget& window) {
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) {
+      return edit->toPlainText();
+    }
+  }
+  return {};
+}
+
+// Closes the next modal dialog (a message box) and records its text.
+void closeNextModal(QString* text) {
+  QTimer::singleShot(50, [text]() {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (modal == nullptr) return;
+    if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+      if (text != nullptr) *text = box->text();
+    }
+    modal->close();
+  });
 }
 
 }  // namespace
@@ -177,6 +234,16 @@ class UiTest : public QObject {
   void escapeClearsSearchAndSearchSelectionReplaces();
   void paneAndFilterShortcutsWork();
   void keyboardNavigationAfterPaneShortcut();
+
+  // Ported from qpy (batch A)
+  void overviewMenuOffersUseAsLocation();
+  void malformedRecordFailsTheComparison();
+  void metadataWatchdogCompletesTheComparison();
+  void missingLocalDirectoriesAreRefused();
+  void toolDialogWarnsAboutUnknownPlaceholders();
+  void settingsDialogOpensOnASection();
+  void sessionLogUsesLocalTimeWithOffset();
+  void unmarkedActionColourStaysUnmarked();
 };
 
 void UiTest::initTestCase() {
@@ -189,6 +256,10 @@ void UiTest::initTestCase() {
   qputenv("XDG_CONFIG_HOME", (sandbox_->path() + QStringLiteral("/config")).toUtf8());
   qputenv("XDG_STATE_HOME", (sandbox_->path() + QStringLiteral("/state")).toUtf8());
   qputenv("XDG_CACHE_HOME", (sandbox_->path() + QStringLiteral("/cache")).toUtf8());
+  gSrc = sandbox_->path() + QStringLiteral("/src");
+  gDst = sandbox_->path() + QStringLiteral("/dst");
+  QVERIFY(QDir().mkpath(gSrc));
+  QVERIFY(QDir().mkpath(gDst));
   qt_rsync::app::installTooltipStyle(*qApp);
   QCOMPARE(qApp->style()->styleHint(QStyle::SH_ToolTip_WakeUpDelay), 250);
   QCOMPARE(qApp->style()->styleHint(QStyle::SH_ToolTip_FallAsleepDelay), 0);
@@ -215,8 +286,8 @@ void UiTest::compareRendersFakeRsyncOutput() {
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
   QVERIFY(edits.size() >= 2);
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
 
   QAbstractButton* compare = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
@@ -266,8 +337,8 @@ void UiTest::compareKeepsNamesSplitAcrossReads() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -301,8 +372,8 @@ void UiTest::spaceExcludesEverySelectedItem() {
   ui::MainWindow window;
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -458,8 +529,8 @@ void UiTest::verifyAndSyncKeepComparisonStale() {
   ui::MainWindow window;
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   QAbstractButton* compare = nullptr;
   QAbstractButton* verify = nullptr;
   QAbstractButton* sync = nullptr;
@@ -510,8 +581,8 @@ void UiTest::restoresCachedProfileOnStartup() {
   qputenv("XDG_STATE_HOME", dir.path().toUtf8());
   core::SyncProfile profile;
   profile.name = QStringLiteral("example");
-  profile.source.path = QStringLiteral("/src");
-  profile.destination.path = QStringLiteral("/dst");
+  profile.source.path = gSrc;
+  profile.destination.path = gDst;
   const QString path = core::paths::profilesDirectory() + QStringLiteral("/example.json");
   core::storage::saveProfile(path, profile);
   core::storage::setCurrentProfilePath(path);
@@ -520,8 +591,8 @@ void UiTest::restoresCachedProfileOnStartup() {
   QVERIFY(!window.startupAborted());
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  QCOMPARE(edits.at(0)->text(), QStringLiteral("/src"));
-  QCOMPARE(edits.at(1)->text(), QStringLiteral("/dst"));
+  QCOMPARE(edits.at(0)->text(), gSrc);
+  QCOMPARE(edits.at(1)->text(), gDst);
   QCOMPARE(core::storage::currentProfilePath(), path);
 }
 
@@ -531,8 +602,8 @@ void UiTest::lockedProfileCanQuitWithoutChanges() {
   qputenv("XDG_STATE_HOME", dir.path().toUtf8());
   core::SyncProfile profile;
   profile.name = QStringLiteral("locked");
-  profile.source.path = QStringLiteral("/src");
-  profile.destination.path = QStringLiteral("/dst");
+  profile.source.path = gSrc;
+  profile.destination.path = gDst;
   const QString path = core::paths::profilesDirectory() + QStringLiteral("/locked.json");
   core::storage::saveProfile(path, profile);
   core::storage::setCurrentProfilePath(path);
@@ -574,8 +645,8 @@ void UiTest::arrowKeysFoldAndExpandFolders() {
   ui::MainWindow window;
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -645,8 +716,8 @@ void UiTest::cancelStopsARunningCompare() {
   ui::MainWindow window;
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   QAbstractButton* compare = nullptr;
   QAbstractButton* cancel = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
@@ -670,7 +741,7 @@ void UiTest::deleteDecisionAppearsInSyncRules() {
   QFile file(script);
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
-             "printf '%s\\n' '=f..........|qpy-rsync|5|qpy-rsync||qpy-rsync|.parentlock'\n");
+             "printf '%s\\n' '.f.........|qpy-rsync|5|qpy-rsync||qpy-rsync|.parentlock'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -680,8 +751,8 @@ void UiTest::deleteDecisionAppearsInSyncRules() {
   ui::MainWindow window;
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -742,8 +813,8 @@ void UiTest::mirrorModeTreatsDestinationOnlyAsDeletion() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -845,8 +916,8 @@ void UiTest::failedSyncExplainsAndMarksStale() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   QAbstractButton* compare = nullptr;
   QAbstractButton* sync = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
@@ -905,8 +976,8 @@ void UiTest::cancelledListingDoesNotSwallowNextCompare() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   QAbstractButton* compare = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) compare = button;
@@ -951,8 +1022,8 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   QAbstractButton* compare = nullptr;
   QAbstractButton* preserve = nullptr;
   QAbstractButton* undo = nullptr;
@@ -1032,8 +1103,8 @@ void UiTest::syncWithNothingSelectedDoesNotRun() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   QAbstractButton* compare = nullptr;
   QAbstractButton* sync = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
@@ -1098,8 +1169,8 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   app::StartupOptions options;
   options.logFile = dir.path() + QStringLiteral("/logs/app-bench.log");
   window.applyStartupOptions(options);
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -1151,8 +1222,8 @@ void UiTest::inventoryToggleGathersUnchangedAfterCompare() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   QAbstractButton* compare = nullptr;
   QAbstractButton* inventory = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
@@ -1182,8 +1253,8 @@ void UiTest::temporaryProfileCopyKeepsEveryOption() {
   qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
   QDir().mkpath(core::paths::profilesDirectory());
   core::SyncProfile profile;
-  profile.source = core::parseEndpoint(QStringLiteral("/src/"));
-  profile.destination = core::parseEndpoint(QStringLiteral("/dst/"));
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
   profile.transfer.mode = core::SyncMode::Mirror;
   profile.backup.directory = QStringLiteral("/backups/nightly");
   profile.conflict = core::ConflictPolicy::Skip;
@@ -1239,7 +1310,7 @@ void UiTest::temporaryProfileCopyKeepsEveryOption() {
   }
   QVERIFY(compare && inventory);
   QVERIFY(inventory->isChecked());
-  QCOMPARE(window.findChild<QLineEdit*>("source-edit")->text(), QStringLiteral("/src/"));
+  QCOMPARE(window.findChild<QLineEdit*>("source-edit")->text(), gSrc + QLatin1Char('/'));
   compare->click();
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Unchanged items")) ||
@@ -1354,8 +1425,8 @@ void UiTest::excludedCheckboxShowsExcludedRows() {
   ui::MainWindow window;
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -2395,8 +2466,8 @@ void UiTest::compareProgressShowsItemsFound() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -2432,8 +2503,8 @@ void UiTest::journalEntriesHaveTimestamps() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -2487,8 +2558,8 @@ void UiTest::metadataListingStartsBeforeViewBuild() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -2533,8 +2604,8 @@ void UiTest::journalCommandLinesAreNeutral() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
   }
@@ -2612,8 +2683,8 @@ void UiTest::useAsLocationMakesComparisonStale() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src/"));
-  edits.at(1)->setText(QStringLiteral("/dst/"));
+  edits.at(0)->setText(gSrc + QLatin1Char('/'));
+  edits.at(1)->setText(gDst + QLatin1Char('/'));
 
   QTimer::singleShot(0, [&window]() {
     auto* dialog = window.findChild<ui::UseAsLocationDialog*>();
@@ -2630,8 +2701,8 @@ void UiTest::useAsLocationMakesComparisonStale() {
   const bool invoked = QMetaObject::invokeMethod(
       &window, "useAsLocation", Q_ARG(QString, QStringLiteral("docs")));
   QVERIFY(invoked);
-  QCOMPARE(edits.at(0)->text(), QStringLiteral("/src/docs/"));
-  QCOMPARE(edits.at(1)->text(), QStringLiteral("/dst/docs/"));
+  QCOMPARE(edits.at(0)->text(), gSrc + QStringLiteral("/docs/"));
+  QCOMPARE(edits.at(1)->text(), gDst + QStringLiteral("/docs/"));
   auto* status = window.findChild<QLineEdit*>("status-label");
   QVERIFY(status->text().startsWith(QStringLiteral("Stale comparison")));
 }
@@ -2893,8 +2964,8 @@ void UiTest::dialogRoundTripsCoverPortedFields() {
 
   core::SyncProfile profile;
   profile.name = QStringLiteral("example");
-  profile.source = core::parseEndpoint(QStringLiteral("/src/"));
-  profile.destination = core::parseEndpoint(QStringLiteral("/dst/"));
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
   ui::ProfileEditorDialog editor(profile);
   auto* editorTabs = editor.findChild<QTabWidget*>();
   QVERIFY(editorTabs != nullptr);
@@ -3108,16 +3179,16 @@ void UiTest::swapEndpointTexts() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits[0]->setText(QStringLiteral("/src/"));
-  edits[1]->setText(QStringLiteral("/dst/"));
+  edits[0]->setText(gSrc + QLatin1Char('/'));
+  edits[1]->setText(gDst + QLatin1Char('/'));
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->accessibleName() == QStringLiteral("Swap Source and Destination")) {
       button->click();
       break;
     }
   }
-  QCOMPARE(edits[0]->text(), QStringLiteral("/dst/"));
-  QCOMPARE(edits[1]->text(), QStringLiteral("/src/"));
+  QCOMPARE(edits[0]->text(), gDst + QLatin1Char('/'));
+  QCOMPARE(edits[1]->text(), gSrc + QLatin1Char('/'));
 }
 
 void UiTest::decisionsHeaderFollowsEachDecision() {
@@ -3383,8 +3454,8 @@ void UiTest::startupControlsAndDialogDefaults() {
           labels.indexOf(QStringLiteral("Save As...")));
 
   core::SyncProfile profile;
-  profile.source = core::parseEndpoint(QStringLiteral("/src/"));
-  profile.destination = core::parseEndpoint(QStringLiteral("/dst/"));
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
   core::Decisions decisions;
   const auto plan = core::buildExecutionPlan(profile, {}, decisions);
   ui::SyncDialog dialog(profile, plan, QStringLiteral("/tmp/rules"));
@@ -3486,8 +3557,8 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   window.show();
 
   const auto byAccessibleName = [&window](const QString& name) -> QToolButton* {
@@ -3524,8 +3595,8 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QVERIFY(status->text().contains(QStringLiteral("Stale comparison")));
   swap->click();
   QVERIFY(status->text().contains(QStringLiteral("Locations restored")));
-  QCOMPARE(edits.at(0)->text(), QStringLiteral("/src/"));
-  QCOMPARE(edits.at(1)->text(), QStringLiteral("/dst/"));
+  QCOMPARE(edits.at(0)->text(), gSrc + QLatin1Char('/'));
+  QCOMPARE(edits.at(1)->text(), gDst + QLatin1Char('/'));
   qputenv("PATH", oldPath);
 }
 
@@ -3630,8 +3701,8 @@ void UiTest::keyboardNavigationAfterPaneShortcut() {
   window.applyStartupOptions(options);
   const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
                                        window.findChild<QLineEdit*>("destination-edit")};
-  edits.at(0)->setText(QStringLiteral("/src"));
-  edits.at(1)->setText(QStringLiteral("/dst"));
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
   window.show();
   window.activateWindow();
   QTest::qWait(20);
@@ -3661,6 +3732,268 @@ void UiTest::keyboardNavigationAfterPaneShortcut() {
   QTest::keyClick(focused, Qt::Key_Down);
   QVERIFY(focused->currentIndex().row() > before);
   qputenv("PATH", oldPath);
+}
+
+void UiTest::overviewMenuOffersUseAsLocation() {
+  // Every overview row with a path is a folder, so its menu offers it as a
+  // new endpoint, like the comparison's folder menu and qpy's overview.
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("docs/a.txt")}));
+  ui::OverviewPane overview;
+  overview.rebuild(view.store());
+  overview.resize(400, 300);
+  overview.show();
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  tree->expandAll();
+  QModelIndex folder;
+  std::function<void(const QModelIndex&)> find = [&](const QModelIndex& parent) {
+    for (int row = 0; row < tree->model()->rowCount(parent); ++row) {
+      const QModelIndex index = tree->model()->index(row, 0, parent);
+      if (index.data(Qt::UserRole).toString() == QLatin1String("docs")) folder = index;
+      find(index);
+    }
+  };
+  find({});
+  QVERIFY(folder.isValid());
+  QStringList requested;
+  connect(&overview, &ui::OverviewPane::useAsLocationRequested, &overview,
+          [&requested](const QString& path) { requested.append(path); });
+  QStringList labels;
+  QTimer::singleShot(50, [&labels]() {
+    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    if (menu == nullptr) return;
+    QAction* chosen = nullptr;
+    for (QAction* action : menu->actions()) {
+      labels.append(action->text());
+      if (action->text() == QLatin1String("Use as Source/Destination...")) chosen = action;
+    }
+    if (chosen == nullptr) {
+      menu->close();
+      return;
+    }
+    menu->setActiveAction(chosen);
+    QTest::keyClick(menu, Qt::Key_Return);
+  });
+  const QPoint position = tree->visualRect(folder).center();
+  QContextMenuEvent event(QContextMenuEvent::Mouse, position,
+                          tree->viewport()->mapToGlobal(position));
+  QApplication::sendEvent(tree->viewport(), &event);
+  QVERIFY2(labels.contains(QStringLiteral("Use as Source/Destination...")),
+           qPrintable(labels.join(QLatin1Char('|'))));
+  QCOMPARE(requested, QStringList{QStringLiteral("docs")});
+}
+
+void UiTest::malformedRecordFailsTheComparison() {
+  // A record that breaks the output contract fails the comparison and names
+  // the line, instead of silently leaving that file out of view and plan.
+  FakeRsync rsync(
+      "case \"$*\" in\n"
+      "  *--dry-run*) printf '%s\\n' "
+      "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
+      "'>f+++++++++|qpy-rsync|oops|qpy-rsync||qpy-rsync|b.txt'; exit 0 ;;\n"
+      "  *--list-only*) exec sleep 5 ;;\n"
+      "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = buttonWithText(window, QStringLiteral("Compare"));
+  QVERIFY(compare != nullptr);
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Compare failed")),
+                           5000);
+  QCOMPARE(status->text(),
+           QStringLiteral("Compare failed: could not parse rsync output: line 2: "
+                          "Invalid size field: 'oops'"));
+  QVERIFY(journalText(window).contains(
+      QStringLiteral("Unparsed rsync line: >f+++++++++|qpy-rsync|oops|")));
+  QVERIFY(compare->isEnabled());
+  // The destination listing it started is stopped and changes nothing.
+  QTest::qWait(300);
+  QVERIFY(status->text().startsWith(QStringLiteral("Compare failed")));
+  QVERIFY(!journalText(window).contains(QStringLiteral("Comparison complete")));
+  QAbstractButton* sync = buttonWithText(window, QStringLiteral("Synchronize"));
+  QVERIFY(sync != nullptr);
+  QVERIFY(!sync->isEnabled());
+}
+
+void UiTest::metadataWatchdogCompletesTheComparison() {
+  // A destination listing that prints nothing (a hung remote or network
+  // mount) is stopped, and the comparison completes without sizes and dates.
+  FakeRsync rsync(
+      "case \"$*\" in\n"
+      "  *--dry-run*) printf '%s\\n' "
+      "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+      "  *--list-only*) exec sleep 10 ;;\n"
+      "esac\n");
+  ui::MainWindow window;
+  auto* watchdog = window.findChild<QTimer*>(QStringLiteral("metadata-watchdog"));
+  QVERIFY(watchdog != nullptr);
+  QCOMPARE(watchdog->interval(), 60000);
+  watchdog->setInterval(300);
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QCOMPARE(status->text(),
+           QStringLiteral("Comparison complete: 1 changed item(s); destination "
+                          "metadata timed out"));
+  QVERIFY(journalText(window).contains(QStringLiteral(
+      "Destination metadata listing timed out after 0 s without output")));
+  QVERIFY(buttonWithText(window, QStringLiteral("Compare"))->isEnabled());
+}
+
+void UiTest::missingLocalDirectoriesAreRefused() {
+  FakeRsync rsync("touch \"$0.ran\"\nexit 0\n");
+  const QString missingSource = gSrc + QStringLiteral("-missing");
+  const QString missingDestination = gDst + QStringLiteral("-missing");
+  // Startup: remembered locations that disappeared are reported.
+  {
+    ui::MainWindow window;
+    window.findChild<QLineEdit*>("source-edit")->setText(missingSource);
+    window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+    window.applyStartupOptions(app::StartupOptions());
+    QVERIFY2(journalText(window).contains(
+                 QStringLiteral("Missing: Source: %1 does not exist.").arg(missingSource)),
+             qPrintable(journalText(window)));
+  }
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(missingSource);
+  window.findChild<QLineEdit*>("destination-edit")->setText(missingDestination);
+  // Compare refuses with a warning and never starts rsync.
+  QString message;
+  closeNextModal(&message);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 3000);
+  QVERIFY(message.contains(QStringLiteral("Source: %1 does not exist.").arg(missingSource)));
+  QVERIFY(message.contains(
+      QStringLiteral("Destination: %1 does not exist.").arg(missingDestination)));
+  QVERIFY(message.contains(QStringLiteral("Create the directory or choose another location.")));
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QVERIFY(status->text().startsWith(QStringLiteral("Comparison cancelled: Source: ")));
+  QVERIFY(buttonWithText(window, QStringLiteral("Compare"))->isEnabled());
+  // A file where a folder belongs is refused too.
+  QFile plain(gSrc + QStringLiteral("/plain-file"));
+  QVERIFY(plain.open(QIODevice::WriteOnly));
+  plain.close();
+  window.findChild<QLineEdit*>("source-edit")->setText(plain.fileName());
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  message.clear();
+  closeNextModal(&message);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 3000);
+  QVERIFY(message.contains(QStringLiteral("is not a directory.")));
+  // The open button warns instead of silently opening nothing.
+  window.findChild<QLineEdit*>("source-edit")->setText(missingSource);
+  message.clear();
+  closeNextModal(&message);
+  QToolButton* open = nullptr;
+  for (QToolButton* button : window.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Open the Source directory")) open = button;
+  }
+  QVERIFY(open != nullptr);
+  open->click();
+  QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 3000);
+  QVERIFY(message.startsWith(QStringLiteral("Source directory does not exist:")));
+  QVERIFY(journalText(window).contains(QStringLiteral("Source directory does not exist: ")));
+}
+
+void UiTest::toolDialogWarnsAboutUnknownPlaceholders() {
+  ui::SettingsDialog dialog;
+  QPushButton* add = nullptr;
+  for (QPushButton* button : dialog.findChildren<QPushButton*>()) {
+    if (button->text() == QLatin1String("Add...")) add = button;
+  }
+  QVERIFY(add != nullptr);
+  QStringList seen;
+  QTimer::singleShot(50, [&seen]() {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (modal == nullptr) return;
+    auto* warning = modal->findChild<QLabel*>(QStringLiteral("tool-placeholder-warning"));
+    QLineEdit* command = modal->findChildren<QLineEdit*>().value(1);
+    if (warning != nullptr && command != nullptr) {
+      seen.append(warning->isHidden() ? QStringLiteral("hidden") : warning->text());
+      command->setText(QStringLiteral("kate %q %d/%f %z"));
+      seen.append(warning->isHidden() ? QStringLiteral("hidden") : warning->text());
+      command->setText(QStringLiteral("kate %d/%f %%"));
+      seen.append(warning->isHidden() ? QStringLiteral("hidden") : warning->text());
+    }
+    modal->close();
+  });
+  add->click();
+  QCOMPARE(seen, (QStringList{QStringLiteral("hidden"),
+                              QStringLiteral("Unknown placeholder(s): %q, %z"),
+                              QStringLiteral("hidden")}));
+}
+
+void UiTest::settingsDialogOpensOnASection() {
+  ui::SettingsDialog dialog;
+  auto* tabs = dialog.findChild<QTabWidget*>();
+  QVERIFY(tabs != nullptr);
+  dialog.showSection(QStringLiteral("logging"));
+  QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("Logging"));
+  dialog.showSection(QStringLiteral("tools"));
+  QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("Tools"));
+  dialog.showSection(QStringLiteral("advanced"));
+  QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("Advanced"));
+  // An unknown section falls back to the first tab.
+  dialog.showSection(QStringLiteral("nonsense"));
+  QCOMPARE(tabs->currentIndex(), 0);
+}
+
+void UiTest::sessionLogUsesLocalTimeWithOffset() {
+  QTemporaryDir dir;
+  const QString logPath = dir.path() + QStringLiteral("/session.log");
+  ui::MainWindow window;
+  app::StartupOptions options;
+  options.logFile = logPath;
+  window.applyStartupOptions(options);
+  // Any journaled status reaches the session log.
+  window.findChild<QLineEdit*>("source-edit")->clear();
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  QFile file(logPath);
+  QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+  const QStringList lines =
+      QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+  QVERIFY(lines.size() >= 2);
+  QVERIFY(lines.first().startsWith(QStringLiteral("===== qt-rsync session ")));
+  const QString last = lines.last();
+  const QString stamp = last.section(QLatin1Char(' '), 0, 0);
+  const QDateTime parsed = QDateTime::fromString(stamp, Qt::ISODateWithMs);
+  QVERIFY2(parsed.isValid(), qPrintable(last));
+  QVERIFY2(stamp.contains(QLatin1Char('T')) &&
+               (stamp.endsWith(QLatin1Char('Z')) || stamp.at(stamp.size() - 6) == u'+' ||
+                stamp.at(stamp.size() - 6) == u'-'),
+           qPrintable(stamp));
+  QCOMPARE(parsed.offsetFromUtc(), QDateTime::currentDateTime().offsetFromUtc());
+  QCOMPARE(last.section(QLatin1Char(' '), 1), QStringLiteral("Enter Source and Destination first."));
+}
+
+void UiTest::unmarkedActionColourStaysUnmarked() {
+  // An empty colour means "do not mark this action". Opening and saving
+  // Settings used to turn it back into the default colour.
+  const QString key = QStringLiteral("colours/actions/") +
+                      core::storage::actionColourKeys().at(3);
+  {
+    core::storage::Settings settings;
+    settings.setValue(key, QString());
+  }
+  {
+    ui::SettingsDialog dialog;
+    QTableWidget* colours = nullptr;
+    for (QTableWidget* table : dialog.findChildren<QTableWidget*>()) {
+      if (table->columnCount() == 3 && table->rowCount() == 5) colours = table;
+    }
+    QVERIFY(colours != nullptr);
+    QCOMPARE(colours->item(3, 2)->checkState(), Qt::Unchecked);
+    QCOMPARE(colours->item(0, 2)->checkState(), Qt::Checked);
+    QMetaObject::invokeMethod(&dialog, "save");
+  }
+  core::storage::Settings settings;
+  QCOMPARE(settings.value(key, QStringLiteral("#default")).toString(), QString());
 }
 
 QTEST_MAIN(UiTest)

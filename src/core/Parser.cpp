@@ -49,28 +49,57 @@ class Interner {
   QHash<QStringView, QString> values_;
 };
 
-// One itemized record, parsed from a view. Same rules as the original
-// QString::split() implementation: exactly four fields, an itemized code,
-// and a real path.
+// One itemized record, parsed from a view. A line without the field
+// separator is not a record (rsync's own messages) and gives no error. A
+// line with the separator must follow the output contract exactly, as in
+// qpy's parse_record(): four fields, an itemized code, a numeric size, a
+// real path. Anything else sets `error`: such a line was mixed up with
+// other output, and reading it as a change (or dropping it) would show or
+// synchronize the wrong thing.
 std::optional<Change> parseRecordView(QStringView rawLine, bool deleteEnabled,
-                                      Interner* codes, Interner* times) {
+                                      Interner* codes, Interner* times,
+                                      QString* error) {
+  const auto fail = [error](const QString& message) -> std::optional<Change> {
+    if (error != nullptr) *error = message;
+    return std::nullopt;
+  };
   const QStringView line = rawLine.trimmed();
   if (line.isEmpty()) return std::nullopt;
   const qsizetype first = line.indexOf(kSeparatorLatin1);
   if (first < 0) return std::nullopt;
   const qsizetype second = line.indexOf(kSeparatorLatin1, first + kSeparatorSize);
-  if (second < 0) return std::nullopt;
-  const qsizetype third = line.indexOf(kSeparatorLatin1, second + kSeparatorSize);
-  if (third < 0) return std::nullopt;
-  if (line.indexOf(kSeparatorLatin1, third + kSeparatorSize) >= 0) return std::nullopt;
+  const qsizetype third =
+      second < 0 ? -1 : line.indexOf(kSeparatorLatin1, second + kSeparatorSize);
+  if (third < 0) {
+    return fail(QStringLiteral("Expected four output fields, got %1")
+                    .arg(second < 0 ? 2 : 3));
+  }
   const QStringView code = line.left(first);
-  if (!isItemizedCode(code)) return std::nullopt;
+  if (!isItemizedCode(code)) {
+    return fail(QStringLiteral("Invalid itemized code: '%1'").arg(code));
+  }
+  if (line.indexOf(kSeparatorLatin1, third + kSeparatorSize) >= 0) {
+    return fail(QStringLiteral(
+        "Field separator appears in filename; record is ambiguous"));
+  }
   const QStringView sizeText =
       line.mid(first + kSeparatorSize, second - first - kSeparatorSize).trimmed();
   const QStringView modifiedTime =
       line.mid(second + kSeparatorSize, third - second - kSeparatorSize);
   const QStringView nameAndLink = line.mid(third + kSeparatorSize);
-  if (nameAndLink.contains(QChar('\0'))) return std::nullopt;
+  if (nameAndLink.contains(QChar('\0'))) {
+    return fail(QStringLiteral("NUL in rsync output is unsupported"));
+  }
+  if (!code.startsWith(QLatin1String("*deleting"))) {
+    bool digits = !sizeText.isEmpty();
+    for (const QChar character : sizeText) {
+      if (character < u'0' || character > u'9') {
+        digits = false;
+        break;
+      }
+    }
+    if (!digits) return fail(QStringLiteral("Invalid size field: '%1'").arg(sizeText));
+  }
 
   const bool deleting = code.startsWith(QLatin1String("*deleting"));
   Change change;
@@ -112,9 +141,9 @@ std::optional<Change> parseRecordView(QStringView rawLine, bool deleteEnabled,
       path = path.left(marker);
     }
   }
-  if (path.isEmpty() || path == QLatin1String(".") || path == QLatin1String("./")) {
-    return std::nullopt;
-  }
+  // The compared folder itself is "." or "./": the root, not an item.
+  if (path == QLatin1String(".") || path == QLatin1String("./")) return std::nullopt;
+  if (path.isEmpty()) return fail(QStringLiteral("Empty change path"));
   change.itemizedCode = codes != nullptr ? codes->get(code) : code.toString();
   change.path = path.toString();
   return change;
@@ -223,6 +252,16 @@ bool looksLikeItemizedRecord(const QString& rawLine) {
   if (rawLine.indexOf(kSeparator, third + kSeparator.size()) >= 0) return false;
   const QString code = rawLine.first(first).trimmed();
   if (!isItemizedCode(code)) return false;
+  if (!code.startsWith(QLatin1String("*deleting"))) {
+    const QStringView size =
+        QStringView(rawLine)
+            .mid(first + kSeparator.size(), second - first - kSeparator.size())
+            .trimmed();
+    if (size.isEmpty()) return false;
+    for (const QChar character : size) {
+      if (character < u'0' || character > u'9') return false;
+    }
+  }
   const QString path = rawLine.mid(third + kSeparator.size()).trimmed();
   return !path.isEmpty() && path != QLatin1String(".") &&
          path != QLatin1String("./");
@@ -238,13 +277,25 @@ bool looksLikeItemizedRecord(QByteArrayView rawLine) {
   if (third < 0) return false;
   if (rawLine.indexOf(separator, third + separator.size()) >= 0) return false;
   const QByteArrayView code = rawLine.first(first).trimmed();
-  if (!code.startsWith("*deleting") && code.size() != 11) return false;
+  const bool deleting = code.startsWith("*deleting");
+  if (!deleting && code.size() != 11) return false;
+  if (!deleting) {
+    const QByteArrayView size =
+        rawLine.sliced(first + separator.size(), second - first - separator.size())
+            .trimmed();
+    if (size.isEmpty()) return false;
+    for (const char character : size) {
+      if (character < '0' || character > '9') return false;
+    }
+  }
   const QByteArrayView path = rawLine.sliced(third + separator.size()).trimmed();
   return !path.isEmpty() && path != "." && path != "./";
 }
 
-std::optional<Change> parseRecord(const QString& rawLine, bool deleteEnabled) {
-  return parseRecordView(rawLine, deleteEnabled, nullptr, nullptr);
+std::optional<Change> parseRecord(const QString& rawLine, bool deleteEnabled,
+                                  QString* error) {
+  if (error != nullptr) error->clear();
+  return parseRecordView(rawLine, deleteEnabled, nullptr, nullptr, error);
 }
 
 namespace {
@@ -363,20 +414,32 @@ QVector<Change> parseInventory(const QString& text) {
 
 ParseResult parseOutput(const QString& text, bool deleteEnabled) {
   // Walk the lines as views; splitting into a QStringList first allocated
-  // one string per line on top of the fields of every record.
+  // one string per line on top of the fields of every record. Rsync ends
+  // records with newlines and progress updates with carriage returns, so
+  // both end a line (as in qpy and the live record count).
   ParseResult result;
   result.changes.reserve(text.count(u'\n') + 1);
   Interner codes;
   Interner times;
   const QStringView all(text);
+  const QChar* data = all.data();
+  const qsizetype size = all.size();
   qsizetype start = 0;
-  while (start <= all.size()) {
-    qsizetype end = all.indexOf(u'\n', start);
-    if (end < 0) end = all.size();
+  qsizetype lineNumber = 0;
+  QString error;
+  while (start <= size) {
+    qsizetype end = start;
+    while (end < size && data[end] != u'\n' && data[end] != u'\r') ++end;
     const QStringView line = all.mid(start, end - start);
-    auto change = parseRecordView(line, deleteEnabled, &codes, &times);
+    ++lineNumber;
+    auto change = parseRecordView(line, deleteEnabled, &codes, &times, &error);
     if (change.has_value()) {
       result.changes.append(std::move(*change));
+    } else if (!error.isEmpty()) {
+      // A broken record ends the parse: the result would be incomplete.
+      result.error = QStringLiteral("line %1: %2").arg(lineNumber).arg(error);
+      result.errorLine = line.trimmed().toString();
+      break;
     } else if (!line.trimmed().isEmpty() && !line.contains(kSeparatorLatin1)) {
       result.diagnostics.append(line.trimmed().toString());
     }

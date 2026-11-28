@@ -186,6 +186,11 @@ void OverviewPane::showFolderMenu(const QString& path,
   QAction* exclude = menu.addAction(QStringLiteral("Exclude Folder\tSpace"));
   QAction* restore = menu.addAction(QStringLiteral("Restore Folder"));
   menu.addSeparator();
+  // Overview rows with a path are always folders, so each can become a new
+  // endpoint (as in the comparison's context menu and qpy's overview).
+  QAction* useAsLocation =
+      menu.addAction(QStringLiteral("Use as Source/Destination..."));
+  menu.addSeparator();
   QMenu* filterMenu = menu.addMenu(QStringLiteral("Exclude via Filter"));
   QVector<QPair<QAction*, QString>> filterActions;
   for (const core::FilterPhrase& phrase : core::phrasesFor(path, true)) {
@@ -197,6 +202,8 @@ void OverviewPane::showFolderMenu(const QString& path,
     emit excludeRequested(path);
   } else if (chosen == restore) {
     emit restoreRequested(path);
+  } else if (chosen == useAsLocation) {
+    emit useAsLocationRequested(path);
   } else {
     for (const auto& entry : filterActions) {
       if (entry.first == chosen) {

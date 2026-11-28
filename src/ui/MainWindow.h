@@ -118,6 +118,15 @@ class MainWindow : public QMainWindow {
   void filterUnchangedAgainstDestination();
   void mergeInventoryChanges();
   void finishComparison();
+  // Sets the status and returns true when a spec must not start (see
+  // ProcessSpec::error).
+  bool refuseToStart(const core::ProcessSpec& spec);
+  static QString sessionLogTimestamp();
+  // "Source: <path> does not exist." for each local endpoint that is
+  // missing or not a directory; remote endpoints are not checked.
+  static QStringList missingLocalDirectories(const core::SyncProfile& profile);
+  void warnMissingLocalDirectories(const QStringList& missing, const QString& action);
+  void openLocationDirectory(const QString& title, const QString& text);
 
  private:
   class Private;

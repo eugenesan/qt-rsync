@@ -51,7 +51,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <utility>
+#include <QDateTime>
 #include <QTimer>
+#include <QTimeZone>
 #include <QComboBox>
 #include <QToolButton>
 #include <QTreeView>
@@ -362,6 +365,16 @@ class MainWindow::Private {
   double lastCompareSeconds = 0.0;
   int pendingCompareChanges = 0;
   bool comparisonAwaitingMetadata = false;
+  // Set when a compare fails after its destination listing started; the
+  // listing is stopped and its result dropped.
+  bool discardDestinationListing = false;
+  // Stops a post-compare destination listing that prints nothing for a
+  // minute (a hung remote or network mount), so the comparison completes
+  // without sizes and dates instead of saying "Comparing..." forever.
+  QTimer* metadataWatchdog = nullptr;
+  bool metadataTimedOut = false;
+  // Appended to the next "Comparison complete" status.
+  QString comparisonStatusNote;
   bool destinationInventoryForUnchanged = false;
   bool startupAborted = false;
   bool tempProfile = false;
@@ -630,6 +643,7 @@ MainWindow::MainWindow(QWidget* parent)
         SettingsDialog dialog(
             this, core::paths::appLogPath(
                       QFileInfo(d_->profilePath).completeBaseName()));
+        dialog.showSection(QStringLiteral("logging"));
         if (dialog.exec() == QDialog::Accepted) updateOpenButtonStates();
         return;
       }
@@ -666,6 +680,7 @@ MainWindow::MainWindow(QWidget* parent)
       SettingsDialog dialog(
           this, core::paths::appLogPath(
                     QFileInfo(d_->profilePath).completeBaseName()));
+      dialog.showSection(QStringLiteral("logging"));
       if (dialog.exec() == QDialog::Accepted) {
         core::storage::Settings settings;
         d_->soundEnabled =
@@ -1028,7 +1043,7 @@ MainWindow::MainWindow(QWidget* parent)
   sourceOpen->setToolTip(QStringLiteral("Open the Source directory"));
   styleTool(sourceOpen);
   connect(sourceOpen, &QToolButton::clicked, this, [this]() {
-    QDesktopServices::openUrl(QUrl::fromLocalFile(d_->source->text()));
+    openLocationDirectory(QStringLiteral("Source"), d_->source->text());
   });
   sourceLayout->addWidget(sourceOpen);
   d_->source = new QLineEdit(sourcePanel);
@@ -1079,7 +1094,7 @@ MainWindow::MainWindow(QWidget* parent)
   destinationOpen->setToolTip(QStringLiteral("Open the Destination directory"));
   styleTool(destinationOpen);
   connect(destinationOpen, &QToolButton::clicked, this, [this]() {
-    QDesktopServices::openUrl(QUrl::fromLocalFile(d_->destination->text()));
+    openLocationDirectory(QStringLiteral("Destination"), d_->destination->text());
   });
   destinationLayout->addWidget(destinationOpen);
   d_->destination = new QLineEdit(destinationPanel);
@@ -1177,6 +1192,8 @@ MainWindow::MainWindow(QWidget* parent)
           [this](const QString& pattern, const QString& path) {
             addFilterPattern(pattern, path);
           });
+  connect(d_->overview, &OverviewPane::useAsLocationRequested, this,
+          &MainWindow::useAsLocation);
   logSplitter->setStretchFactor(0, 1);
   logSplitter->setStretchFactor(1, 0);
   logSplitter->setSizes({680, 620});
@@ -1263,6 +1280,9 @@ MainWindow::MainWindow(QWidget* parent)
   d_->stdoutHandlers.insert(d_->destinationInventoryProcess, [this]() {
             QProcess* process = d_->destinationInventoryProcess;
             const QByteArray chunk = readStdout(process);
+            if (!chunk.isEmpty() && d_->metadataWatchdog->isActive()) {
+              d_->metadataWatchdog->start();
+            }
             recordRsyncOutput(process, chunk);
             reportListingProgress(
                 process, chunk,
@@ -1386,6 +1406,18 @@ MainWindow::MainWindow(QWidget* parent)
   for (auto it = d_->stdoutHandlers.cbegin(); it != d_->stdoutHandlers.cend(); ++it) {
     connect(it.key(), &QProcess::readyReadStandardOutput, this, it.value());
   }
+  d_->metadataWatchdog = new QTimer(this);
+  d_->metadataWatchdog->setObjectName(QStringLiteral("metadata-watchdog"));
+  d_->metadataWatchdog->setSingleShot(true);
+  d_->metadataWatchdog->setInterval(60000);
+  connect(d_->metadataWatchdog, &QTimer::timeout, this, [this]() {
+    if (!d_->comparisonAwaitingMetadata ||
+        d_->destinationInventoryProcess->state() == QProcess::NotRunning) {
+      return;
+    }
+    d_->metadataTimedOut = true;
+    d_->destinationInventoryProcess->kill();
+  });
   d_->spoolTimer = new QTimer(this);
   d_->spoolTimer->setInterval(100);
   connect(d_->spoolTimer, &QTimer::timeout, this, [this]() {
@@ -1581,7 +1613,8 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
     QFileInfo(d_->logPath).absoluteDir().mkpath(QStringLiteral("."));
     d_->logFile = new QFile(d_->logPath, this);
     if (d_->logFile->open(QIODevice::Append | QIODevice::Text)) {
-      d_->logFile->write(QStringLiteral("\n===== qt-rsync session =====\n").toUtf8());
+      d_->logFile->write((QStringLiteral("\n===== qt-rsync session %1 =====\n")
+                               .arg(sessionLogTimestamp())).toUtf8());
       d_->logFile->flush();
     }
   }
@@ -1611,7 +1644,86 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
   syncProfileControls();
   if (options.compare && !options.source.isEmpty() && !options.destination.isEmpty()) {
     startCompare();
+    return;
   }
+  // Remembered locations can disappear between sessions (an unmounted
+  // drive); say so at startup instead of at the first Compare.
+  if (!d_->source->text().trimmed().isEmpty() &&
+      !d_->destination->text().trimmed().isEmpty() &&
+      core::endpointParseError(d_->source->text()).isEmpty() &&
+      core::endpointParseError(d_->destination->text()).isEmpty()) {
+    core::SyncProfile shown = d_->profile;
+    shown.source = core::parseEndpoint(d_->source->text());
+    shown.destination = core::parseEndpoint(d_->destination->text());
+    const QStringList missing = missingLocalDirectories(shown);
+    if (!missing.isEmpty()) {
+      setStatus(QStringLiteral("Missing: ") + missing.join(QLatin1Char(' ')));
+    }
+  }
+}
+
+QStringList MainWindow::missingLocalDirectories(const core::SyncProfile& profile) {
+  QStringList missing;
+  const QPair<QString, const core::Endpoint*> endpoints[] = {
+      {QStringLiteral("Source"), &profile.source},
+      {QStringLiteral("Destination"), &profile.destination}};
+  for (const auto& [title, endpoint] : endpoints) {
+    if (endpoint->kind != core::EndpointKind::Local) continue;
+    QString path = endpoint->path;
+    if (path.startsWith(QLatin1String("~/"))) path = QDir::homePath() + path.mid(1);
+    // Without the trailing slash, so a file in place of the folder reads
+    // as "not a directory" rather than as missing.
+    path = QDir::cleanPath(path);
+    const QFileInfo info(path);
+    if (!info.exists()) {
+      missing.append(QStringLiteral("%1: %2 does not exist.").arg(title, path));
+    } else if (!info.isDir()) {
+      missing.append(QStringLiteral("%1: %2 is not a directory.").arg(title, path));
+    }
+  }
+  return missing;
+}
+
+void MainWindow::warnMissingLocalDirectories(const QStringList& missing,
+                                             const QString& action) {
+  const QString detail = missing.join(QLatin1Char('\n'));
+  setStatus(QStringLiteral("%1 cancelled: %2")
+                .arg(action, missing.join(QLatin1Char(' '))));
+  QMessageBox::warning(
+      this, QStringLiteral("Location not found"),
+      detail + QStringLiteral("\n\nCreate the directory or choose another location."));
+}
+
+void MainWindow::openLocationDirectory(const QString& title, const QString& text) {
+  const QString parseError = core::endpointParseError(text);
+  if (!parseError.isEmpty()) {
+    setStatus(parseError);
+    return;
+  }
+  const core::Endpoint endpoint = core::parseEndpoint(text);
+  if (endpoint.kind != core::EndpointKind::Local) {
+    setStatus(QStringLiteral(
+                  "The %1 directory is remote and cannot be opened locally.")
+                  .arg(title));
+    return;
+  }
+  QString path = endpoint.path;
+  if (path.startsWith(QLatin1String("~/"))) path = QDir::homePath() + path.mid(1);
+  path = QDir::cleanPath(path);
+  if (!QFileInfo::exists(path)) {
+    setStatus(QStringLiteral("%1 directory does not exist: %2").arg(title, path));
+    QMessageBox::warning(this, QStringLiteral("Location not found"),
+                         QStringLiteral("%1 directory does not exist:\n%2")
+                             .arg(title, path));
+    return;
+  }
+  QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+QString MainWindow::sessionLogTimestamp() {
+  // ISO 8601 local time with milliseconds and the UTC offset, as in qpy.
+  const QDateTime now = QDateTime::currentDateTime();
+  return now.toTimeZone(QTimeZone(now.offsetFromUtc())).toString(Qt::ISODateWithMs);
 }
 
 void MainWindow::appendJournalLine(const QString& rawLine) {
@@ -1661,7 +1773,13 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
     if (bar != nullptr) bar->setValue(bar->maximum());
   });
   if (d_->logFile != nullptr && d_->logFile->isOpen()) {
-    d_->logFile->write((line + QLatin1Char('\n')).toUtf8());
+    // The session log outlives the session: each line gets the full local
+    // date and time with its UTC offset, not the journal's short stamp.
+    const QString text = timestampPrefix.match(rawLine).hasMatch()
+                             ? rawLine.section(QLatin1Char(' '), 1)
+                             : rawLine;
+    d_->logFile->write(
+        (sessionLogTimestamp() + QLatin1Char(' ') + text + QLatin1Char('\n')).toUtf8());
     d_->logFile->flush();
   }
   d_->journalWriteNs += writeClock.nsecsElapsed();
@@ -1764,6 +1882,14 @@ void MainWindow::setProgressStatus(const QString& text) {
   d_->status->setCursorPosition(0);
 }
 
+bool MainWindow::refuseToStart(const core::ProcessSpec& spec) {
+  // A remote run without an askpass helper or a graphical session would
+  // leave ssh with no way to ask for a password; say why instead.
+  if (spec.error.isEmpty()) return false;
+  setStatus(QStringLiteral("Cannot start rsync: %1").arg(spec.error));
+  return true;
+}
+
 void MainWindow::setStatus(const QString& text) {
   const QString lower = text.toLower();
   QString colour;
@@ -1838,8 +1964,14 @@ void MainWindow::startCompare() {
                   .arg(problems.join(QStringLiteral("; "))));
     return;
   }
-  d_->destinationListingCache.clear();
+  if (const QStringList missing = missingLocalDirectories(d_->profile);
+      !missing.isEmpty()) {
+    warnMissingLocalDirectories(missing, QStringLiteral("Comparison"));
+    return;
+  }
   const core::ProcessSpec spec = core::buildCompareSpec(d_->profile);
+  if (refuseToStart(spec)) return;
+  d_->destinationListingCache.clear();
   setProcessEnvironment(spec, d_->compareProcess);
   setCommandPreview(spec);
   beginRsyncRun(d_->compareProcess, QStringLiteral("dry run"), spec);
@@ -1928,6 +2060,21 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   // position still matches qpy's log.
   appendJournalLine(parseLine.arg(parseSeconds, 0, 'f', 2)
                         .arg(journalSeconds, 0, 'f', 2));
+  if (!parsed.error.isEmpty()) {
+    // A malformed record means the result would be incomplete: one file
+    // would be missing from the view and the plan. Fail instead, and name
+    // the line so it can be found in the rsync log.
+    if (d_->destinationInventoryProcess->state() != QProcess::NotRunning) {
+      d_->discardDestinationListing = true;
+      d_->destinationInventoryProcess->kill();
+    }
+    d_->comparisonAwaitingMetadata = false;
+    appendJournalLine(QStringLiteral("Unparsed rsync line: ") +
+                      parsed.errorLine.left(500));
+    setStatus(QStringLiteral("Compare failed: could not parse rsync output: %1")
+                  .arg(parsed.error));
+    return;
+  }
 
   // Build the view: label both roots and feed the parsed changes to the models.
   d_->changes = parsed.changes;
@@ -2035,6 +2182,9 @@ void MainWindow::startDestinationInventory() {
   // not be mistaken for the source inventory, and it must not add unchanged
   // rows until the user asks for them.
   d_->destinationInventoryForUnchanged = false;
+  d_->discardDestinationListing = false;
+  d_->metadataTimedOut = false;
+  d_->metadataWatchdog->start();
   const core::ProcessSpec spec =
       core::buildInventorySpec(d_->profile, d_->profile.destination);
   d_->listingBytes.remove(d_->destinationInventoryProcess);
@@ -2046,11 +2196,17 @@ void MainWindow::startDestinationInventory() {
 }
 
 void MainWindow::startInventory() {
+  if (const QStringList missing = missingLocalDirectories(d_->profile);
+      !missing.isEmpty()) {
+    warnMissingLocalDirectories(missing, QStringLiteral("Inventory"));
+    return;
+  }
   d_->cancelled = false;
   d_->inventoryChanges.clear();
   d_->destinationInventoryForUnchanged = false;
   const core::ProcessSpec spec =
       core::buildInventorySpec(d_->profile, d_->profile.source);
+  if (refuseToStart(spec)) return;
   d_->listingBytes.remove(d_->inventoryProcess);
   d_->listingLines.remove(d_->inventoryProcess);
   d_->listingProgressClock.invalidate();
@@ -2156,9 +2312,14 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   }
   // No cached destination listing is available (for example the metadata
   // listing failed); complete the inventory with a destination listing.
-  d_->destinationInventoryForUnchanged = true;
   const core::ProcessSpec spec =
       core::buildInventorySpec(d_->profile, d_->profile.destination);
+  if (refuseToStart(spec)) {
+    d_->progress->hide();
+    setOperationControls(false);
+    return;
+  }
+  d_->destinationInventoryForUnchanged = true;
   d_->listingBytes.remove(d_->destinationInventoryProcess);
   d_->listingLines.remove(d_->destinationInventoryProcess);
   d_->listingProgressClock.invalidate();
@@ -2188,6 +2349,30 @@ void MainWindow::completeUnchangedItems() {
 }
 
 void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
+  d_->metadataWatchdog->stop();
+  if (d_->metadataTimedOut) {
+    d_->metadataTimedOut = false;
+    d_->listingBytes.remove(d_->destinationInventoryProcess);
+    d_->listingLines.remove(d_->destinationInventoryProcess);
+    d_->spools[d_->destinationInventoryProcess].detach();
+    endRsyncRun(d_->destinationInventoryProcess);
+    appendJournalLine(QStringLiteral(
+        "Destination metadata listing timed out after %1 s without output; "
+        "sizes and dates are not shown.")
+                          .arg(d_->metadataWatchdog->interval() / 1000));
+    d_->comparisonStatusNote = QStringLiteral("; destination metadata timed out");
+    finishComparison();
+    return;
+  }
+  if (d_->discardDestinationListing) {
+    // The comparison it belonged to failed; nothing waits for it.
+    d_->discardDestinationListing = false;
+    d_->listingBytes.remove(d_->destinationInventoryProcess);
+    d_->listingLines.remove(d_->destinationInventoryProcess);
+    d_->spools[d_->destinationInventoryProcess].detach();
+    endRsyncRun(d_->destinationInventoryProcess);
+    return;
+  }
   if (d_->cancelled) {
     d_->cancelled = false;
     d_->destinationInventoryForUnchanged = false;
@@ -2256,8 +2441,9 @@ void MainWindow::finishComparison() {
     d_->progress->hide();
     appendJournalLine(QStringLiteral("STATE comparison-complete changes=%1")
                           .arg(d_->pendingCompareChanges));
-    setStatus(QStringLiteral("Comparison complete: %1 changed item(s)")
-                            .arg(d_->pendingCompareChanges));
+    setStatus(QStringLiteral("Comparison complete: %1 changed item(s)%2")
+                  .arg(d_->pendingCompareChanges)
+                  .arg(std::exchange(d_->comparisonStatusNote, QString())));
     const double readySeconds = d_->compareTotalClock.elapsed() / 1000.0;
     appendJournalLine(
         QStringLiteral("Comparison ready in %1 s.")
@@ -2386,6 +2572,7 @@ void MainWindow::verifyPlan() {
   d_->filterFile->flush();
   const core::ProcessSpec spec =
       core::buildVerifySpec(d_->profile, d_->filterFile->fileName());
+  if (refuseToStart(spec)) return;
   setProcessEnvironment(spec, d_->operationProcess);
   d_->verifySpec = spec;
   clearCommandPreview();
@@ -2422,12 +2609,13 @@ void MainWindow::synchronize() {
   d_->filterFile->write(core::decisionFilterText(d_->plan).toUtf8());
   d_->filterFile->flush();
 
+  const core::ProcessSpec spec =
+      core::buildSyncSpec(d_->profile, d_->filterFile->fileName());
+  if (refuseToStart(spec)) return;
+
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this);
   if (dialog.exec() != QDialog::Accepted) return;
   d_->compareAfterSync = dialog.compareAfterSync();
-
-  const core::ProcessSpec spec =
-      core::buildSyncSpec(d_->profile, d_->filterFile->fileName());
   setProcessEnvironment(spec, d_->operationProcess);
   clearCommandPreview();
   d_->syncing = true;
@@ -2534,6 +2722,16 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
   const core::ParseResult parsed = core::parseOutput(
       core::cleanQtNoise(QString::fromLocal8Bit(d_->operationStdout)),
       d_->profile.transfer.mirrorEnabled());
+  if (!parsed.error.isEmpty()) {
+    d_->verified = false;
+    updateStateIcons();
+    appendJournalLine(QStringLiteral("Unparsed rsync line: ") +
+                      parsed.errorLine.left(500));
+    setStatus(QStringLiteral(
+                  "Verification failed: could not parse rsync output: %1")
+                  .arg(parsed.error));
+    return;
+  }
   const core::PlanMismatch mismatch = core::comparePlanToChanges(
       d_->plan, parsed.changes, &d_->comparison->decisions());
   d_->verified = mismatch.valid();
@@ -2652,6 +2850,14 @@ void MainWindow::openDiff(const QString& path) {
         sourceRemote ? d_->profile.source : d_->profile.destination;
     const core::ProcessSpec spec =
         core::buildFetchSpec(d_->profile, remote, path, target);
+    if (!spec.error.isEmpty()) {
+      QApplication::restoreOverrideCursor();
+      d_->progress->hide();
+      setStatus(spec.error);
+      QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
+                               spec.error);
+      return;
+    }
     appendJournalLine(QStringLiteral("$ ") + spec.argv().join(QLatin1Char(' ')));
     QProcess fetch(this);
     setProcessEnvironment(spec, &fetch);
@@ -2684,41 +2890,46 @@ void MainWindow::openDiff(const QString& path) {
     return;
   }
 
-  // Resolve the configured diff command, or the first installed fallback.
+  // A configured diff command decides where the two files go. Without one
+  // the tool comes from Git's configuration or the first installed fallback,
+  // and gets the two files as its arguments.
   core::storage::Settings settings;
   const QString configured =
       settings.value(QStringLiteral("tools/diff-command")).toString().trimmed();
-  QString command = configured;
-  if (command.isEmpty()) {
-    for (const char* candidate : {"meld", "kdiff3", "kompare", "vimdiff"}) {
-      if (!QStandardPaths::findExecutable(QString::fromLatin1(candidate)).isEmpty()) {
-        command = QString::fromLatin1(candidate) + QStringLiteral(" %a %A");
-        break;
-      }
+  QStringList argv;
+  QString toolName = QStringLiteral("the diff tool");
+  if (configured.isEmpty()) {
+    QString resolveError;
+    const core::DiffTool tool = core::resolveDiffTool(&resolveError);
+    if (tool.executable.isEmpty()) {
+      setStatus(resolveError);
+      QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
+                               resolveError);
+      return;
     }
-    if (command.isEmpty()) command = QStringLiteral("meld %a %A");
-  }
-
-  // Build the tool command and launch it detached from the application.
-  const core::ToolContext context = core::itemContext(
-      path, false, QFileInfo(source).absolutePath(),
-      QFileInfo(destination).absolutePath(), d_->profile.source,
-      d_->profile.destination, QStringLiteral("Diff"));
-  QString toolError;
-  const QStringList argv = core::buildToolCommand(
-      command, core::placeholderValues(context), &toolError);
-  if (argv.isEmpty() || !toolError.isEmpty()) {
-    QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
-                             toolError);
-    return;
+    argv = QStringList{tool.executable, source, destination};
+    toolName = tool.name;
+  } else {
+    const core::ToolContext context = core::itemContext(
+        path, false, QFileInfo(source).absolutePath(),
+        QFileInfo(destination).absolutePath(), d_->profile.source,
+        d_->profile.destination, QStringLiteral("Diff"));
+    QString toolError;
+    argv = core::buildToolCommand(configured, core::placeholderValues(context),
+                                  &toolError);
+    if (argv.isEmpty() || !toolError.isEmpty()) {
+      QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
+                               toolError);
+      return;
+    }
   }
   if (!QProcess::startDetached(argv.first(), argv.mid(1))) {
     QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
                              QStringLiteral("Could not start %1.").arg(argv.first()));
     return;
   }
-  appendJournalLine(QStringLiteral("Opened diff for ") + path);
-  setStatus(QStringLiteral("Opened diff for %1").arg(path));
+  appendJournalLine(QStringLiteral("$ ") + argv.join(QLatin1Char(' ')));
+  setStatus(QStringLiteral("Opened %1 in %2.").arg(path, toolName));
 }
 
 void MainWindow::runExternalTool(const QString& name, const QString& path,
@@ -2930,7 +3141,8 @@ void MainWindow::openSessionLog(const QString& name) {
   QFileInfo(d_->logPath).absoluteDir().mkpath(QStringLiteral("."));
   d_->logFile = new QFile(d_->logPath, this);
   if (d_->logFile->open(QIODevice::Append | QIODevice::Text)) {
-    d_->logFile->write(QStringLiteral("\n===== qt-rsync session =====\n").toUtf8());
+    d_->logFile->write((QStringLiteral("\n===== qt-rsync session %1 =====\n")
+                               .arg(sessionLogTimestamp())).toUtf8());
     d_->logFile->flush();
   }
   updateOpenButtonStates();

@@ -9,6 +9,7 @@ namespace qt_rsync::core::paths {
 QString configHome();
 QString stateHome();
 QString cacheHome();
+// Creates the folder when it does not exist yet.
 QString profilesDirectory();
 QString settingsPath();
 QString statePath();

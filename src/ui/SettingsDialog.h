@@ -5,6 +5,7 @@
 class QLineEdit;
 class QPushButton;
 class QTableWidget;
+class QTabWidget;
 
 class QCheckBox;
 
@@ -15,11 +16,15 @@ class SettingsDialog : public QDialog {
  public:
   explicit SettingsDialog(QWidget* parent = nullptr,
                           const QString& defaultLogPath = QString());
+  // Selects the tab of a settings section: "general", "logging", "tools" or
+  // "advanced"; anything else selects the first tab.
+  void showSection(const QString& section);
 
  private slots:
   void save();
 
  private:
+  QTabWidget* tabs_ = nullptr;
   QCheckBox* sound_ = nullptr;
   QCheckBox* timing_ = nullptr;
   QCheckBox* debug_ = nullptr;

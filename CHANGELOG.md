@@ -130,6 +130,17 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   compareRendersFakeRsyncOutput failed when that profile used Mirror. The
   offscreen plugin's window-system notices and a leftover debug print no
   longer clutter the test output.
+- Ported from qpy: diff tool resolution (Git diff.guitool/diff.tool, then
+  meld, kdiff3, kompare, vimdiff); a malformed rsync record fails
+  Compare/Verify and names the line instead of being dropped (output lines now
+  also end at carriage returns); Use as Source/Destination in the overview
+  menu; remote runs refuse to start without an SSH askpass helper or a
+  graphical session; a destination listing silent for 60 s is stopped and the
+  comparison completes without metadata; Compare and Inventory refuse missing
+  local folders (startup and the open buttons warn); live unknown-placeholder
+  warning in the tool dialog; ISO timestamps with UTC offset in the session
+  log; SettingsDialog::showSection; the profiles folder is created on first
+  use; an unmarked action colour stays unmarked after reopening Settings.
 
 ## 0.2.1 — 2026-11-27
 

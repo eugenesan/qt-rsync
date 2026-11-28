@@ -21,7 +21,13 @@ QString cacheHome() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
 }
 
-QString profilesDirectory() { return configHome() + "/qt-rsync/profiles"; }
+QString profilesDirectory() {
+  // Created on first use (as in qpy), so the profile dialogs and the
+  // "open profiles folder" action never point at a missing folder.
+  const QString directory = configHome() + "/qt-rsync/profiles";
+  QDir().mkpath(directory);
+  return directory;
+}
 
 QString settingsPath() { return stateHome() + "/qt-rsyncstaterc"; }
 

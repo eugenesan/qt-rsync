@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QVector>
 #include <QStringList>
+#include <functional>
 
 #include "core/Profile.h"
 
@@ -54,5 +55,20 @@ QStringList buildToolCommand(const QString& command,
                              QString* error = nullptr);
 
 QString joinToolPath(const QString& root, const QString& path);
+
+// The diff tool used when no diff command is configured: Git's
+// diff.guitool, then diff.tool, each with an optional difftool.<name>.path,
+// then the first installed of meld, kdiff3, kompare and vimdiff. On failure
+// the result has an empty executable and `error` says what to do.
+struct DiffTool {
+  QString name;
+  QString executable;
+};
+using ConfigLookup = std::function<QString(const QString& key)>;
+using ExecutableLookup = std::function<QString(const QString& name)>;
+QString gitConfigValue(const QString& key);
+DiffTool resolveDiffTool(QString* error,
+                         const ConfigLookup& configGet = gitConfigValue,
+                         const ExecutableLookup& executableFind = {});
 
 }  // namespace qt_rsync::core
