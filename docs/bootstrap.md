@@ -142,6 +142,9 @@ and the inventory-settings commit. Where Qt deliberately differs from qpy:
    also feeds the unchanged items, where excluded objects must not appear).
 4. **Strict parse contract** — `ParseResult::error`/`errorLine`; Compare and
    Verify fail with "line N: reason". Lines also end at `\r`.
+   **Difference:** a progress update glued in front of a record (rsync
+   prints deletions that way with a remote source) is stripped and the
+   record kept; qpy rejects that line.
 5. **Verification gating** — `MainWindow::verifyPlan`/`finishVerification`.
    **Difference:** after a mismatch the Sync button stays enabled, as the
    dialog says (qpy disabled it).
@@ -222,7 +225,7 @@ indirectly by storage/core cases, not dedicated round-trips).
 - `docs/decisions.md` — ADR-001/002/003/005/008 in force; ADR-004/006/007 are
   one-line "resolved" notes; ADR-006 records qt-rsync-native XDG paths with no
   qpy import and no base64; ADR-008 records direct QProcess + fake-rsync tests.
-- `docs/testing.md` — commands, oracle strategy, current 186-case status,
+- `docs/testing.md` — commands, oracle strategy, current 187-case status,
   deliberate N/A differences, timing diagnostics, remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from

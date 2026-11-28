@@ -196,6 +196,9 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   toolbar Verify button is gone; F9 opens the profiles menu. Menus show their
   shortcuts again, and the method selector, search field, Settings and layout
   buttons name theirs.
+- A record that arrives glued to a progress update (rsync prints deletions
+  that way when the source is remote) is read correctly; it used to be dropped
+  silently and then failed Compare with Invalid itemized code.
 
 ## 0.2.1 — 2026-11-27
 

@@ -29,6 +29,33 @@ bool isItemizedCode(QStringView code) {
   return code.startsWith(QLatin1String("*deleting")) || code.size() == 11;
 }
 
+// rsync's itemized code (%i) is always 11 characters ("*deleting  " too).
+// When the source is remote, rsync prints deletions right after a progress
+// update without ending its line, so a record can arrive as
+// "23,633,524   0%   22.01GB/s    0:00:00 (xfr#1044, to-chk=0/141820)*deleting  |...".
+// The record is complete; only the progress text in front of the code must
+// go. Recognized narrowly: a progress update ends with "-chk=N/M)".
+template <typename View>
+View withoutProgressPrefix(View code) {
+  constexpr qsizetype width = 11;
+  if (code.size() <= width) return code;
+  const View prefix = code.first(code.size() - width).trimmed();
+  if (prefix.isEmpty() || prefix.back() != ')') return code;
+  // "-chk=" after the last '(' (the "(xfr#N, to-chk=N/M)" counter).
+  const qsizetype open = prefix.lastIndexOf('(');
+  if (open < 0) return code;
+  const View counter = prefix.sliced(open);
+  bool found = false;
+  for (qsizetype i = 0; i + 5 <= counter.size(); ++i) {
+    if (counter[i] == '-' && counter[i + 1] == 'c' && counter[i + 2] == 'h' &&
+        counter[i + 3] == 'k' && counter[i + 4] == '=') {
+      found = true;
+      break;
+    }
+  }
+  return found ? code.last(width) : code;
+}
+
 // Itemized codes repeat across almost every line, and modification times
 // repeat within a folder. Sharing one QString per distinct value saves an
 // allocation per field and tens of megabytes on a large comparison. The
@@ -74,7 +101,7 @@ std::optional<Change> parseRecordView(QStringView rawLine, bool deleteEnabled,
     return fail(QStringLiteral("Expected four output fields, got %1")
                     .arg(second < 0 ? 2 : 3));
   }
-  const QStringView code = line.left(first);
+  const QStringView code = withoutProgressPrefix(line.left(first));
   if (!isItemizedCode(code)) {
     return fail(QStringLiteral("Invalid itemized code: '%1'").arg(code));
   }
@@ -250,7 +277,7 @@ bool looksLikeItemizedRecord(const QString& rawLine) {
   const qsizetype third = rawLine.indexOf(kSeparator, second + kSeparator.size());
   if (third < 0) return false;
   if (rawLine.indexOf(kSeparator, third + kSeparator.size()) >= 0) return false;
-  const QString code = rawLine.first(first).trimmed();
+  const QStringView code = withoutProgressPrefix(QStringView(rawLine).first(first)).trimmed();
   if (!isItemizedCode(code)) return false;
   if (!code.startsWith(QLatin1String("*deleting"))) {
     const QStringView size =
@@ -276,7 +303,7 @@ bool looksLikeItemizedRecord(QByteArrayView rawLine) {
   const qsizetype third = rawLine.indexOf(separator, second + separator.size());
   if (third < 0) return false;
   if (rawLine.indexOf(separator, third + separator.size()) >= 0) return false;
-  const QByteArrayView code = rawLine.first(first).trimmed();
+  const QByteArrayView code = withoutProgressPrefix(rawLine.first(first)).trimmed();
   const bool deleting = code.startsWith("*deleting");
   if (!deleting && code.size() != 11) return false;
   if (!deleting) {

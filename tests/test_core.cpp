@@ -117,6 +117,7 @@ class CoreTest : public QObject {
   void recordRulesFollowTheOutputContract();
   void askpassEnvironmentRefusesWithoutHelperOrSession();
   void profilesDirectoryIsCreated();
+  void progressGluedToARecordIsStripped();
   void backupDirectoryIsInspectedBeforeSync();
 
   // qpy tests with no Qt counterpart until now
@@ -1367,10 +1368,9 @@ void CoreTest::malformedRecordsAreErrors() {
        QStringLiteral("Invalid size field: 'not-a-size'")},
       {QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync|t|qpy-rsync|bad|qpy-rsync|name"),
        QStringLiteral("Field separator appears in filename; record is ambiguous")},
-      {QStringLiteral("1,270,991,051 59% 1183.70GB/s 0:00:00 (xfr#9635)*deleting"
+      {QStringLiteral("some noise*deleting  "
                       "|qpy-rsync|0|qpy-rsync|1970/01/01 00:00:00|qpy-rsync|file.txt"),
-       QStringLiteral("Invalid itemized code: '1,270,991,051 59% 1183.70GB/s "
-                      "0:00:00 (xfr#9635)*deleting'")},
+       QStringLiteral("Invalid itemized code: 'some noise*deleting  '")},
       {QStringLiteral(">f+++++++++|qpy-rsync|5|qpy-rsync|a.txt"),
        QStringLiteral("Expected four output fields, got 3")},
       {QStringLiteral(">f++|qpy-rsync|5|qpy-rsync|t|qpy-rsync|a.txt"),
@@ -1625,6 +1625,39 @@ void CoreTest::rsyncExitCodesAreExplained() {
   QVERIFY(explainRsyncExit(1).contains(QStringLiteral("syntax or usage")));
   QVERIFY(explainRsyncExit(30).contains(QStringLiteral("timed out")));
   QCOMPARE(explainRsyncExit(99), QStringLiteral("rsync exited with status 99."));
+}
+
+void CoreTest::progressGluedToARecordIsStripped() {
+  // With a remote source rsync prints deletions right after a progress
+  // update, without a newline. The record behind it is complete; it used to
+  // be dropped (a deletion missing from the comparison) and then failed the
+  // strict parse. qpy rejects it too.
+  const QString glued = QStringLiteral(
+      "23,633,524   0%   22.01GB/s    0:00:00 (xfr#1044, to-chk=0/141820)*deleting  "
+      "|qpy-rsync|0|qpy-rsync|1969/12/31-17:00:00|qpy-rsync|"
+      "qt-rsync/.git/objects/info/commit-graph");
+  QString error;
+  const auto change = parseRecord(glued, true, &error);
+  QVERIFY2(change.has_value(), qPrintable(error));
+  QCOMPARE(change->path, QStringLiteral("qt-rsync/.git/objects/info/commit-graph"));
+  QCOMPARE(change->action, Action::Delete);
+  QCOMPARE(change->itemizedCode.trimmed(), QStringLiteral("*deleting"));
+  QVERIFY(looksLikeItemizedRecord(glued));
+  const QByteArray bytes = glued.toUtf8();
+  QVERIFY(looksLikeItemizedRecord(QByteArrayView(bytes)));
+  // The same with a transfer record and an incremental (ir-chk) counter.
+  const auto update = parseRecord(QStringLiteral(
+      "  1,024 100%  1.00MB/s 0:00:01 (xfr#3, ir-chk=10/20)>f.st......"
+      "|qpy-rsync|1024|qpy-rsync|2026/11/28-11:00:00|qpy-rsync|a.txt"));
+  QVERIFY(update.has_value());
+  QCOMPARE(update->action, Action::UpdateContent);
+  // In a whole output: nothing is lost and there is no error.
+  const ParseResult parsed = parseOutput(
+      QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|new.txt\n") + glued +
+          QStringLiteral("\n*deleting  |qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt\n"),
+      true);
+  QVERIFY2(parsed.error.isEmpty(), qPrintable(parsed.error));
+  QCOMPARE(parsed.changes.size(), 3);
 }
 
 QTEST_MAIN(CoreTest)
