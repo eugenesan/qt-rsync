@@ -104,7 +104,9 @@ Fixture writeFixture(const QString& dir, int wanted) {
         const QByteArray name = folder + "/file_" + QByteArray::number(serial) +
                                 (serial % 50 == 0 ? "_\xc3\xa9t\xc3\xa9" : "") +
                                 (serial % 3 == 0 ? ".txt" : ".dat");
-        const QByteArray size = QByteArray::number((serial * 7919) % 5000000);
+        // 64-bit: serial * 7919 overflows int past 271k items, and a negative
+        // size is not valid rsync output.
+        const QByteArray size = QByteArray::number((static_cast<qint64>(serial) * 7919) % 5000000);
         const int kind = serial % 10;
         if (kind < 6) {
           out += ">f+++++++++" + sep + size + sep + "2026/11/21-11:00:00" + sep + name + "\n";
@@ -199,6 +201,10 @@ int main(int argc, char** argv) {
   core::ParseResult parsed;
   timed("core.parseOutput", [&] { parsed = core::parseOutput(compareText, true); });
   std::printf("  parsed %lld changes\n", static_cast<long long>(parsed.changes.size()));
+  if (!parsed.error.isEmpty()) {
+    std::printf("  parse error: %s\n", qPrintable(parsed.error));
+    return 1;
+  }
   core::Decisions decisions;
   timed("core.reconcile (fresh)", [&] { decisions.reconcile(parsed.changes, true); });
   timed("core.buildExecutionPlan (no decisions)", [&] {
@@ -229,8 +235,12 @@ int main(int argc, char** argv) {
   settle();
   // Phase timings (ScopedPerf) go to stderr when this is set.
   if (qEnvironmentVariableIsSet("QT_RSYNC_BENCH_PERF")) core::setPerfEnabled(true);
-  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
-  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  // Compare refuses local folders that do not exist.
+  QDir().mkpath(fixtureDir.path() + QStringLiteral("/src"));
+  QDir().mkpath(fixtureDir.path() + QStringLiteral("/dst"));
+  window.findChild<QLineEdit*>("source-edit")->setText(fixtureDir.path() + QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(fixtureDir.path() +
+                                                            QStringLiteral("/dst"));
   QAbstractButton* compare = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) compare = button;
