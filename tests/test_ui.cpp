@@ -70,6 +70,7 @@ class UiTest : public QObject {
   void spaceExcludesEverySelectedItem();
   void spaceOnSelectionIsOneDecisionStep();
   void decisionsHeaderFollowsEachDecision();
+  void newComparisonSelectsFirstItem();
   void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
   void verifyAndSyncKeepComparisonStale();
@@ -2938,6 +2939,26 @@ void UiTest::checkStateEditsGoThroughTheDecisionStore() {
   QVERIFY(view.undoDecision());
   QVERIFY(!view.decisions().hasExplicit());
   QCOMPARE(model->rowCount(), rowsBefore);
+}
+
+void UiTest::newComparisonSelectsFirstItem() {
+  // The compared folder (row 0) offers nothing to act on: a new comparison
+  // starts on the first real item in all three panes, and on the root only
+  // when there is nothing else.
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
+  const auto tables = view.findChildren<QTableView*>();
+  for (QTableView* table : tables) {
+    QCOMPARE(table->currentIndex().row(), 1);
+    QVERIFY(table->selectionModel()->isRowSelected(1, QModelIndex()));
+  }
+  // A reload keeps the item the cursor is on.
+  view.selectPath(QStringLiteral("b.txt"));
+  const int row = tables.at(0)->currentIndex().row();
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
+  QCOMPARE(tables.at(0)->currentIndex().row(), row);
+  view.setChanges({});
+  QCOMPARE(tables.at(1)->currentIndex().row(), 0);
 }
 
 void UiTest::overviewFollowsActionFilters() {

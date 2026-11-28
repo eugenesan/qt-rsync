@@ -92,6 +92,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - docs: testing.md documents the large-tree benchmark and the corrected case
   counts (core 58, ui 83); code-map and bootstrap follow the parser, overview
   and test changes.
+- Fixed: a new comparison left nothing selected, so the first key press or
+  focus landed on the compared folder, which offers no decision or tool (and
+  could show the row selected in some panes only). It now selects the first
+  real item in all three panes, the folder only when the list is empty, and a
+  reload keeps the item the cursor was on.
 
 ## 0.2.1 — 2026-11-27
 

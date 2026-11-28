@@ -302,6 +302,12 @@ void ComparisonView::setActionColours(const QVector<QString>& colours) {
 int ComparisonView::setChanges(const QVector<core::Change>& changes, bool preserve,
                                bool detectInherited) {
   core::ScopedPerf perf("ui.setChanges");
+  // Keep the cursor on the same item across a reload (a re-compare or the
+  // unchanged items being added).
+  QString currentPath;
+  if (!views_.isEmpty() && views_.first()->currentIndex().isValid()) {
+    currentPath = views_.first()->currentIndex().data(Qt::UserRole).toString();
+  }
   int dropped = 0;
   {
     core::ScopedPerf phase("ui.setChanges.reconcile");
@@ -327,6 +333,17 @@ int ComparisonView::setChanges(const QVector<core::Change>& changes, bool preser
     core::ScopedPerf phase("ui.setChanges.modelReset");
     for (model::TableModel* model : models_) model->reset();
   }
+  // Start on the first real item: the compared folder (row 0) offers no
+  // decision or tool, and leaving nothing selected let the first key press
+  // land on it.
+  const auto found = currentPath.isEmpty()
+                         ? store_.path_to_id.end()
+                         : store_.path_to_id.find(currentPath.toStdString());
+  const int keptRow = found != store_.path_to_id.end() &&
+                              found->second < static_cast<int>(store_.row_of_id.size())
+                          ? store_.row_of_id[found->second]
+                          : -1;
+  selectRow(keptRow > 0 ? keptRow : firstItemRow());
   emit decisionChanged();
   emit undoAvailable(false);
   emit redoAvailable(false);
@@ -867,12 +884,18 @@ void ComparisonView::selectPath(const QString& path) {
   }
 }
 
+int ComparisonView::firstItemRow() const {
+  // Row 0 is the compared folder in every order; it is the target only
+  // when there is nothing else.
+  return store_.visible.size() > 1 ? 1 : 0;
+}
+
 void ComparisonView::focusPane(int pane) {
   if (pane < 0 || pane >= static_cast<int>(views_.size())) return;
   QTableView* view = views_[pane];
   QModelIndex index = view->currentIndex();
   if (!index.isValid() && view->model()->rowCount() > 0) {
-    index = view->model()->index(0, visibleColumn(pane));
+    index = view->model()->index(firstItemRow(), visibleColumn(pane));
     view->selectionModel()->setCurrentIndex(
         index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
   }
