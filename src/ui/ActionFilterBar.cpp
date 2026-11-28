@@ -142,6 +142,24 @@ ActionFilterBar::ActionFilterBar(QWidget* parent) : QWidget(parent) {
   directories_->setAccessibleName(
       QStringLiteral("Apply filters to directories"));
   directories_->setObjectName(QStringLiteral("directories-checkbox"));
+  // Overview mode. Not a view filter: it changes only what the overview
+  // counts, so it is not part of the filter reset or inversion.
+  syncView_ = new QCheckBox(this);
+  syncView_->setIcon(icons::toolbarIcon(QStringLiteral("cloud-upload")));
+  syncView_->setIconSize(QSize(24, 24));
+  syncView_->setFixedSize(44, 40);
+  syncView_->setFocusPolicy(Qt::TabFocus);
+  syncView_->setObjectName(QStringLiteral("overview-sync-checkbox"));
+  syncView_->setAccessibleName(QStringLiteral("Overview: what will be synchronized"));
+  syncView_->setToolTip(QStringLiteral(
+      "Overview mode.\n"
+      "Off (Visual): the overview counts what the comparison shows, following "
+      "the filters, Show excluded and Show unchanged.\n"
+      "On (Sync): the overview counts what Synchronize will do, whatever the "
+      "filters show, and lists the excluded items and the kept "
+      "destination-only items under \"Not synced\" with their sizes."));
+  layout->addWidget(syncView_);
+  connect(syncView_, &QCheckBox::toggled, this, &ActionFilterBar::overviewSyncToggled);
   separator();
   conflicts_ = check(
       QStringLiteral(
@@ -373,6 +391,8 @@ bool ActionFilterBar::actionVisible(int action) const {
          actions_.at(action)->isChecked();
 }
 bool ActionFilterBar::showConflicts() const { return conflicts_->isChecked(); }
+bool ActionFilterBar::overviewSync() const { return syncView_->isChecked(); }
+void ActionFilterBar::setOverviewSync(bool sync) { syncView_->setChecked(sync); }
 
 void ActionFilterBar::setActionColours(const QVector<QString>& colours) {
   for (int index = 0; index < actions_.size(); ++index) {

@@ -218,6 +218,12 @@ void OverviewPane::rebuild(const model::DataStore& store) {
   rebuild(store, false);
 }
 
+void OverviewPane::setSyncMode(const model::DataStore& store, bool sync) {
+  if (syncMode_ == sync) return;
+  syncMode_ = sync;
+  rebuild(store, false);
+}
+
 void OverviewPane::rebuildForDecision(const model::DataStore& store) {
   // A decision does not change the folder hierarchy: recount in place so
   // the tree keeps its expanded folders and selection. The previous reset
@@ -251,7 +257,8 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
         const QModelIndex index = model_->index(row, 0, parent);
         if (!index.isValid()) continue;
         if (tree_->isExpanded(index)) {
-          expandedPaths_.insert(index.data(Qt::UserRole).toString());
+          // The Total and Not synced trees hold the same folder paths.
+          expandedPaths_.insert(index.data(Qt::UserRole + 21).toString());
         }
         walk(index);
       }
@@ -266,7 +273,8 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
   const Qt::SortOrder sortOrder = tree_->header()->sortIndicatorOrder();
   {
     core::ScopedPerf phase("ui.overviewBuild");
-    model_->build(store, false);
+    model_->build(store, syncMode_ ? model::OverviewModel::Sync
+                                   : model::OverviewModel::Visual);
   }
   if (sortSection >= 0) {
     core::ScopedPerf phase("ui.overviewSort");
@@ -282,7 +290,7 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
     firstBuild_ = false;
   } else {
     for (const QString& path : expandedPaths_) {
-      const QModelIndex index = model_->index_for_path(path.toStdString());
+      const QModelIndex index = model_->index_for_key(path);
       if (index.isValid()) tree_->setExpanded(index, true);
     }
   }
@@ -293,19 +301,35 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
 void OverviewPane::updateStats(const model::DataStore& store) {
   core::ScopedPerf perf("ui.overviewStats");
   int count = 0, creates = 0, updates = 0, metadata = 0, deletes = 0, kept = 0;
-  long long size = 0, deletedSize = 0;
-  for (int id : store.visible) {
-    if (id < 0 || id >= static_cast<int>(store.paths.size())) continue;
+  int notSynced = 0;
+  long long size = 0, deletedSize = 0, notSyncedSize = 0;
+  // The same objects the tree counts: shown rows (collapsed folders do not
+  // matter) in Visual mode, the plan's items in Sync mode.
+  const int rows = static_cast<int>(store.paths.size());
+  for (int id = 0; id < rows; ++id) {
     if (id < static_cast<int>(store.is_dir.size()) && store.is_dir[id]) continue;
+    if (store.paths[id] == model::DataStore::root_path()) continue;
     int action = id < static_cast<int>(store.actions.size())
                      ? store.actions[id] : model::NoChange;
-    if (id < static_cast<int>(store.decisions.size()) &&
-        store.decisions[id] == model::Exclude) {
-      continue;
+    const long long objectSize = store.object_size(id);
+    if (syncMode_) {
+      const int cls = store.sync_class(id);
+      if (cls == 2) {
+        ++notSynced;
+        notSyncedSize += objectSize;
+      }
+      if (cls != 1) continue;
+    } else {
+      if (id >= static_cast<int>(store.shown.size()) || !store.shown[id]) continue;
+      if (id < static_cast<int>(store.decisions.size()) &&
+          store.decisions[id] == model::Exclude) {
+        continue;
+      }
     }
     ++count;
-    if (id < store.sizes.size()) size += store.sizes[id];
-    if (id < store.decisions.size() && store.decisions[id] == model::DeleteRequest) {
+    if (id < static_cast<int>(store.sizes.size())) size += store.sizes[id];
+    if (id < static_cast<int>(store.decisions.size()) &&
+        store.decisions[id] == model::DeleteRequest) {
       action = model::Delete;
     }
     if (action == model::Create) ++creates;
@@ -313,14 +337,18 @@ void OverviewPane::updateStats(const model::DataStore& store) {
     else if (action == model::Metadata) ++metadata;
     else if (action == model::Delete) {
       ++deletes;
-      if (id < store.dest_sizes.size()) deletedSize += store.dest_sizes[id];
+      if (id < static_cast<int>(store.dest_sizes.size())) deletedSize += store.dest_sizes[id];
     } else if (action == model::DestOnly) ++kept;
   }
   const auto formatSize = [](long long bytes) {
     return model::qpy_format_size(bytes);
   };
   stats_->setEntries({
-      {QStringLiteral("%1 item(s), %2").arg(count).arg(formatSize(size)),
+      {QStringLiteral("%1 item(s), %2").arg(count).arg(formatSize(size)) +
+           (syncMode_ ? QStringLiteral("; not synced %1, %2")
+                            .arg(notSynced)
+                            .arg(formatSize(notSyncedSize))
+                      : QString()),
        QStringLiteral("#9CA3AF")},
       {QString::number(creates), QStringLiteral("#208020")},
       {QString::number(updates), QStringLiteral("#eab308")},
@@ -329,6 +357,7 @@ void OverviewPane::updateStats(const model::DataStore& store) {
        QStringLiteral("#ef4444")},
       {QString::number(kept), QStringLiteral("#a05020")},
   });
+
 }
 
 void OverviewPane::refreshStats(const model::DataStore& store) {

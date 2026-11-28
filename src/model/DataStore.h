@@ -125,6 +125,9 @@ struct DataStore {
   // Stable decision key: row positions are volatile after sort/filter.
   std::vector<std::pair<int, int>> decision_log;
   std::vector<int> visible;
+  // Rows that pass the view filters, whether or not a collapsed folder hides
+  // them: what the overview's Visual mode counts.
+  std::vector<char> shown;
   std::vector<int> row_of_id;
   bool show_excluded = false;
   bool show_unchanged = false;
@@ -811,8 +814,41 @@ struct DataStore {
     return cached_tree_order_;
   }
 
+  // The overview's Sync mode: 1 when the plan synchronizes the item, 2 when
+  // it is a change the plan leaves out (excluded, or a destination-only item
+  // that is kept), 0 when it is no item or nothing to synchronize. Mirrors
+  // core::buildExecutionPlan's included rule.
+  int sync_class(int i) const {
+    if (i < 0 || i >= static_cast<int>(paths.size())) return 0;
+    if (paths[i] == root_path() || paths[i].empty()) return 0;
+    if (i < static_cast<int>(is_dir.size()) && is_dir[i] &&
+        i < static_cast<int>(synthetic.size()) && synthetic[i]) {
+      return 0;
+    }
+    const int decision = i < static_cast<int>(decisions.size()) ? decisions[i] : Inherit;
+    const int action = i < static_cast<int>(actions.size()) ? actions[i] : NoChange;
+    if (decision == DeleteRequest) return 1;
+    if (action == NoChange) return 0;
+    if (decision == Exclude) return 2;
+    if (decision == Include) return 1;
+    return action == DestOnly ? 2 : 1;
+  }
+
+  // The source size, or for a deletion (which has none) what the
+  // destination listing reported, so excluded and deleted weight shows.
+  long long object_size(int i) const {
+    long long size = i < static_cast<int>(sizes.size()) ? sizes[i] : 0;
+    if (size == 0 && i < static_cast<int>(actions.size()) &&
+        (actions[i] == Delete || actions[i] == DestOnly) &&
+        i < static_cast<int>(dest_sizes.size())) {
+      size = dest_sizes[i];
+    }
+    return size;
+  }
+
   void rebuild_visible() {
     visible.clear();
+    shown.assign(paths.size(), 0);
     row_of_id.assign(paths.size(), -1);
     faded.assign(paths.size(), 0);
     const std::vector<int>& order = tree_order();
@@ -909,6 +945,7 @@ struct DataStore {
       }
       for (int i : order) {
         if (i != root_id && (!keep[i] || conflict_hidden(i))) continue;
+        shown[i] = 1;
         if (is_folded(i)) continue;
         visible.push_back(i);
       }
@@ -925,6 +962,7 @@ struct DataStore {
     // Tree-order walk: apply path, filter and fold checks to every row.
     for (int i : order) {
       if (i == root_id) {
+        shown[i] = 1;
         visible.push_back(i);
         continue;
       }
@@ -948,6 +986,7 @@ struct DataStore {
         path_ok = true;
       }
       if (!path_ok) continue;
+      shown[i] = 1;
       if (is_folded(i)) continue;
       visible.push_back(i);
     }
@@ -994,6 +1033,7 @@ struct DataStore {
     if (now_hidden) {
       if (row < 0) return false;
       visible.erase(visible.begin() + row);
+      if (path_id < static_cast<int>(shown.size())) shown[path_id] = 0;
     } else {
       // `visible` is in tree order, not lexicographic order; inserting by
       // path made restored rows appear at a random place. Rebuild instead.
@@ -1481,47 +1521,63 @@ class OverviewModel : public QAbstractItemModel {
     for (OverviewNode* node : nodes_) delete node;
   }
 
-  void build(const DataStore& store, bool visible_only = false) {
+  // Visual counts what the comparison shows (filters, Show excluded, Show
+  // unchanged; collapsed folders do not matter). Sync counts what the plan
+  // synchronizes and lists what it leaves out under "Not synced".
+  enum Mode { Visual = 0, Sync = 1 };
+
+  void build(const DataStore& store, int mode = Visual) {
     beginResetModel();
     for (OverviewNode* node : nodes_) delete node;
     nodes_.clear();
     root_ = new OverviewNode{"", "", 0, 0, 0, 0, nullptr, {}};
     nodes_.push_back(root_);
-    auto* total = new OverviewNode{"Total", "", 0, 0, 0, 0, root_, {}};
-    root_->children.push_back(total);
-    nodes_.push_back(total);
-    total_ = total;
+    total_ = new OverviewNode{"Total", "", 0, 0, 0, 0, root_, {}};
+    root_->children.push_back(total_);
+    nodes_.push_back(total_);
+    not_synced_ = nullptr;
+    if (mode == Sync) {
+      not_synced_ = new OverviewNode{"Not synced", "", 0, 0, 0, 0, root_, {}};
+      root_->children.push_back(not_synced_);
+      nodes_.push_back(not_synced_);
+    }
+    mode_ = mode;
 
-    // Build the same hierarchy as the Python overview: folders nested by
-    // path, with a "Files" child holding the direct files of each folder.
-    // Create one node per directory, indexed by its stable path id. The
-    // parent chain already lives in DataStore, so the per-item pass needs
-    // neither path parsing nor string hashing; that pass used to dominate
-    // filter changes on deep trees.
+    // One node per folder that holds a counted object, in the tree the
+    // object belongs to (Sync mode: synchronized or not). The parent chain
+    // already lives in DataStore, so no path parsing or hashing is needed.
+    {
+      core::ScopedPerf perf("overview.build.classify");
+      classify(store, classes_, needed_);
+    }
     node_by_id_.assign(store.paths.size(), nullptr);
-    for (int i = 0; i < static_cast<int>(store.paths.size()); ++i) {
-      if (i >= static_cast<int>(store.is_dir.size()) || !store.is_dir[i]) continue;
-      const std::string& path = store.paths[i];
-      if (path == DataStore::root_path() || path.empty()) continue;
-      const std::string& name = i < static_cast<int>(store.names.size())
-                                    ? store.names[i] : path;
-      auto* node = new OverviewNode{name, path, 0, 0, 0, 0, nullptr, {}};
-      nodes_.push_back(node);
-      node_by_id_[i] = node;
-    }
-    for (int i = 0; i < static_cast<int>(node_by_id_.size()); ++i) {
-      OverviewNode* node = node_by_id_[i];
-      if (node == nullptr) continue;
-      const int parent = i < static_cast<int>(store.parents.size()) ? store.parents[i] : -1;
-      OverviewNode* parentNode = parent >= 0 &&
-                                         parent < static_cast<int>(node_by_id_.size())
-                                     ? node_by_id_[parent] : nullptr;
-      node->parent = parentNode != nullptr ? parentNode : total;
-      node->parent->children.push_back(node);
-    }
+    ns_by_id_.assign(not_synced_ != nullptr ? store.paths.size() : 0, nullptr);
+    const auto make_nodes = [&](std::vector<OverviewNode*>& by_id, char bit,
+                                OverviewNode* top) {
+      for (int i = 0; i < static_cast<int>(store.paths.size()); ++i) {
+        if (!(needed_[i] & bit)) continue;
+        const std::string& path = store.paths[i];
+        const std::string& name = i < static_cast<int>(store.names.size())
+                                      ? store.names[i] : path;
+        auto* node = new OverviewNode{name, path, 0, 0, 0, 0, nullptr, {}};
+        nodes_.push_back(node);
+        by_id[i] = node;
+      }
+      for (int i = 0; i < static_cast<int>(by_id.size()); ++i) {
+        OverviewNode* node = by_id[i];
+        if (node == nullptr) continue;
+        const int parent = i < static_cast<int>(store.parents.size()) ? store.parents[i] : -1;
+        OverviewNode* parentNode = parent >= 0 && parent < static_cast<int>(by_id.size())
+                                       ? by_id[parent] : nullptr;
+        node->parent = parentNode != nullptr ? parentNode : top;
+        node->parent->children.push_back(node);
+      }
+    };
+    make_nodes(node_by_id_, 1, total_);
+    if (not_synced_ != nullptr) make_nodes(ns_by_id_, 2, not_synced_);
     {
       core::ScopedPerf perf("overview.build.nodes");
-      count_objects(store, visible_only);
+      count_objects(store);
     }
     const std::size_t folders = nodes_.size();
     for (std::size_t index = 0; index < folders; ++index) {
@@ -1537,36 +1593,42 @@ class OverviewModel : public QAbstractItemModel {
     }
     {
       core::ScopedPerf perf("overview.build.sort");
-      sort_by_size(root_);
+      sort_top_level();
     }
     {
       core::ScopedPerf perf("overview.build.totals");
       compute_totals(root_);
     }
-    // The Total row carries the aggregate of the whole comparison.
-    total->total_count = root_->total_count;
-    total->total_size = root_->total_size;
-    grand_total_ = root_->total_count > 0 ? root_->total_count : 1;
+    grand_total_ = total_->total_count > 0 ? total_->total_count : 1;
     built_generation_ = store.structure_generation;
-    built_visible_only_ = visible_only;
     built_ = true;
     endResetModel();
   }
 
+  [[nodiscard]] int mode() const { return mode_; }
+
   // Recounts the folders' direct objects after a decision or filter change
-  // without rebuilding the tree. A decision never changes the folders, so
-  // the nodes, their expansion state and the selection survive; only the
-  // counts, totals and sibling order are updated (a layout change, not a
-  // reset). Returns false, changing nothing, when the store was reloaded
-  // or a folder gains or loses its "Files" row; the caller then rebuilds.
+  // without rebuilding the tree, when the same folders and "Files" rows
+  // are needed: the nodes, their expansion state and the selection survive;
+  // only the counts, totals and sibling order are updated (a layout change,
+  // not a reset). Returns false, changing nothing, when the store was
+  // reloaded or the set of folders changed; the caller then rebuilds.
   bool update_counts(const DataStore& store) {
     if (!built_ || built_generation_ != store.structure_generation ||
         node_by_id_.size() != store.paths.size()) {
       return false;
     }
-    count_objects(store, built_visible_only_);
+    std::vector<char> classes;
+    std::vector<char> needed;
+    classify(store, classes, needed);
+    if (needed != needed_) return false;
+    classes_.swap(classes);
+    count_objects(store);
     for (OverviewNode* folder : nodes_) {
-      if ((folder->pending_count > 0) != (folder->files != nullptr)) return false;
+      if ((folder->pending_count > 0) != (folder->files != nullptr)) {
+        classes_.swap(classes);
+        return false;
+      }
     }
     relayout([&]() {
       for (OverviewNode* folder : nodes_) {
@@ -1574,11 +1636,9 @@ class OverviewModel : public QAbstractItemModel {
         folder->files->count = folder->pending_count;
         folder->files->size = folder->pending_size;
       }
-      sort_by_size(root_);
+      sort_top_level();
       compute_totals(root_);
-      total_->total_count = root_->total_count;
-      total_->total_size = root_->total_size;
-      grand_total_ = root_->total_count > 0 ? root_->total_count : 1;
+      grand_total_ = total_->total_count > 0 ? total_->total_count : 1;
     });
     return true;
   }
@@ -1622,24 +1682,42 @@ class OverviewModel : public QAbstractItemModel {
     });
   }
 
+  // The folder's row in the Total tree (Not synced holds the same paths).
   QModelIndex index_for_path(const std::string& path) const {
     for (OverviewNode* node : nodes_) {
-      if (node->path != path || node == root_) continue;
-      OverviewNode* parent = node->parent;
-      if (parent == nullptr) return {};
-      // Find this node's row among its parent's children.
-      int row = 0;
-      for (OverviewNode* child : parent->children) {
-        if (child == node) {
-          QModelIndex parent_index = parent == root_
-                                         ? QModelIndex()
-                                         : index_for_path(parent->path);
-          return index(row, 0, parent_index);
-        }
-        ++row;
-      }
+      if (node == root_ || node->path != path || in_not_synced(node)) continue;
+      return index_for_node(node);
     }
     return {};
+  }
+
+  QModelIndex index_for_node(OverviewNode* node) const {
+    if (node == nullptr || node == root_ || node->parent == nullptr) return {};
+    return createIndex(row_of(node), 0, node);
+  }
+
+  // A key that tells the two trees apart, for remembering expanded rows.
+  QString key_of(const OverviewNode* node) const {
+    if (node == total_) return QStringLiteral("@total");
+    if (node == not_synced_) return QStringLiteral("@not-synced");
+    const QString path = QString::fromStdString(node->path);
+    if (path.isEmpty()) return {};
+    return in_not_synced(node) ? QStringLiteral("@not-synced/") + path : path;
+  }
+
+  QModelIndex index_for_key(const QString& key) const {
+    for (OverviewNode* node : nodes_) {
+      if (node != root_ && key_of(node) == key) return index_for_node(node);
+    }
+    return {};
+  }
+
+  bool in_not_synced(const OverviewNode* node) const {
+    if (not_synced_ == nullptr) return false;
+    for (const OverviewNode* at = node; at != nullptr; at = at->parent) {
+      if (at == not_synced_) return true;
+    }
+    return false;
   }
 
   int rowCount(const QModelIndex& parent = QModelIndex()) const override {
@@ -1678,6 +1756,7 @@ class OverviewModel : public QAbstractItemModel {
   QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override {
     if (!index.isValid()) return {};
     OverviewNode* item = node(index);
+    if (role == Qt::UserRole + 21) return key_of(item);
     if (role == Qt::UserRole) return QString::fromStdString(item->path);
     if (role == Qt::UserRole + 20) {
       // Share of this node among its siblings, by size (like the Python view).
@@ -1718,34 +1797,68 @@ class OverviewModel : public QAbstractItemModel {
 
  private:
   // Accumulates every counted object into its folder's pending totals.
-  void count_objects(const DataStore& store, bool visible_only) {
+  // Which tree each object counts in (0 none, 1 Total, 2 Not synced) and
+  // which folders each tree needs (bit 1 Total, bit 2 Not synced).
+  void classify(const DataStore& store, std::vector<char>& classes,
+                std::vector<char>& needed) const {
+    const int n = static_cast<int>(store.paths.size());
+    classes.assign(n, 0);
+    needed.assign(n, 0);
+    for (int i = 0; i < n; ++i) {
+      int cls = 0;
+      if (mode_ == Sync) {
+        cls = store.sync_class(i);
+      } else if (i < static_cast<int>(store.shown.size()) && store.shown[i] &&
+                 store.paths[i] != DataStore::root_path() && !store.paths[i].empty()) {
+        const bool directory = i < static_cast<int>(store.is_dir.size()) && store.is_dir[i];
+        const bool synthetic =
+            directory && i < static_cast<int>(store.synthetic.size()) && store.synthetic[i];
+        const bool faded = i < static_cast<int>(store.faded.size()) && store.faded[i];
+        if (!synthetic && !faded) cls = 1;
+      }
+      classes[i] = static_cast<char>(cls);
+      if (cls == 0) continue;
+      const char bit = static_cast<char>(cls == 1 ? 1 : 2);
+      int parent = i < static_cast<int>(store.parents.size()) ? store.parents[i] : -1;
+      while (parent >= 0 && !(needed[parent] & bit)) {
+        if (store.paths[parent] != DataStore::root_path() && !store.paths[parent].empty()) {
+          needed[parent] |= bit;
+        }
+        parent = parent < static_cast<int>(store.parents.size()) ? store.parents[parent] : -1;
+      }
+    }
+  }
+
+  // Accumulates every counted object into its folder's pending totals.
+  void count_objects(const DataStore& store) {
     for (OverviewNode* node : nodes_) {
       node->pending_count = 0;
       node->pending_size = 0;
     }
-    auto consider = [&](int i) {
-      if (i < 0 || i >= static_cast<int>(store.paths.size())) return;
-      const std::string& path = store.paths[i];
-      if (path == DataStore::root_path() || path.empty()) return;
-      if (!store.counts_as_item(i)) return;
+    for (int i = 0; i < static_cast<int>(classes_.size()); ++i) {
+      const int cls = classes_[i];
+      if (cls == 0) continue;
       const bool dir_row = i < static_cast<int>(store.is_dir.size()) && store.is_dir[i];
       const int parent = i < static_cast<int>(store.parents.size()) ? store.parents[i] : -1;
-      OverviewNode* folder = parent >= 0 &&
-                                     parent < static_cast<int>(node_by_id_.size())
-                                 ? node_by_id_[parent] : nullptr;
-      if (folder == nullptr) folder = total_;
+      const std::vector<OverviewNode*>& by_id = cls == 1 ? node_by_id_ : ns_by_id_;
+      OverviewNode* folder = parent >= 0 && parent < static_cast<int>(by_id.size())
+                                 ? by_id[parent] : nullptr;
+      if (folder == nullptr) folder = cls == 1 ? total_ : not_synced_;
+      if (folder == nullptr) continue;
       // A reported directory is one of its parent's objects; its own node
       // holds its contents.
       ++folder->pending_count;
-      if (!dir_row) {
-        folder->pending_size += i < static_cast<int>(store.sizes.size()) ? store.sizes[i] : 0;
-      }
-    };
-    if (visible_only) {
-      for (int id : store.visible) consider(id);
-    } else {
-      for (int i = 0; i < static_cast<int>(store.paths.size()); ++i) consider(i);
+      if (!dir_row) folder->pending_size += store.object_size(i);
     }
+  }
+
+  // Siblings by size, with Total first and Not synced second.
+  void sort_top_level() {
+    sort_by_size(root_);
+    std::stable_sort(root_->children.begin(), root_->children.end(),
+                     [this](const OverviewNode* a, const OverviewNode* b) {
+                       return a == total_ && b != total_;
+                     });
   }
 
   // Default order: siblings by their own size, then by name.
@@ -1808,9 +1921,13 @@ class OverviewModel : public QAbstractItemModel {
   std::vector<OverviewNode*> nodes_;
   OverviewNode* root_ = nullptr;
   OverviewNode* total_ = nullptr;
+  OverviewNode* not_synced_ = nullptr;
   std::vector<OverviewNode*> node_by_id_;
+  std::vector<OverviewNode*> ns_by_id_;
+  std::vector<char> classes_;
+  std::vector<char> needed_;
+  int mode_ = Visual;
   std::uint64_t built_generation_ = 0;
-  bool built_visible_only_ = false;
   bool built_ = false;
   long long grand_total_ = 1;
 };

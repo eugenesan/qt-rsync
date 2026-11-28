@@ -1543,6 +1543,16 @@ MainWindow::MainWindow(QWidget* parent)
     queueSetting(QStringLiteral("comparison/filter-directories"),
                  d_->filterBar->filterDirectories());
   });
+  {
+    core::storage::Settings settings;
+    d_->filterBar->setOverviewSync(
+        settings.value(QStringLiteral("overview/sync-mode"), false).toBool());
+    d_->overview->setSyncMode(d_->comparison->store(), d_->filterBar->overviewSync());
+  }
+  connect(d_->filterBar, &ActionFilterBar::overviewSyncToggled, this, [this](bool sync) {
+    queueSetting(QStringLiteral("overview/sync-mode"), sync);
+    d_->overview->setSyncMode(d_->comparison->store(), sync);
+  });
   d_->externalTools = core::loadExternalTools();
   d_->comparison->setExternalTools(d_->externalTools);
   applyActionColours();

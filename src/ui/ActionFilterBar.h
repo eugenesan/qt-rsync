@@ -29,6 +29,8 @@ class ActionFilterBar : public QWidget {
   bool showUnchanged() const;
   void setFilterDirectories(bool enabled);
   void setUndoEnabled(bool enabled);
+  [[nodiscard]] bool overviewSync() const;
+  void setOverviewSync(bool sync);
 
   bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -37,6 +39,7 @@ class ActionFilterBar : public QWidget {
   void resetExclusionsRequested();
   void undoRequested();
   void unchangedToggled(bool enabled);
+  void overviewSyncToggled(bool sync);
 
  public slots:
   void resetDefaults();
@@ -50,6 +53,7 @@ class ActionFilterBar : public QWidget {
 
   QCheckBox* excluded_ = nullptr;
   QCheckBox* directories_ = nullptr;
+  QCheckBox* syncView_ = nullptr;
   QVector<QCheckBox*> actions_;
   QCheckBox* unchanged_ = nullptr;
   QCheckBox* conflicts_ = nullptr;

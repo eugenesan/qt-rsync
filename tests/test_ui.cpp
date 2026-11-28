@@ -273,6 +273,7 @@ class UiTest : public QObject {
   void revertedOptionsMakeTheComparisonCurrent();
   void comparisonHasTheFocusAfterCompare();
   void preservedDecisionsKeepTheirUndoSteps();
+  void overviewVisualAndSyncModes();
 };
 
 void UiTest::initTestCase() {
@@ -1792,7 +1793,7 @@ void UiTest::overviewCountsReportedDirectoriesOnly() {
   QCOMPARE(store.dir_items.at(root), 5LL);
 
   model::OverviewModel overview;
-  overview.build(store, true);
+  overview.build(store, model::OverviewModel::Visual);
   const QModelIndex total = overview.index(0, 0);
   QVERIFY(total.isValid());
   QCOMPARE(overview.data(total.siblingAtColumn(2)).toLongLong(),
@@ -4612,6 +4613,86 @@ void UiTest::preservedDecisionsKeepTheirUndoSteps() {
   // Without Preserve the comparison starts fresh, history included.
   view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}), false);
   QVERIFY(!view.undoDecision());
+}
+
+void UiTest::overviewVisualAndSyncModes() {
+  // Visual counts what the comparison shows; Sync counts what the plan
+  // synchronizes and lists what it leaves out under "Not synced".
+  ui::ComparisonView view;
+  ui::ActionFilterBar bar;
+  view.setFilterBar(&bar);
+  QVector<core::Change> changes = fileChanges(
+      {QStringLiteral("a/x.txt"), QStringLiteral("a/y.txt"), QStringLiteral("b/z.txt"),
+       QStringLiteral("gone.txt")});
+  changes[0].size = 100;
+  changes[1].action = core::Action::UpdateContent;
+  changes[1].size = 20;
+  changes[2].size = 3;
+  changes[3].action = core::Action::DestinationOnly;  // kept in Update mode
+  changes[3].size.reset();
+  view.setChanges(changes);
+  QHash<QString, QPair<qlonglong, QString>> metadata;
+  metadata.insert(QStringLiteral("gone.txt"), {7000, QStringLiteral("t")});
+  view.applyDestinationMetadata(metadata);
+  auto& store = view.store();
+  model::OverviewModel overview;
+  const auto row = [&overview](const QString& name) {
+    for (int r = 0; r < overview.rowCount(); ++r) {
+      const QModelIndex index = overview.index(r, 0);
+      if (overview.data(index).toString() == name) {
+        return QPair<qlonglong, QString>(overview.data(index.siblingAtColumn(2)).toLongLong(),
+                                         overview.data(index.siblingAtColumn(3)).toString());
+      }
+    }
+    return QPair<qlonglong, QString>(-1, QString());
+  };
+  // Visual, all filters on: every change shown, destination-only included.
+  overview.build(store, model::OverviewModel::Visual);
+  QCOMPARE(row(QStringLiteral("Total")).first, 4LL);
+  QCOMPARE(row(QStringLiteral("Not synced")).first, -1LL);
+  // Hiding new items hides them from the overview too.
+  QCheckBox* createBox = bar.findChild<QCheckBox*>(QStringLiteral("create-checkbox"));
+  QVERIFY(createBox != nullptr);
+  createBox->setChecked(false);
+  overview.build(store, model::OverviewModel::Visual);
+  QCOMPARE(row(QStringLiteral("Total")).first, 2LL);  // a/y.txt and gone.txt
+  // Collapsing a folder does not change the counts.
+  view.foldAll(true);
+  overview.build(store, model::OverviewModel::Visual);
+  QCOMPARE(row(QStringLiteral("Total")).first, 2LL);
+  view.foldAll(false);
+  createBox->setChecked(true);
+
+  // Sync: the plan's items whatever the filters show; an excluded file and
+  // the kept destination-only item are Not synced, with their sizes.
+  view.applyDecision(QStringLiteral("a/x.txt"), static_cast<int>(core::Decision::Exclude));
+  createBox->setChecked(false);
+  overview.build(store, model::OverviewModel::Sync);
+  QCOMPARE(row(QStringLiteral("Total")), (QPair<qlonglong, QString>(2LL, QStringLiteral("23 B"))));
+  QCOMPARE(row(QStringLiteral("Not synced")).first, 2LL);
+  QCOMPARE(row(QStringLiteral("Not synced")).second, QStringLiteral("6.9 KiB"));
+  // A change that keeps the same folders is recounted in place (gone.txt
+  // stays Not synced at the top level, so no folder appears or goes).
+  view.applyDecision(QStringLiteral("b/z.txt"), static_cast<int>(core::Decision::Exclude));
+  QVERIFY(!overview.update_counts(store));  // b now needed under Not synced
+  overview.build(store, model::OverviewModel::Sync);
+  view.applyDecision(QStringLiteral("b/z.txt"), static_cast<int>(core::Decision::Inherit));
+  view.applyDecision(QStringLiteral("a/y.txt"), static_cast<int>(core::Decision::Exclude));
+  // Including the excluded item moves it back.
+  view.applyDecision(QStringLiteral("a/y.txt"), static_cast<int>(core::Decision::Inherit));
+  view.applyDecision(QStringLiteral("a/x.txt"), static_cast<int>(core::Decision::Inherit));
+  if (!overview.update_counts(store)) overview.build(store, model::OverviewModel::Sync);
+  QCOMPARE(row(QStringLiteral("Total")).first, 3LL);
+  QCOMPARE(row(QStringLiteral("Not synced")).first, 1LL);
+  // A folder holding only Not synced items is not listed under Total.
+  const QModelIndex total = overview.index(0, 0);
+  QCOMPARE(overview.data(total).toString(), QStringLiteral("Total"));
+  QStringList folders;
+  for (int r = 0; r < overview.rowCount(total); ++r) {
+    folders << overview.data(overview.index(r, 0, total)).toString();
+  }
+  folders.sort();
+  QCOMPARE(folders, (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
 }
 
 QTEST_MAIN(UiTest)

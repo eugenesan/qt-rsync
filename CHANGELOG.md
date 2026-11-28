@@ -180,6 +180,13 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   steps across a re-compare; decisions the re-compare dropped are removed from
   every step, so undo cannot bring them back. Without Preserve the history
   starts fresh.
+- The overview has two modes, switched by the Sync view checkbox right of
+  Apply filters to directories and remembered: Visual (default) counts what
+  the comparison shows (collapsed folders do not change the totals; folders
+  with nothing shown are not listed); Sync counts what Synchronize will do,
+  whatever the filters show, and lists excluded items and kept destination-
+  only items under Not synced with their sizes (deletions weigh their
+  destination size).
 
 ## 0.2.1 — 2026-11-27
 

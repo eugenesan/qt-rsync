@@ -24,6 +24,10 @@ class OverviewPane : public QWidget {
   // or lost its "Files" row.
   void rebuildForDecision(const model::DataStore& store);
   void setActionColours(const QVector<QString>& colours);
+  // Visual (default): what the comparison shows. Sync: what the plan
+  // synchronizes, with what it leaves out under "Not synced".
+  void setSyncMode(const model::DataStore& store, bool sync);
+  [[nodiscard]] bool syncMode() const { return syncMode_; }
 
  signals:
   void folderActivated(const QString& path);
@@ -42,6 +46,7 @@ class OverviewPane : public QWidget {
   StatsBar* stats_;
   QSet<QString> expandedPaths_;
   bool firstBuild_ = true;
+  bool syncMode_ = false;
 };
 
 }  // namespace qt_rsync::ui
