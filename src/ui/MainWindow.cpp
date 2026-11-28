@@ -47,6 +47,10 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTemporaryFile>
+
+#include <functional>
+#include <map>
+#include <memory>
 #include <QTimer>
 #include <QComboBox>
 #include <QToolButton>
@@ -204,6 +208,55 @@ void setProcessEnvironment(const core::ProcessSpec& spec, QProcess* process) {
 
 }  // namespace
 
+// rsync writes its stdout to a temporary file instead of a pipe. A pipe
+// holds about 64 KB and QProcess drains it only from the GUI thread's event
+// loop, so whenever the GUI thread was busy (painting, model work, a slow
+// machine) rsync blocked on its next write: with the GUI busy half of the
+// time a 40 MB dry run took 29 s instead of 0.6 s to drain. A file never
+// blocks; the GUI reads what rsync wrote so far on a short timer.
+class OutputSpool {
+ public:
+  // Before QProcess::start(): redirect stdout to a fresh spool file.
+  bool attach(QProcess* process) {
+    detach();
+    file_ = std::make_unique<QTemporaryFile>(
+        QDir::tempPath() + QStringLiteral("/qt-rsync-output-XXXXXX"));
+    if (!file_->open()) {
+      file_.reset();
+      process->setStandardOutputFile(QString());
+      return false;
+    }
+    file_->close();  // keep the name; rsync and the reader open it themselves
+    process->setStandardOutputFile(file_->fileName(), QIODevice::Truncate);
+    reader_.setFileName(file_->fileName());
+    return true;
+  }
+  bool active() const { return file_ != nullptr; }
+  // What rsync wrote since the previous call.
+  QByteArray takeNew() {
+    if (!file_) return {};
+    if (!reader_.isOpen() && !reader_.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
+      return {};
+    }
+    QByteArray bytes;
+    char buffer[1 << 16];
+    for (;;) {
+      const qint64 count = reader_.read(buffer, sizeof buffer);
+      if (count <= 0) break;
+      bytes.append(buffer, count);
+    }
+    return bytes;
+  }
+  void detach() {
+    reader_.close();
+    file_.reset();  // removes the spool file
+  }
+
+ private:
+  std::unique_ptr<QTemporaryFile> file_;
+  QFile reader_;
+};
+
 class MainWindow::Private {
  public:
   QLineEdit* source = nullptr;
@@ -334,6 +387,11 @@ class MainWindow::Private {
   // the status bar.
   QHash<QProcess*, QByteArray> listingBytes;
   QHash<QProcess*, qint64> listingLines;
+  // Spooled stdout per rsync process, polled by spoolTimer, and the
+  // handler that consumes new output for each.
+  std::map<QProcess*, OutputSpool> spools;
+  QHash<QProcess*, std::function<void()>> stdoutHandlers;
+  QTimer* spoolTimer = nullptr;
   QElapsedTimer listingProgressClock;
   qint64 verifyItemsFound = 0;
 };
@@ -1214,10 +1272,9 @@ MainWindow::MainWindow(QWidget* parent)
           &MainWindow::onDestinationInventoryFinished);
   // Listings stream into a buffer with a live object count in the status
   // bar; raw lines go to the rsync log like every other rsync run.
-  connect(d_->destinationInventoryProcess, &QProcess::readyReadStandardOutput, this,
-          [this]() {
+  d_->stdoutHandlers.insert(d_->destinationInventoryProcess, [this]() {
             QProcess* process = d_->destinationInventoryProcess;
-            const QByteArray chunk = process->readAllStandardOutput();
+            const QByteArray chunk = readStdout(process);
             recordRsyncOutput(process, chunk);
             reportListingProgress(
                 process, chunk,
@@ -1225,9 +1282,9 @@ MainWindow::MainWindow(QWidget* parent)
                     ? QStringLiteral("Gathering unchanged items (Destination): %1 objects...")
                     : QStringLiteral("Gathering destination metadata: %1 objects..."));
           });
-  connect(d_->inventoryProcess, &QProcess::readyReadStandardOutput, this, [this]() {
+  d_->stdoutHandlers.insert(d_->inventoryProcess, [this]() {
     QProcess* process = d_->inventoryProcess;
-    const QByteArray chunk = process->readAllStandardOutput();
+    const QByteArray chunk = readStdout(process);
     recordRsyncOutput(process, chunk);
     reportListingProgress(process, chunk,
                           QStringLiteral("Gathering unchanged items (Source): %1 objects..."));
@@ -1246,8 +1303,8 @@ MainWindow::MainWindow(QWidget* parent)
           });
 
   // Compare stdout: count itemized records here; parse them in onCompareFinished().
-  connect(d_->compareProcess, &QProcess::readyReadStandardOutput, this, [this]() {
-    const QByteArray chunk = d_->compareProcess->readAllStandardOutput();
+  d_->stdoutHandlers.insert(d_->compareProcess, [this]() {
+    const QByteArray chunk = readStdout(d_->compareProcess);
     if (chunk.isEmpty()) return;
     d_->compareBytes += chunk;
     recordRsyncOutput(d_->compareProcess, chunk);
@@ -1283,7 +1340,7 @@ MainWindow::MainWindow(QWidget* parent)
   // same stream. Keep every line for the verification diff, but only progress
   // (as a bar/label) and the summary reach the journal.
   const auto readOperationOutput = [this](QProcess* process) {
-    const QByteArray outputBytes = process->readAllStandardOutput();
+    const QByteArray outputBytes = readStdout(process);
     const QByteArray errorBytes = process->readAllStandardError();
     d_->operationStdout += outputBytes;
     recordRsyncOutput(process, outputBytes);
@@ -1333,10 +1390,26 @@ MainWindow::MainWindow(QWidget* parent)
       if (core::isRsyncSummaryLine(clean)) appendJournalLine(clean);
     }
   };
-  connect(d_->operationProcess, &QProcess::readyReadStandardOutput, this,
-          [this, readOperationOutput]() {
-            readOperationOutput(d_->operationProcess);
-          });
+  d_->stdoutHandlers.insert(d_->operationProcess, [this, readOperationOutput]() {
+    readOperationOutput(d_->operationProcess);
+  });
+  // stdout arrives through the spool timer (or the pipe when a spool file
+  // could not be created); stderr stays a pipe.
+  for (auto it = d_->stdoutHandlers.cbegin(); it != d_->stdoutHandlers.cend(); ++it) {
+    connect(it.key(), &QProcess::readyReadStandardOutput, this, it.value());
+  }
+  d_->spoolTimer = new QTimer(this);
+  d_->spoolTimer->setInterval(100);
+  connect(d_->spoolTimer, &QTimer::timeout, this, [this]() {
+    bool running = false;
+    for (auto& [process, spool] : d_->spools) {
+      if (!spool.active()) continue;
+      if (process->state() != QProcess::NotRunning) running = true;
+      const auto handler = d_->stdoutHandlers.constFind(process);
+      if (handler != d_->stdoutHandlers.cend()) (*handler)();
+    }
+    if (!running) d_->spoolTimer->stop();
+  });
   connect(d_->operationProcess, &QProcess::readyReadStandardError, this,
           [this, readOperationOutput]() {
             readOperationOutput(d_->operationProcess);
@@ -1793,7 +1866,7 @@ void MainWindow::startCompare() {
   d_->progress->show();
   setProgressStatus(QStringLiteral("Comparing... 0 item(s) found"));
   d_->pauseButton->setChecked(false);
-  d_->compareProcess->start(spec.program, spec.arguments);
+  startRsyncProcess(d_->compareProcess, spec);
 }
 
 void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
@@ -1801,12 +1874,14 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   setOperationControls(false);
   if (d_->cancelled) {
     d_->cancelled = false;
+    d_->spools[d_->compareProcess].detach();
     endRsyncRun(d_->compareProcess);
     setStatus(QStringLiteral("Comparison cancelled"));
     return;
   }
   QByteArray output = std::move(d_->compareBytes);
-  const QByteArray tail = d_->compareProcess->readAllStandardOutput();
+  const QByteArray tail = readStdout(d_->compareProcess);
+  d_->spools[d_->compareProcess].detach();
   output.append(tail);
   recordRsyncOutput(d_->compareProcess, tail);
   const QByteArray errorBytes = d_->compareProcess->readAllStandardError();
@@ -1968,7 +2043,7 @@ void MainWindow::startDestinationInventory() {
   beginRsyncRun(d_->destinationInventoryProcess, QStringLiteral("destination listing"),
                 spec);
   setProcessEnvironment(spec, d_->destinationInventoryProcess);
-  d_->destinationInventoryProcess->start(spec.program, spec.arguments);
+  startRsyncProcess(d_->destinationInventoryProcess, spec);
 }
 
 void MainWindow::startInventory() {
@@ -1984,7 +2059,7 @@ void MainWindow::startInventory() {
   setOperationControls(true);
   setProgressStatus(QStringLiteral("Gathering unchanged items (Source)..."));
   setProcessEnvironment(spec, d_->inventoryProcess);
-  d_->inventoryProcess->start(spec.program, spec.arguments);
+  startRsyncProcess(d_->inventoryProcess, spec);
 }
 
 void MainWindow::filterUnchangedAgainstDestination() {
@@ -2037,9 +2112,14 @@ void MainWindow::mergeInventoryChanges() {
 }
 
 QString MainWindow::takeListingText(QProcess* process) {
+  // Whatever the handler has not consumed yet goes through it first, so the
+  // listing buffer and the rsync log see every byte in order.
+  const auto handler = d_->stdoutHandlers.constFind(process);
+  if (handler != d_->stdoutHandlers.cend()) (*handler)();
   QByteArray bytes = d_->listingBytes.take(process);
   d_->listingLines.remove(process);
-  const QByteArray tail = process->readAllStandardOutput();
+  const QByteArray tail = readStdout(process);
+  d_->spools[process].detach();
   recordRsyncOutput(process, tail);
   recordRsyncOutput(process, process->readAllStandardError());
   bytes += tail;
@@ -2054,6 +2134,7 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
     d_->cancelled = false;
     d_->listingBytes.remove(d_->inventoryProcess);
     d_->listingLines.remove(d_->inventoryProcess);
+    d_->spools[d_->inventoryProcess].detach();
     endRsyncRun(d_->inventoryProcess);
     d_->progress->hide();
     setOperationControls(false);
@@ -2086,7 +2167,7 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
                 spec);
   setProgressStatus(QStringLiteral("Gathering unchanged items (Destination)..."));
   setProcessEnvironment(spec, d_->destinationInventoryProcess);
-  d_->destinationInventoryProcess->start(spec.program, spec.arguments);
+  startRsyncProcess(d_->destinationInventoryProcess, spec);
   d_->progress->hide();
 }
 
@@ -2113,6 +2194,7 @@ void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
     d_->destinationInventoryForUnchanged = false;
     d_->listingBytes.remove(d_->destinationInventoryProcess);
     d_->listingLines.remove(d_->destinationInventoryProcess);
+    d_->spools[d_->destinationInventoryProcess].detach();
     endRsyncRun(d_->destinationInventoryProcess);
     // A cancelled metadata listing still completes the comparison, without
     // destination sizes and dates; otherwise Compare stayed disabled.
@@ -2319,7 +2401,7 @@ void MainWindow::verifyPlan() {
   beginRsyncRun(d_->operationProcess, QStringLiteral("verification"), spec);
   setOperationControls(true);
   setProgressStatus(QStringLiteral("Verifying..."));
-  d_->operationProcess->start(spec.program, spec.arguments);
+  startRsyncProcess(d_->operationProcess, spec);
 }
 
 void MainWindow::synchronize() {
@@ -2361,7 +2443,7 @@ void MainWindow::synchronize() {
   d_->progress->show();
   d_->progress->setValue(0);
   setProgressStatus(QStringLiteral("Synchronizing..."));
-  d_->operationProcess->start(spec.program, spec.arguments);
+  startRsyncProcess(d_->operationProcess, spec);
 }
 
 void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) {
@@ -2372,13 +2454,28 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->syncing = false;
     d_->verifying = false;
     d_->progress->hide();
+    d_->spools[d_->operationProcess].detach();
     endRsyncRun(d_->operationProcess);
     setStatus(QStringLiteral("Operation cancelled"));
     return;
   }
   d_->progress->hide();
+  // Output still in the spool (or pipe) goes through the line handler first,
+  // so the closing summary lines reach the journal; then the last line
+  // without a newline.
   {
-    const QByteArray tail = d_->operationProcess->readAllStandardOutput();
+    const auto handler = d_->stdoutHandlers.constFind(d_->operationProcess);
+    if (handler != d_->stdoutHandlers.cend()) (*handler)();
+    const QString last = d_->operationLineBuffer.trimmed();
+    d_->operationLineBuffer.clear();
+    if (!last.isEmpty() && !core::looksLikeItemizedRecord(last) &&
+        !core::parseSyncProgress(last) && core::isRsyncSummaryLine(last)) {
+      appendJournalLine(last);
+    }
+  }
+  {
+    const QByteArray tail = readStdout(d_->operationProcess);
+    d_->spools[d_->operationProcess].detach();
     const QByteArray errorTail = d_->operationProcess->readAllStandardError();
     d_->operationStdout += tail;
     recordRsyncOutput(d_->operationProcess, tail);
@@ -2720,6 +2817,20 @@ void MainWindow::closeSessionLog() {
     d_->rsyncLogFile = nullptr;
   }
   d_->logPath.clear();
+}
+
+QByteArray MainWindow::readStdout(QProcess* process) {
+  const auto found = d_->spools.find(process);
+  if (found != d_->spools.end() && found->second.active()) {
+    return found->second.takeNew();
+  }
+  return process->readAllStandardOutput();
+}
+
+void MainWindow::startRsyncProcess(QProcess* process, const core::ProcessSpec& spec) {
+  // Falls back to the pipe when no spool file can be created.
+  if (d_->spools[process].attach(process)) d_->spoolTimer->start();
+  process->start(spec.program, spec.arguments);
 }
 
 void MainWindow::beginRsyncRun(QProcess* process, const QString& label,

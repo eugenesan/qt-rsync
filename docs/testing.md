@@ -65,7 +65,12 @@ cmake --build build
 QT_QPA_PLATFORM=offscreen ./build/tests/bench_large [items]   # default 500000
 QT_RSYNC_BENCH_PERF=1 ...        # also print the ScopedPerf phase timings
 QT_RSYNC_BENCH_CORE_ONLY=1 ...   # parse/reconcile/plan only, no window
+QT_RSYNC_BENCH_GUI_LOAD_MS=30 ...  # keep the GUI thread busy 30 ms of every 60 ms
 ```
+
+The GUI-load switch shows whether rsync waits on the window: the journal
+lines "rsync dry run finished in" and "rsync destination listing finished
+in" are printed after the compare.
 
 Use a Release build; compare numbers on the same machine only.
 

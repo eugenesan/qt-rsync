@@ -73,6 +73,10 @@ class MainWindow : public QMainWindow {
   // One rsync run: journals the command and a start line, sends raw output
   // to the rsync log (when "Log raw rsync output" is on) and journals the
   // elapsed time and record count when it ends.
+  // Starts an rsync process with its stdout spooled to a file (see
+  // OutputSpool in MainWindow.cpp) and reads what it wrote so far.
+  void startRsyncProcess(QProcess* process, const core::ProcessSpec& spec);
+  QByteArray readStdout(QProcess* process);
   void beginRsyncRun(QProcess* process, const QString& label,
                      const core::ProcessSpec& spec);
   void recordRsyncOutput(QProcess* process, const QByteArray& bytes);

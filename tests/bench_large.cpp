@@ -6,7 +6,9 @@
 //   QT_QPA_PLATFORM=offscreen ./build/tests/bench_large [items]
 // The default is about 530k items (37k folders, 8-way, 5 levels deep).
 // QT_RSYNC_BENCH_CORE_ONLY=1 stops after the core-only phases;
-// QT_RSYNC_BENCH_PERF=1 also prints the ScopedPerf phase timings.
+// QT_RSYNC_BENCH_PERF=1 also prints the ScopedPerf phase timings;
+// QT_RSYNC_BENCH_GUI_LOAD_MS=N keeps the GUI thread busy for N ms out of
+// every 2N ms while rsync runs, to see whether rsync waits on its output.
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -19,7 +21,9 @@
 #include <QHeaderView>
 #include <QTableView>
 #include <QTemporaryDir>
+#include <QPlainTextEdit>
 #include <QTextStream>
+#include <QTimer>
 #include <QThread>
 
 #include <cstdio>
@@ -233,6 +237,18 @@ int main(int argc, char** argv) {
   }
   auto* status = window.findChild<QLineEdit*>("status-label");
   const long rssBefore = rssKiB("VmRSS:");
+  // Optional synthetic GUI-thread load (slow painting, slow machine).
+  QTimer load;
+  const int loadMs = qEnvironmentVariableIntValue("QT_RSYNC_BENCH_GUI_LOAD_MS");
+  if (loadMs > 0) {
+    load.setInterval(loadMs);
+    QObject::connect(&load, &QTimer::timeout, [loadMs]() {
+      QElapsedTimer spin;
+      spin.start();
+      while (spin.elapsed() < loadMs) {}
+    });
+    load.start();
+  }
   timed("ui.compare (click -> complete)", [&] {
     compare->click();
     while (!status->text().startsWith(QStringLiteral("Comparison complete"))) {
@@ -240,7 +256,16 @@ int main(int argc, char** argv) {
       if (status->text().startsWith(QStringLiteral("Compare failed"))) break;
     }
   });
+  load.stop();
   std::printf("  status: %s\n", qPrintable(status->text()));
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    for (const QString& line : edit->toPlainText().split('\n')) {
+      if (line.contains(QStringLiteral("rsync dry run finished")) ||
+          line.contains(QStringLiteral("rsync destination listing finished"))) {
+        std::printf("  journal: %s\n", qPrintable(line));
+      }
+    }
+  }
   std::printf("  rss: %ld -> %ld MiB (peak %ld MiB)\n", rssBefore / 1024,
               rssKiB("VmRSS:") / 1024, rssKiB("VmHWM:") / 1024);
 

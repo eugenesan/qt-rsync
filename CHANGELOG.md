@@ -109,6 +109,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   Unchanged box now gather the unchanged items after a comparison, as in qpy,
   and the Unchanged toggle no longer lists again when the comparison already
   has them.
+- rsync's standard output is spooled to a temporary file and read on a 100 ms
+  timer instead of through a pipe, so rsync never waits for a busy GUI thread.
+  With the GUI thread busy half of the time, the benchmark's dry run took 29 s
+  to drain through the pipe and 0.2 s through the spool (compare end to end 41
+  s to 3.4 s).
 
 ## 0.2.1 — 2026-11-27
 
