@@ -153,11 +153,11 @@ ActionFilterBar::ActionFilterBar(QWidget* parent) : QWidget(parent) {
   syncView_->setAccessibleName(QStringLiteral("Overview: what will be synchronized"));
   syncView_->setToolTip(QStringLiteral(
       "Overview mode.\n"
-      "Off (Visual): the overview counts what the comparison shows, following "
+      "Off (Visual): the overview lists what the comparison shows, following "
       "the filters, Show excluded and Show unchanged.\n"
-      "On (Sync): the overview counts what Synchronize will do, whatever the "
-      "filters show, and lists the excluded items and the kept "
-      "destination-only items under \"Not synced\" with their sizes."));
+      "On (Sync): the overview lists what Synchronize will do, including "
+      "items the filters hide; excluded items and kept destination-only "
+      "items are left out."));
   layout->addWidget(syncView_);
   connect(syncView_, &QCheckBox::toggled, this, &ActionFilterBar::overviewSyncToggled);
   separator();

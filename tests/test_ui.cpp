@@ -4665,36 +4665,45 @@ void UiTest::overviewVisualAndSyncModes() {
   view.foldAll(false);
   createBox->setChecked(true);
 
-  // Sync: the plan's items whatever the filters show; an excluded file and
-  // the kept destination-only item are Not synced, with their sizes.
+  // Sync: what Synchronize will do, whatever the filters show, in the same
+  // plain tree; the excluded file and the kept destination-only item are
+  // not in it.
   view.applyDecision(QStringLiteral("a/x.txt"), static_cast<int>(core::Decision::Exclude));
   createBox->setChecked(false);
   overview.build(store, model::OverviewModel::Sync);
   QCOMPARE(row(QStringLiteral("Total")), (QPair<qlonglong, QString>(2LL, QStringLiteral("23 B"))));
-  QCOMPARE(row(QStringLiteral("Not synced")).first, 2LL);
-  QCOMPARE(row(QStringLiteral("Not synced")).second, QStringLiteral("6.9 KiB"));
-  // A change that keeps the same folders is recounted in place (gone.txt
-  // stays Not synced at the top level, so no folder appears or goes).
-  view.applyDecision(QStringLiteral("b/z.txt"), static_cast<int>(core::Decision::Exclude));
-  QVERIFY(!overview.update_counts(store));  // b now needed under Not synced
-  overview.build(store, model::OverviewModel::Sync);
-  view.applyDecision(QStringLiteral("b/z.txt"), static_cast<int>(core::Decision::Inherit));
-  view.applyDecision(QStringLiteral("a/y.txt"), static_cast<int>(core::Decision::Exclude));
-  // Including the excluded item moves it back.
-  view.applyDecision(QStringLiteral("a/y.txt"), static_cast<int>(core::Decision::Inherit));
+  QCOMPARE(overview.rowCount(), 1);  // only Total at the top
+  // Including the excluded item puts it back.
   view.applyDecision(QStringLiteral("a/x.txt"), static_cast<int>(core::Decision::Inherit));
   if (!overview.update_counts(store)) overview.build(store, model::OverviewModel::Sync);
   QCOMPARE(row(QStringLiteral("Total")).first, 3LL);
-  QCOMPARE(row(QStringLiteral("Not synced")).first, 1LL);
-  // A folder holding only Not synced items is not listed under Total.
+  // A folder with nothing to synchronize is not listed.
+  view.applyDecision(QStringLiteral("b/z.txt"), static_cast<int>(core::Decision::Exclude));
+  if (!overview.update_counts(store)) overview.build(store, model::OverviewModel::Sync);
   const QModelIndex total = overview.index(0, 0);
-  QCOMPARE(overview.data(total).toString(), QStringLiteral("Total"));
   QStringList folders;
   for (int r = 0; r < overview.rowCount(total); ++r) {
     folders << overview.data(overview.index(r, 0, total)).toString();
   }
-  folders.sort();
-  QCOMPARE(folders, (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+  QCOMPARE(folders, QStringList{QStringLiteral("a")});
+  // Visual with Show excluded only lists the excluded items: the summary of
+  // what is left out.
+  createBox->setChecked(true);
+  QCheckBox* excluded = bar.findChild<QCheckBox*>(QStringLiteral("excluded-checkbox"));
+  QVERIFY(excluded != nullptr);
+  excluded->setChecked(true);
+  for (QCheckBox* box : bar.findChildren<QCheckBox*>()) {
+    if (box->objectName().endsWith(QLatin1String("-checkbox")) &&
+        box->objectName() != QLatin1String("excluded-checkbox") &&
+        box != bar.findChild<QCheckBox*>(QStringLiteral("overview-sync-checkbox")) &&
+        box != bar.findChild<QCheckBox*>(QStringLiteral("unchanged-checkbox")) &&
+        box != bar.findChild<QCheckBox*>(QStringLiteral("directories-checkbox"))) {
+      box->setChecked(false);
+    }
+  }
+  overview.build(store, model::OverviewModel::Visual);
+  QCOMPARE(row(QStringLiteral("Total")).first, 1LL);  // b/z.txt
+
 }
 
 namespace {

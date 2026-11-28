@@ -257,8 +257,7 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
         const QModelIndex index = model_->index(row, 0, parent);
         if (!index.isValid()) continue;
         if (tree_->isExpanded(index)) {
-          // The Total and Not synced trees hold the same folder paths.
-          expandedPaths_.insert(index.data(Qt::UserRole + 21).toString());
+          expandedPaths_.insert(index.data(Qt::UserRole).toString());
         }
         walk(index);
       }
@@ -290,7 +289,7 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
     firstBuild_ = false;
   } else {
     for (const QString& path : expandedPaths_) {
-      const QModelIndex index = model_->index_for_key(path);
+      const QModelIndex index = model_->index_for_path(path.toStdString());
       if (index.isValid()) tree_->setExpanded(index, true);
     }
   }
@@ -301,24 +300,17 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
 void OverviewPane::updateStats(const model::DataStore& store) {
   core::ScopedPerf perf("ui.overviewStats");
   int count = 0, creates = 0, updates = 0, metadata = 0, deletes = 0, kept = 0;
-  int notSynced = 0;
-  long long size = 0, deletedSize = 0, notSyncedSize = 0;
+  long long size = 0, deletedSize = 0;
   // The same objects the tree counts: shown rows (collapsed folders do not
-  // matter) in Visual mode, the plan's items in Sync mode.
+  // matter) in Visual mode, what Synchronize will do in Sync mode.
   const int rows = static_cast<int>(store.paths.size());
   for (int id = 0; id < rows; ++id) {
     if (id < static_cast<int>(store.is_dir.size()) && store.is_dir[id]) continue;
     if (store.paths[id] == model::DataStore::root_path()) continue;
     int action = id < static_cast<int>(store.actions.size())
                      ? store.actions[id] : model::NoChange;
-    const long long objectSize = store.object_size(id);
     if (syncMode_) {
-      const int cls = store.sync_class(id);
-      if (cls == 2) {
-        ++notSynced;
-        notSyncedSize += objectSize;
-      }
-      if (cls != 1) continue;
+      if (store.sync_class(id) != 1) continue;
     } else {
       if (id >= static_cast<int>(store.shown.size()) || !store.shown[id]) continue;
       if (id < static_cast<int>(store.decisions.size()) &&
@@ -344,11 +336,7 @@ void OverviewPane::updateStats(const model::DataStore& store) {
     return model::qpy_format_size(bytes);
   };
   stats_->setEntries({
-      {QStringLiteral("%1 item(s), %2").arg(count).arg(formatSize(size)) +
-           (syncMode_ ? QStringLiteral("; not synced %1, %2")
-                            .arg(notSynced)
-                            .arg(formatSize(notSyncedSize))
-                      : QString()),
+      {QStringLiteral("%1 item(s), %2").arg(count).arg(formatSize(size)),
        QStringLiteral("#9CA3AF")},
       {QString::number(creates), QStringLiteral("#208020")},
       {QString::number(updates), QStringLiteral("#eab308")},
