@@ -617,6 +617,14 @@ void ComparisonView::applyDecision(const QString& path, int decision) {
   }
   const core::Decision value = static_cast<core::Decision>(decision);
   if (decisions_.explicitDecision(path) == value) return;
+  // Include and exclude apply only to rows with something to synchronize
+  // (DataStore::decidable). This one guard covers the checkbox, Space, the
+  // context menu, the overview and model edits. Delete and Inherit (clearing
+  // a decision) stay available on every row.
+  if (value == core::Decision::Exclude || value == core::Decision::Include) {
+    const auto found = store_.path_to_id.find(path.toStdString());
+    if (found != store_.path_to_id.end() && !store_.decidable(found->second)) return;
+  }
   if (batching_) {
     // endDecisionBatch() records one undo step and refreshes the views once.
     batchAffectedPaths_.append(path);
@@ -1083,6 +1091,7 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
   const QModelIndex index = view->indexAt(position);
   const QString path = index.data(Qt::UserRole).toString();
   QMenu menu(view);
+  menu.setToolTipsVisible(true);
   if (!path.isEmpty()) {
     auto* heading = menu.addAction(path);
     heading->setEnabled(false);
@@ -1204,6 +1213,12 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
     } else if (decision == static_cast<int>(core::Decision::Delete)) {
       menu.addAction(QStringLiteral("Remove Delete Decision"),
                      [this, path]() { applyDecision(path, 0); });
+    } else if (it != store_.path_to_id.end() && !store_.decidable(it->second)) {
+      QAction* exclude = menu.addAction(QStringLiteral("Exclude Item\tSpace"));
+      exclude->setEnabled(false);
+      exclude->setToolTip(QStringLiteral(
+          "Unchanged items have nothing to synchronize. Use Exclude via "
+          "Filter to keep them out of future comparisons."));
     } else {
       menu.addAction(QStringLiteral("Exclude Item\tSpace"),
                      [this, path]() { applyDecision(path, 2); });

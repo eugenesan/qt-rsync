@@ -169,6 +169,17 @@ and the inventory-settings commit. Where Qt deliberately differs from qpy:
 15. **Profiles directory creation** — `paths::profilesDirectory()` creates it.
 16. **Empty action colour** — stays unchecked in SettingsDialog.
 
+Found later (qpy's Python view has it, its hybrid view, the one Qt was
+ported from, does not):
+
+17. **Unchanged items are not decidable** — `DataStore::decidable`: no
+    checkbox, and `ComparisonView::applyDecision` ignores include/exclude
+    from every route (checkbox, Space, context menu, overview, model edits);
+    Delete on Destination still applies. `Decisions::reconcile` drops an
+    include/exclude left on an unchanged file. **Difference:** qpy's Python
+    view also blocks unchanged folders; Qt keeps a folder that holds rows
+    excludable.
+
 Also ported: the conflict review filter (`DataStore::conflict`,
 `conflicts_only`; `ComparisonView::setConflictsVisible`,
 `acceptDefaultsForConflicts`), shown only with `decisions/detect-inherited`.
@@ -225,7 +236,7 @@ indirectly by storage/core cases, not dedicated round-trips).
 - `docs/decisions.md` — ADR-001/002/003/005/008 in force; ADR-004/006/007 are
   one-line "resolved" notes; ADR-006 records qt-rsync-native XDG paths with no
   qpy import and no base64; ADR-008 records direct QProcess + fake-rsync tests.
-- `docs/testing.md` — commands, oracle strategy, current 188-case status,
+- `docs/testing.md` — commands, oracle strategy, current 190-case status,
   deliberate N/A differences, timing diagnostics, remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from

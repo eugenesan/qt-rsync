@@ -54,6 +54,7 @@ class CoreTest : public QObject {
   void inheritedExclusionAndChildOverride();
   void nonSelectableRecordsAreExcluded();
   void reconcileDiscardsChangedIdentity();
+  void reconcileDropsDecisionsOnUnchangedFiles();
   void summaryCountsIncludedExcludedAndDestructive();
   void nearestDecisionWinsWithManyDecisions();
   void destinationOnlyDefaultsExcludedButCanBeSelected();
@@ -163,6 +164,26 @@ void CoreTest::reconcileDiscardsChangedIdentity() {
   changes[0].action = Action::Delete;
   QCOMPARE(decisions.reconcile(changes, false), 1);
   QCOMPARE(decisions.explicitDecision("a.txt"), Decision::Inherit);
+}
+
+void CoreTest::reconcileDropsDecisionsOnUnchangedFiles() {
+  // An include or exclude on an unchanged file no longer applies; the view
+  // has no checkbox to clear it. Folders with rows below keep theirs.
+  QVector<Change> changes{makeChange("a.txt", Action::UpdateContent),
+                          makeChange("dir", Action::NoChange, Kind::Directory),
+                          makeChange("dir/b.txt", Action::NoChange)};
+  Decisions decisions;
+  decisions.reconcile(changes, true);
+  decisions.set("a.txt", Decision::Exclude);
+  decisions.set("dir", Decision::Exclude);
+  changes[0].action = Action::NoChange;
+  QCOMPARE(decisions.reconcile(changes, true), 1);
+  QCOMPARE(decisions.explicitDecision("a.txt"), Decision::Inherit);
+  QCOMPARE(decisions.explicitDecision("dir"), Decision::Exclude);
+  // A delete request on an unchanged file is kept.
+  decisions.set("dir/b.txt", Decision::Delete);
+  QCOMPARE(decisions.reconcile(changes, true), 0);
+  QCOMPARE(decisions.explicitDecision("dir/b.txt"), Decision::Delete);
 }
 
 void CoreTest::summaryCountsIncludedExcludedAndDestructive() {

@@ -387,6 +387,15 @@ int Decisions::reconcile(const QVector<Change>& changes, bool preserve,
       continue;
     }
 
+    // An include or exclude on an unchanged file no longer applies: there is
+    // nothing to synchronize, and the view offers no checkbox to clear it.
+    if (exists && !hasDescendants && row.value().first == Action::NoChange &&
+        row.value().second != Kind::Directory &&
+        (decision == Decision::Exclude || decision == Decision::Include)) {
+      stale.insert(path);
+      continue;
+    }
+
     // Without preserving, changed identities and delete requests are dropped.
     if (!preserve) {
       if (identityChanged || decision == Decision::Delete) stale.insert(path);

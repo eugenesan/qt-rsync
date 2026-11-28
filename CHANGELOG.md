@@ -213,6 +213,14 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   in while on. They show two marks instead: a green check in the top-left
   corner while on, and the blue badge the other toolbar buttons use when the
   current comparison has preserved decisions or its inventory.
+- Fixed: unchanged items (most added by an inventory) could be excluded like
+  changed ones, which confused the plan and the counts. They now carry no
+  checkbox, and Space, the context menu, the overview and model edits leave
+  them alone; Delete on Destination still applies, and Exclude via Filter
+  still keeps them out of future comparisons. An unchanged folder that holds
+  items can still be excluded as a whole. A compare drops an include or
+  exclude left on an unchanged file. qpy's Python view already had this rule;
+  its hybrid view, which this view was ported from, did not.
 
 ## 0.2.1 — 2026-11-27
 

@@ -293,6 +293,7 @@ class UiTest : public QObject {
   void preservedDecisionsKeepTheirUndoSteps();
   void overviewVisualAndSyncModes();
   void overviewVisualCountsExcludedRows();
+  void unchangedItemsCannotBeExcluded();
   void reviewDialogRequiresVerificationWhenEnabled();
   void reviewDialogVerifyIsOptionalAndStoppable();
   void menuActionsShowTheirShortcuts();
@@ -2122,6 +2123,73 @@ void UiTest::rootHasNoExcludeDecision() {
   view.applyDecision(root, static_cast<int>(core::Decision::Exclude));
   QCOMPARE(view.decisions().explicitItems().size(), 0);
   QCOMPARE(store.visible.size(), static_cast<std::size_t>(3));
+}
+
+void UiTest::unchangedItemsCannotBeExcluded() {
+  // Unchanged files have nothing to synchronize: no checkbox and no include
+  // or exclude by any route, but Delete on Destination still applies. qpy's
+  // Python view has this rule; its hybrid view, which this view was ported
+  // from, did not. Unchanged folders that hold rows stay excludable.
+  ui::ComparisonView view;
+  ui::ActionFilterBar bar;
+  view.setFilterBar(&bar);
+  QVector<core::Change> changes = fileChanges({QStringLiteral("new.txt")});
+  core::Change same;
+  same.path = QStringLiteral("same.txt");
+  same.action = core::Action::NoChange;
+  same.kind = core::Kind::File;
+  same.size = 5;
+  changes << same;
+  same.path = QStringLiteral("keep/inner.txt");
+  changes << same;
+  for (const QString& folder : {QStringLiteral("keep"), QStringLiteral("empty")}) {
+    core::Change directory;
+    directory.path = folder;
+    directory.action = core::Action::NoChange;
+    directory.kind = core::Kind::Directory;
+    changes << directory;
+  }
+  view.setChanges(changes);
+  bar.findChild<QCheckBox*>(QStringLiteral("unchanged-checkbox"))->setChecked(true);
+  auto& store = view.store();
+  const auto id = [&store](const char* path) { return store.path_to_id.at(path); };
+  QVERIFY(store.row_of_id[id("same.txt")] >= 0);
+  QVERIFY(store.decidable(id("new.txt")));
+  QVERIFY(!store.decidable(id("same.txt")));
+  QVERIFY(store.decidable(id("keep")));    // unchanged, but holds a row
+  QVERIFY(!store.decidable(id("empty")));  // unchanged and empty
+
+  // No checkbox, not checkable, model edits refused.
+  model::TableModel decisions(&store, 1);
+  const QModelIndex same_index = decisions.index(store.row_of_id[id("same.txt")], 4);
+  QVERIFY(!decisions.data(same_index, Qt::CheckStateRole).isValid());
+  QVERIFY(!(decisions.flags(same_index) & Qt::ItemIsUserCheckable));
+  QVERIFY(!decisions.setData(same_index, Qt::Unchecked, Qt::CheckStateRole));
+  const QModelIndex new_index = decisions.index(store.row_of_id[id("new.txt")], 4);
+  QVERIFY(decisions.data(new_index, Qt::CheckStateRole).isValid());
+
+  // Space and direct decisions do nothing.
+  view.selectPath(QStringLiteral("same.txt"));
+  auto* source = view.findChildren<QTableView*>().first();
+  QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+  QApplication::sendEvent(source->viewport(), &space);
+  view.applyDecision(QStringLiteral("same.txt"), static_cast<int>(core::Decision::Exclude));
+  view.applyDecision(QStringLiteral("empty"), static_cast<int>(core::Decision::Exclude));
+  QVERIFY(view.decisions().explicitItems().isEmpty());
+  QCOMPARE(store.decisions[id("same.txt")], static_cast<int>(model::Inherit));
+
+  // The folder that holds rows can still be excluded as a whole.
+  view.applyDecision(QStringLiteral("keep"), static_cast<int>(core::Decision::Exclude));
+  QCOMPARE(view.decisions().explicitDecision(QStringLiteral("keep")), core::Decision::Exclude);
+  view.applyDecision(QStringLiteral("keep"), static_cast<int>(core::Decision::Inherit));
+
+  // Delete on Destination still works, and can be removed again.
+  view.markDelete(QStringLiteral("same.txt"));
+  QCOMPARE(view.decisions().explicitDecision(QStringLiteral("same.txt")),
+           core::Decision::Delete);
+  QCOMPARE(store.decisions[id("same.txt")], static_cast<int>(model::DeleteRequest));
+  view.applyDecision(QStringLiteral("same.txt"), static_cast<int>(core::Decision::Inherit));
+  QVERIFY(view.decisions().explicitItems().isEmpty());
 }
 
 void UiTest::overviewSpaceExcludesTheSelectedFolder() {

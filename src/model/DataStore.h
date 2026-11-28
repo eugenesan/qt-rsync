@@ -454,6 +454,22 @@ struct DataStore {
     compute_stripes();
   }
 
+  // Whether the user can include or exclude a row. Unchanged files (most of
+  // them added by an inventory) have nothing to synchronize, so excluding
+  // one only confused the plan and the counts; Delete on Destination still
+  // applies to them. A folder stays decidable while it holds rows, even when
+  // its own record is unchanged, so a folder can always be excluded as a
+  // whole. The compared folder is the container, never a decidable row.
+  bool decidable(int id) const {
+    if (id < 0 || id >= static_cast<int>(paths.size())) return false;
+    if (paths[id] == root_path()) return false;
+    const int action = id < static_cast<int>(actions.size()) ? actions[id] : NoChange;
+    if (action != NoChange) return true;
+    const bool directory = id < static_cast<int>(is_dir.size()) && is_dir[id] != 0;
+    return directory && id < static_cast<int>(dir_has_children.size()) &&
+           dir_has_children[id] != 0;
+  }
+
   // A row is an item of its parent folder when it survives the filters.
   // Reported directories count as items; synthesized navigation folders and
   // unchanged folders that are only shown on request do not.
@@ -1199,6 +1215,8 @@ class TableModel : public QAbstractTableModel {
             store_->decisions[id] == DeleteRequest) {
           return {};
         }
+        // Unchanged files carry no checkbox, only their action marker.
+        if (!store_->decidable(id)) return {};
         return store_->decisions[id] == Exclude ? Qt::Unchecked : Qt::Checked;
       }
       return {};
@@ -1435,6 +1453,7 @@ class TableModel : public QAbstractTableModel {
           store_->decisions[id] == DeleteRequest) {
         return Qt::ItemIsEnabled | Qt::ItemIsSelectable;
       }
+      if (!store_->decidable(id)) return Qt::ItemIsEnabled | Qt::ItemIsSelectable;
       return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable;
     }
     return QAbstractTableModel::flags(index);
@@ -1450,6 +1469,7 @@ class TableModel : public QAbstractTableModel {
     int path_id = store_->visible[row];
     if (store_->paths[path_id] == DataStore::root_path()) return false;
     if (store_->decisions[path_id] == DeleteRequest) return false;
+    if (!store_->decidable(path_id)) return false;
     // The decision store owns decisions (ADR-002). Toggling the mirrored
     // value here, as this used to, changed the view without changing the
     // plan for anything that sets the check state through the model, such
