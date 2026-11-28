@@ -271,6 +271,9 @@ class MainWindow::Private {
   QProcess* inventoryProcess = nullptr;
   QProcess* destinationInventoryProcess = nullptr;
   QVector<core::Change> inventoryChanges;
+  // The unchanged items of the current comparison are already merged (and
+  // shown or hidden by the Unchanged toggle); listing again is not needed.
+  bool unchangedLoaded = false;
   QHash<QString, QPair<qlonglong, QString>> destinationListingCache;
   QTemporaryFile* filterFile = nullptr;
   core::SyncProfile profile;
@@ -288,6 +291,7 @@ class MainWindow::Private {
   // could quote it.
   QByteArray operationStdout;
   QString operationStderr;
+  QString operationLineBuffer;
   // Raw compare stdout. It is decoded once when rsync finishes: decoding
   // each pipe chunk separately broke multi-byte UTF-8 names that straddled
   // a chunk boundary. compareScanned marks where the live count stopped.
@@ -316,6 +320,22 @@ class MainWindow::Private {
   QToolButton* logButton = nullptr;
   QString logPath;
   QFile* logFile = nullptr;
+  // Raw rsync output, beside the session log (app-X.log -> rsync-X.log).
+  bool rawRsyncLogging = false;
+  QFile* rsyncLogFile = nullptr;
+  struct RsyncRun {
+    QString label;
+    QElapsedTimer clock;
+    qint64 records = 0;
+    QByteArray partial;
+  };
+  QHash<QProcess*, RsyncRun> rsyncRuns;
+  // Listing output accumulated while it streams, with a line count for
+  // the status bar.
+  QHash<QProcess*, QByteArray> listingBytes;
+  QHash<QProcess*, qint64> listingLines;
+  QElapsedTimer listingProgressClock;
+  qint64 verifyItemsFound = 0;
 };
 
 MainWindow::MainWindow(QWidget* parent)
@@ -1170,7 +1190,10 @@ MainWindow::MainWindow(QWidget* parent)
   });
   connect(d_->filterBar, &ActionFilterBar::unchangedToggled, this,
           [this](bool enabled) {
-            if (enabled) startInventory();
+            if (enabled && !d_->unchangedLoaded && !d_->changes.isEmpty() &&
+                d_->inventoryProcess->state() == QProcess::NotRunning) {
+              startInventory();
+            }
           });
   connect(d_->filterBar, &ActionFilterBar::undoRequested, this,
           [this]() { d_->comparison->undoDecision(); });
@@ -1189,6 +1212,31 @@ MainWindow::MainWindow(QWidget* parent)
   connect(d_->inventoryProcess, &QProcess::finished, this, &MainWindow::onInventoryFinished);
   connect(d_->destinationInventoryProcess, &QProcess::finished, this,
           &MainWindow::onDestinationInventoryFinished);
+  // Listings stream into a buffer with a live object count in the status
+  // bar; raw lines go to the rsync log like every other rsync run.
+  connect(d_->destinationInventoryProcess, &QProcess::readyReadStandardOutput, this,
+          [this]() {
+            QProcess* process = d_->destinationInventoryProcess;
+            const QByteArray chunk = process->readAllStandardOutput();
+            recordRsyncOutput(process, chunk);
+            reportListingProgress(
+                process, chunk,
+                d_->destinationInventoryForUnchanged
+                    ? QStringLiteral("Gathering unchanged items (Destination): %1 objects...")
+                    : QStringLiteral("Gathering destination metadata: %1 objects..."));
+          });
+  connect(d_->inventoryProcess, &QProcess::readyReadStandardOutput, this, [this]() {
+    QProcess* process = d_->inventoryProcess;
+    const QByteArray chunk = process->readAllStandardOutput();
+    recordRsyncOutput(process, chunk);
+    reportListingProgress(process, chunk,
+                          QStringLiteral("Gathering unchanged items (Source): %1 objects..."));
+  });
+  for (QProcess* listing : {d_->destinationInventoryProcess, d_->inventoryProcess}) {
+    connect(listing, &QProcess::readyReadStandardError, this, [this, listing]() {
+      recordRsyncOutput(listing, listing->readAllStandardError());
+    });
+  }
   // A listing that cannot start emits no finished(); complete without it.
   connect(d_->destinationInventoryProcess, &QProcess::errorOccurred, this,
           [this](QProcess::ProcessError error) {
@@ -1202,6 +1250,7 @@ MainWindow::MainWindow(QWidget* parent)
     const QByteArray chunk = d_->compareProcess->readAllStandardOutput();
     if (chunk.isEmpty()) return;
     d_->compareBytes += chunk;
+    recordRsyncOutput(d_->compareProcess, chunk);
     // Count records on complete lines only; a partial last line waits for
     // the next chunk. The check works on bytes, so nothing is decoded here.
     const char* data = d_->compareBytes.constData();
@@ -1223,7 +1272,9 @@ MainWindow::MainWindow(QWidget* parent)
     if (d_->compareItemsFound != d_->compareItemsReported &&
         (batchReady || timeReady)) {
       d_->compareItemsReported = d_->compareItemsFound;
-      setStatus(
+      // Progress, not a result: the journal keeps the command, the timing
+      // and the summary only.
+      setProgressStatus(
           QStringLiteral("Comparing... %1 item(s) found").arg(d_->compareItemsFound));
       d_->compareProgressClock.restart();
     }
@@ -1233,36 +1284,53 @@ MainWindow::MainWindow(QWidget* parent)
   // (as a bar/label) and the summary reach the journal.
   const auto readOperationOutput = [this](QProcess* process) {
     const QByteArray outputBytes = process->readAllStandardOutput();
+    const QByteArray errorBytes = process->readAllStandardError();
     d_->operationStdout += outputBytes;
-    // Progress and summary lines are display-only; decoding a chunk here
-    // cannot affect the verification parse, which uses operationStdout.
-    const QString text = core::cleanQtNoise(QString::fromLocal8Bit(outputBytes));
-    const QString errorText = core::cleanQtNoise(
-        QString::fromLocal8Bit(process->readAllStandardError()));
+    recordRsyncOutput(process, outputBytes);
+    recordRsyncOutput(process, errorBytes);
+    const QString errorText = core::cleanQtNoise(QString::fromLocal8Bit(errorBytes));
     d_->operationStderr += errorText;
-    for (const QString& chunk : {text, errorText}) {
-      if (chunk.isEmpty()) continue;
-      const auto lines = chunk.split(QRegularExpression(QStringLiteral("[\r\n]+")));
-      for (const QString& line : lines) {
-        const QString clean = line.trimmed();
-        if (clean.isEmpty()) continue;
-        if (const auto progress = core::parseSyncProgress(clean)) {
-          d_->progress->setValue(progress->percent);
-          const bool changed = progress->percent != d_->lastSyncPercent;
-          const bool timeReady = d_->syncProgressClock.elapsed() >= 250;
-          if (d_->syncing && (changed || timeReady)) {
-            d_->lastSyncPercent = progress->percent;
-            d_->syncProgressClock.restart();
-            setProgressStatus(
-                QStringLiteral("Synchronizing... %1% (%2 transferred, %3 remaining)")
-                    .arg(progress->percent)
-                    .arg(progress->filesCompleted)
-                    .arg(progress->filesRemaining));
-          }
-          continue;
+    // Complete stdout lines only, so a record split across two reads is
+    // never mistaken for a summary line. Decoding here is display-only; the
+    // verification parse uses operationStdout.
+    d_->operationLineBuffer += QString::fromLocal8Bit(outputBytes);
+    QStringList lines = d_->operationLineBuffer.split(
+        QRegularExpression(QStringLiteral("[\r\n]")));
+    d_->operationLineBuffer = lines.takeLast();
+    lines += errorText.split(QRegularExpression(QStringLiteral("[\r\n]+")));
+    for (const QString& line : std::as_const(lines)) {
+      const QString clean = line.trimmed();
+      if (clean.isEmpty()) continue;
+      if (const auto progress = core::parseSyncProgress(clean)) {
+        d_->progress->setValue(progress->percent);
+        const bool changed = progress->percent != d_->lastSyncPercent;
+        const bool timeReady = d_->syncProgressClock.elapsed() >= 250;
+        if (d_->syncing && (changed || timeReady)) {
+          d_->lastSyncPercent = progress->percent;
+          d_->syncProgressClock.restart();
+          setProgressStatus(
+              QStringLiteral("Synchronizing... %1% (%2 transferred, %3 remaining)")
+                  .arg(progress->percent)
+                  .arg(progress->filesCompleted)
+                  .arg(progress->filesRemaining));
         }
-        if (core::isRsyncSummaryLine(clean)) appendJournalLine(clean);
+        continue;
       }
+      // Itemized records are raw output (rsync log only). Checking them
+      // as summary lines journaled, in red, every record whose name
+      // contains "error", "failed" or "warning".
+      if (core::looksLikeItemizedRecord(clean)) {
+        if (d_->verifying) {
+          ++d_->verifyItemsFound;
+          if (d_->syncProgressClock.elapsed() >= 250) {
+            d_->syncProgressClock.restart();
+            setProgressStatus(QStringLiteral("Verifying... %1 item(s) checked")
+                                  .arg(QLocale().toString(d_->verifyItemsFound)));
+          }
+        }
+        continue;
+      }
+      if (core::isRsyncSummaryLine(clean)) appendJournalLine(clean);
     }
   };
   connect(d_->operationProcess, &QProcess::readyReadStandardOutput, this,
@@ -1615,6 +1683,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MainWindow::setProgressStatus(const QString& text) {
+  // Transient progress: shown in the status bar only, never journaled, and
+  // without the colour of the previous result.
+  d_->status->setStyleSheet(QStringLiteral(
+      "background-color: palette(window); border: none; padding: 0px 2px;"));
   d_->status->setText(text);
   d_->status->setToolTip(text);
   d_->status->setCursorPosition(0);
@@ -1698,8 +1770,7 @@ void MainWindow::startCompare() {
   const core::ProcessSpec spec = core::buildCompareSpec(d_->profile);
   setProcessEnvironment(spec, d_->compareProcess);
   setCommandPreview(spec);
-  appendJournalLine(QStringLiteral("$ ") + spec.argv().join(' '));
-  appendJournalLine(QStringLiteral("rsync dry run start clock set."));
+  beginRsyncRun(d_->compareProcess, QStringLiteral("dry run"), spec);
   appendJournalLine(QStringLiteral("STATE comparing"));
   d_->journalWriteNs = 0;
   d_->compareClock.start();
@@ -1708,10 +1779,11 @@ void MainWindow::startCompare() {
   setOperationControls(true);
   d_->stateLabel->setText(QStringLiteral("State:"));
   d_->stateLabel->setStyleSheet(QString());
-  setStatus(QStringLiteral("Comparing..."));
+  setProgressStatus(QStringLiteral("Comparing..."));
   d_->compareBytes.clear();
   d_->compareScanned = 0;
   d_->compareItemsFound = 0;
+  d_->unchangedLoaded = false;
   d_->compareItemsReported = 0;
   d_->lastSyncPercent = -1;
   d_->compareProgressClock.restart();
@@ -1719,7 +1791,7 @@ void MainWindow::startCompare() {
   d_->progress->setRange(0, 0);
   d_->progress->setValue(0);
   d_->progress->show();
-  setStatus(QStringLiteral("Comparing... 0 item(s) found"));
+  setProgressStatus(QStringLiteral("Comparing... 0 item(s) found"));
   d_->pauseButton->setChecked(false);
   d_->compareProcess->start(spec.program, spec.arguments);
 }
@@ -1729,12 +1801,18 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   setOperationControls(false);
   if (d_->cancelled) {
     d_->cancelled = false;
+    endRsyncRun(d_->compareProcess);
     setStatus(QStringLiteral("Comparison cancelled"));
     return;
   }
   QByteArray output = std::move(d_->compareBytes);
-  output.append(d_->compareProcess->readAllStandardOutput());
-  const QString stderr = QString::fromLocal8Bit(d_->compareProcess->readAllStandardError());
+  const QByteArray tail = d_->compareProcess->readAllStandardOutput();
+  output.append(tail);
+  recordRsyncOutput(d_->compareProcess, tail);
+  const QByteArray errorBytes = d_->compareProcess->readAllStandardError();
+  recordRsyncOutput(d_->compareProcess, errorBytes);
+  endRsyncRun(d_->compareProcess);
+  const QString stderr = QString::fromLocal8Bit(errorBytes);
   d_->compareBytes = QByteArray();
   d_->compareScanned = 0;
   d_->progress->setRange(0, 100);
@@ -1756,11 +1834,7 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
                           "writes %3 s.")
                           .arg(output.count('\n'));
 
-  // Qt exposes only a monotonic clock here, so there is no separate wall-clock
-  // reading to report; log one elapsed value instead of duplicating it.
-  appendJournalLine(
-      QStringLiteral("rsync dry run finished in %1 s.")
-          .arg(compareSeconds, 0, 'f', 2));
+  // endRsyncRun() journaled "rsync dry run finished in ... s." above.
   appendJournalLine(d_->preserve->isChecked()
                         ? QStringLiteral("Decisions preserved for this comparison.")
                         : QStringLiteral("Decisions reset for this comparison."));
@@ -1861,6 +1935,7 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   // while verifying or synchronizing. Leaving a bright 100% bar on screen
   // after Compare was a visible mismatch.
   d_->comparisonAwaitingMetadata = true;
+  d_->listingProgressClock.invalidate();
   // Compare stays disabled until finishComparison(): a second compare
   // started now would run alongside this listing on the same endpoints,
   // and the listing would then complete the new comparison with old data.
@@ -1868,7 +1943,7 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   d_->compare->setEnabled(false);
   if (d_->cancel != nullptr) d_->cancel->setEnabled(true);
   d_->progress->hide();
-  setStatus(QStringLiteral("Gathering destination metadata..."));
+  setProgressStatus(QStringLiteral("Gathering destination metadata..."));
 }
 
 void MainWindow::onCompareError(QProcess::ProcessError error) {
@@ -1888,7 +1963,10 @@ void MainWindow::startDestinationInventory() {
   d_->destinationInventoryForUnchanged = false;
   const core::ProcessSpec spec =
       core::buildInventorySpec(d_->profile, d_->profile.destination);
-  appendJournalLine(QStringLiteral("$ ") + spec.argv().join(' '));
+  d_->listingBytes.remove(d_->destinationInventoryProcess);
+  d_->listingLines.remove(d_->destinationInventoryProcess);
+  beginRsyncRun(d_->destinationInventoryProcess, QStringLiteral("destination listing"),
+                spec);
   setProcessEnvironment(spec, d_->destinationInventoryProcess);
   d_->destinationInventoryProcess->start(spec.program, spec.arguments);
 }
@@ -1899,7 +1977,12 @@ void MainWindow::startInventory() {
   d_->destinationInventoryForUnchanged = false;
   const core::ProcessSpec spec =
       core::buildInventorySpec(d_->profile, d_->profile.source);
-  appendJournalLine(QStringLiteral("$ ") + spec.argv().join(' '));
+  d_->listingBytes.remove(d_->inventoryProcess);
+  d_->listingLines.remove(d_->inventoryProcess);
+  d_->listingProgressClock.invalidate();
+  beginRsyncRun(d_->inventoryProcess, QStringLiteral("source listing"), spec);
+  setOperationControls(true);
+  setProgressStatus(QStringLiteral("Gathering unchanged items (Source)..."));
   setProcessEnvironment(spec, d_->inventoryProcess);
   d_->inventoryProcess->start(spec.program, spec.arguments);
 }
@@ -1953,21 +2036,39 @@ void MainWindow::mergeInventoryChanges() {
   d_->comparison->setChanges(merged);
 }
 
+QString MainWindow::takeListingText(QProcess* process) {
+  QByteArray bytes = d_->listingBytes.take(process);
+  d_->listingLines.remove(process);
+  const QByteArray tail = process->readAllStandardOutput();
+  recordRsyncOutput(process, tail);
+  recordRsyncOutput(process, process->readAllStandardError());
+  bytes += tail;
+  endRsyncRun(process);
+  return core::cleanQtNoise(QString::fromLocal8Bit(bytes));
+}
+
 void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   if (d_->cancelled) {
     // Consume the cancel; leaving it set made the next compare or sync
     // report "cancelled" and drop its result.
     d_->cancelled = false;
+    d_->listingBytes.remove(d_->inventoryProcess);
+    d_->listingLines.remove(d_->inventoryProcess);
+    endRsyncRun(d_->inventoryProcess);
     d_->progress->hide();
+    setOperationControls(false);
     setStatus(QStringLiteral("Listing cancelled"));
     return;
   }
-  const QString sourceText = core::cleanQtNoise(
-      QString::fromLocal8Bit(d_->inventoryProcess->readAllStandardOutput()));
+  QElapsedTimer parseClock;
+  parseClock.start();
+  const QString sourceText = takeListingText(d_->inventoryProcess);
   d_->inventoryChanges = core::parseInventory(sourceText);
+  appendJournalLine(QStringLiteral("Source listing: %1 object(s), parsed in %2 s.")
+                        .arg(d_->inventoryChanges.size())
+                        .arg(parseClock.elapsed() / 1000.0, 0, 'f', 2));
   if (!d_->destinationListingCache.isEmpty()) {
-    filterUnchangedAgainstDestination();
-    mergeInventoryChanges();
+    completeUnchangedItems();
     d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
     d_->overview->rebuildForDecision(d_->comparison->store());
     d_->progress->hide();
@@ -1978,16 +2079,41 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   d_->destinationInventoryForUnchanged = true;
   const core::ProcessSpec spec =
       core::buildInventorySpec(d_->profile, d_->profile.destination);
-  appendJournalLine(QStringLiteral("$ ") + spec.argv().join(' '));
+  d_->listingBytes.remove(d_->destinationInventoryProcess);
+  d_->listingLines.remove(d_->destinationInventoryProcess);
+  d_->listingProgressClock.invalidate();
+  beginRsyncRun(d_->destinationInventoryProcess, QStringLiteral("destination listing"),
+                spec);
+  setProgressStatus(QStringLiteral("Gathering unchanged items (Destination)..."));
   setProcessEnvironment(spec, d_->destinationInventoryProcess);
   d_->destinationInventoryProcess->start(spec.program, spec.arguments);
   d_->progress->hide();
+}
+
+void MainWindow::completeUnchangedItems() {
+  QElapsedTimer matchClock;
+  matchClock.start();
+  const int listed = d_->inventoryChanges.size();
+  filterUnchangedAgainstDestination();
+  const int matched = d_->inventoryChanges.size();
+  mergeInventoryChanges();
+  d_->unchangedLoaded = true;
+  setOperationControls(false);
+  setStatus(QStringLiteral("Unchanged items: %1").arg(matched));
+  appendJournalLine(QStringLiteral("Unchanged items: %1 of %2 listed object(s) match on "
+                                   "both sides; matched and shown in %3 s.")
+                        .arg(matched)
+                        .arg(listed)
+                        .arg(matchClock.elapsed() / 1000.0, 0, 'f', 2));
 }
 
 void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
   if (d_->cancelled) {
     d_->cancelled = false;
     d_->destinationInventoryForUnchanged = false;
+    d_->listingBytes.remove(d_->destinationInventoryProcess);
+    d_->listingLines.remove(d_->destinationInventoryProcess);
+    endRsyncRun(d_->destinationInventoryProcess);
     // A cancelled metadata listing still completes the comparison, without
     // destination sizes and dates; otherwise Compare stayed disabled.
     if (d_->comparisonAwaitingMetadata) {
@@ -1995,23 +2121,25 @@ void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
           "Destination metadata listing cancelled; sizes and dates are not shown."));
       finishComparison();
     } else {
+      setOperationControls(false);
       setStatus(QStringLiteral("Listing cancelled"));
     }
     return;
   }
   core::ScopedPerf parsePerf("compare.destinationParse");
-  const QString text = core::cleanQtNoise(
-      QString::fromLocal8Bit(d_->destinationInventoryProcess->readAllStandardOutput()));
+  QElapsedTimer parseClock;
+  parseClock.start();
+  const QString text = takeListingText(d_->destinationInventoryProcess);
   const auto metadata = parseListingMetadata(text);
   if (!metadata.isEmpty()) {
     d_->destinationListingCache = metadata;
-    appendJournalLine(QStringLiteral("Destination metadata: %1 object(s).")
-                          .arg(metadata.size()));
   }
+  appendJournalLine(QStringLiteral("Destination metadata: %1 object(s), parsed in %2 s.")
+                        .arg(metadata.size())
+                        .arg(parseClock.elapsed() / 1000.0, 0, 'f', 2));
   if (d_->destinationInventoryForUnchanged) {
     d_->destinationInventoryForUnchanged = false;
-    filterUnchangedAgainstDestination();
-    mergeInventoryChanges();
+    completeUnchangedItems();
   }
   finishComparison();
 }
@@ -2045,7 +2173,6 @@ void MainWindow::finishComparison() {
     d_->compare->setEnabled(true);
     setOperationControls(false);
     d_->progress->hide();
-    setStatus(QStringLiteral("Comparison completed"));
     appendJournalLine(QStringLiteral("STATE comparison-complete changes=%1")
                           .arg(d_->pendingCompareChanges));
     setStatus(QStringLiteral("Comparison complete: %1 changed item(s)")
@@ -2055,6 +2182,13 @@ void MainWindow::finishComparison() {
         QStringLiteral("Comparison ready in %1 s.")
             .arg(readySeconds, 0, 'f', 2));
     playCompletionSound(QStringLiteral("success"));
+    // Like qpy: the Inventory toggle gathers the unchanged items after every
+    // comparison (merged hidden until Unchanged is shown), and a checked
+    // Unchanged box gathers them for the new comparison too. Both toggles
+    // were ignored here before.
+    if (d_->inventoryAfter->isChecked() || d_->filterBar->showUnchanged()) {
+      startInventory();
+    }
   }
   d_->progress->hide();
 }
@@ -2179,8 +2313,12 @@ void MainWindow::verifyPlan() {
   d_->cancelled = false;
   d_->operationStdout.clear();
   d_->operationStderr.clear();
+  d_->operationLineBuffer.clear();
+  d_->verifyItemsFound = 0;
+  d_->syncProgressClock.restart();
+  beginRsyncRun(d_->operationProcess, QStringLiteral("verification"), spec);
   setOperationControls(true);
-  setStatus(QStringLiteral("Verifying..."));
+  setProgressStatus(QStringLiteral("Verifying..."));
   d_->operationProcess->start(spec.program, spec.arguments);
 }
 
@@ -2217,10 +2355,12 @@ void MainWindow::synchronize() {
   d_->syncProgressClock.restart();
   d_->operationStdout.clear();
   d_->operationStderr.clear();
+  d_->operationLineBuffer.clear();
+  beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization"), spec);
   setOperationControls(true);
   d_->progress->show();
   d_->progress->setValue(0);
-  setStatus(QStringLiteral("Synchronizing..."));
+  setProgressStatus(QStringLiteral("Synchronizing..."));
   d_->operationProcess->start(spec.program, spec.arguments);
 }
 
@@ -2232,14 +2372,20 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->syncing = false;
     d_->verifying = false;
     d_->progress->hide();
-    setStatus(QStringLiteral("Operation cancelled"));
+    endRsyncRun(d_->operationProcess);
     setStatus(QStringLiteral("Operation cancelled"));
     return;
   }
   d_->progress->hide();
-  d_->operationStdout += d_->operationProcess->readAllStandardOutput();
-  d_->operationStderr += core::cleanQtNoise(
-      QString::fromLocal8Bit(d_->operationProcess->readAllStandardError()));
+  {
+    const QByteArray tail = d_->operationProcess->readAllStandardOutput();
+    const QByteArray errorTail = d_->operationProcess->readAllStandardError();
+    d_->operationStdout += tail;
+    recordRsyncOutput(d_->operationProcess, tail);
+    recordRsyncOutput(d_->operationProcess, errorTail);
+    d_->operationStderr += core::cleanQtNoise(QString::fromLocal8Bit(errorTail));
+  }
+  endRsyncRun(d_->operationProcess);
   const QString stderr = d_->operationStderr.trimmed();
   const bool ok = status == QProcess::NormalExit && exitCode == 0;
   // What went wrong, like qpy: rsync's exit status explained, then stderr.
@@ -2275,7 +2421,6 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
         QStringLiteral("Synchronized: %1 item(s), %2")
             .arg(summary.included)
             .arg(model::qpy_format_size(summary.includedSize)));
-    setStatus(QStringLiteral("Synchronization completed"));
     setStatus(d_->compareAfterSync
                   ? QStringLiteral("Synchronization complete: comparing again.")
                   : QStringLiteral(
@@ -2285,7 +2430,6 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     return;
   }
   d_->verifying = false;
-  setStatus(QStringLiteral("Verification finished"));
   if (!ok) {
     d_->verified = false;
     setStatus(QStringLiteral("Verification failed: %1").arg(failure()));
@@ -2335,7 +2479,7 @@ void MainWindow::cancelOperation() {
   if (target == nullptr) return;
   d_->cancelled = true;
   setOperationControls(false);
-  setStatus(QStringLiteral("Cancelling..."));
+  setProgressStatus(QStringLiteral("Cancelling..."));
   target->kill();
 }
 
@@ -2399,8 +2543,7 @@ void MainWindow::openDiff(const QString& path) {
   if (sourceRemote || destinationRemote) {
     d_->progress->setRange(0, 0);
     d_->progress->show();
-    setStatus(QStringLiteral("Preparing the diff tool..."));
-    setStatus(QStringLiteral("Preparing diff for %1...").arg(path));
+    setProgressStatus(QStringLiteral("Preparing diff for %1...").arg(path));
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QApplication::processEvents();
 
@@ -2571,7 +2714,90 @@ void MainWindow::closeSessionLog() {
     delete d_->logFile;
     d_->logFile = nullptr;
   }
+  if (d_->rsyncLogFile != nullptr) {
+    d_->rsyncLogFile->flush();
+    delete d_->rsyncLogFile;
+    d_->rsyncLogFile = nullptr;
+  }
   d_->logPath.clear();
+}
+
+void MainWindow::beginRsyncRun(QProcess* process, const QString& label,
+                               const core::ProcessSpec& spec) {
+  appendJournalLine(QStringLiteral("$ ") + spec.argv().join(' '));
+  appendJournalLine(QStringLiteral("rsync %1 start clock set.").arg(label));
+  Private::RsyncRun run;
+  run.label = label;
+  run.clock.start();
+  d_->rsyncRuns.insert(process, run);
+}
+
+void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
+  if (bytes.isEmpty() || !d_->rawRsyncLogging || d_->logFile == nullptr) return;
+  const auto found = d_->rsyncRuns.find(process);
+  if (found == d_->rsyncRuns.end()) return;
+  if (d_->rsyncLogFile == nullptr) {
+    const QFileInfo session(d_->logPath);
+    QString name = session.fileName();
+    name = name.startsWith(QLatin1String("app-")) ? QStringLiteral("rsync-") + name.mid(4)
+                                                  : QStringLiteral("rsync-") + name;
+    d_->rsyncLogFile = new QFile(session.absoluteDir().filePath(name), this);
+    if (!d_->rsyncLogFile->open(QIODevice::Append)) {
+      delete d_->rsyncLogFile;
+      d_->rsyncLogFile = nullptr;
+      d_->rawRsyncLogging = false;
+      appendJournalLine(QStringLiteral("Could not open the rsync log; raw output is not logged."));
+      return;
+    }
+  }
+  // Complete lines only; one timestamp per chunk keeps this cheap for the
+  // hundreds of thousands of records of a large comparison.
+  QByteArray& partial = found->partial;
+  partial += bytes;
+  const QByteArray stamp =
+      QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toUtf8() + ' ';
+  QByteArray out;
+  qsizetype start = 0;
+  for (qsizetype index = 0; index < partial.size(); ++index) {
+    const char character = partial.at(index);
+    if (character != '\n' && character != '\r') continue;
+    if (index > start) {
+      out += stamp;
+      out += QByteArrayView(partial.constData() + start, index - start);
+      out += '\n';
+      ++found->records;
+    }
+    start = index + 1;
+  }
+  partial.remove(0, start);
+  if (!out.isEmpty()) d_->rsyncLogFile->write(out);
+}
+
+void MainWindow::endRsyncRun(QProcess* process) {
+  const auto found = d_->rsyncRuns.find(process);
+  if (found == d_->rsyncRuns.end()) return;
+  if (!found->partial.isEmpty()) recordRsyncOutput(process, QByteArrayLiteral("\n"));
+  if (d_->rsyncLogFile != nullptr) d_->rsyncLogFile->flush();
+  appendJournalLine(QStringLiteral("rsync %1 finished in %2 s.")
+                        .arg(found->label)
+                        .arg(found->clock.elapsed() / 1000.0, 0, 'f', 2));
+  if (found->records > 0 && d_->rsyncLogFile != nullptr) {
+    appendJournalLine(QStringLiteral("%1 rsync record(s) written to %2.")
+                          .arg(QLocale().toString(found->records),
+                               d_->rsyncLogFile->fileName()));
+  }
+  d_->rsyncRuns.erase(found);
+}
+
+void MainWindow::reportListingProgress(QProcess* process, const QByteArray& bytes,
+                                       const QString& format) {
+  d_->listingBytes[process] += bytes;
+  d_->listingLines[process] += bytes.count('\n');
+  if (d_->listingProgressClock.isValid() && d_->listingProgressClock.elapsed() < 250) {
+    return;
+  }
+  d_->listingProgressClock.restart();
+  setProgressStatus(format.arg(QLocale().toString(d_->listingLines.value(process))));
 }
 
 void MainWindow::openSessionLog(const QString& name) {
@@ -2909,6 +3135,8 @@ void MainWindow::refreshDiagnosticsSettings() {
   const bool debug = settings.value(QStringLiteral("logging/debug"), false).toBool();
   core::setPerfEnabled(timing || debug);
   core::setPerfLogPath(d_->logPath.toLocal8Bit());
+  d_->rawRsyncLogging =
+      settings.value(QStringLiteral("logging/rsync_output"), false).toBool();
 }
 
 void MainWindow::flushSettings() {

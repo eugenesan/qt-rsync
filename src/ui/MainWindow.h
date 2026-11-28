@@ -70,6 +70,17 @@ class MainWindow : public QMainWindow {
   void showCommandPreview();
   void clearCommandPreview();
   void cancelOperation();
+  // One rsync run: journals the command and a start line, sends raw output
+  // to the rsync log (when "Log raw rsync output" is on) and journals the
+  // elapsed time and record count when it ends.
+  void beginRsyncRun(QProcess* process, const QString& label,
+                     const core::ProcessSpec& spec);
+  void recordRsyncOutput(QProcess* process, const QByteArray& bytes);
+  void endRsyncRun(QProcess* process);
+  void reportListingProgress(QProcess* process, const QByteArray& bytes,
+                             const QString& format);
+  QString takeListingText(QProcess* process);
+  void completeUnchangedItems();
   void setProfilePath(const QString& path);
   void openSessionLog(const QString& name);
   void closeSessionLog();

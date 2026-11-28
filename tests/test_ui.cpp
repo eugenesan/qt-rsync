@@ -87,6 +87,8 @@ class UiTest : public QObject {
   void syncWithNothingSelectedDoesNotRun();
   void cancelledListingDoesNotSwallowNextCompare();
   void preserveToggleDecidesWhatACompareKeeps();
+  void journalKeepsCommandsTimingsAndSummaries();
+  void inventoryToggleGathersUnchangedAfterCompare();
   void excludedCheckboxShowsExcludedRows();
   void unchangedOnlyShownWhenToggled();
   void layoutModesRearrangeWidgets();
@@ -1027,6 +1029,111 @@ void UiTest::syncWithNothingSelectedDoesNotRun() {
            qPrintable(status->text()));
   QVERIFY(!QFile::exists(dir.path() + QStringLiteral("/synced")));
   qputenv("PATH", oldPath);
+}
+
+void UiTest::journalKeepsCommandsTimingsAndSummaries() {
+  // Every rsync run journals its command, start and elapsed time; progress
+  // stays in the status bar; itemized records (even one named "error") go
+  // only to the rsync log, which is written when raw logging is on.
+  QTemporaryDir dir;
+  const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
+  {
+    QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
+    QVERIFY(settings.open(QIODevice::WriteOnly));
+    settings.write("[logging]\nrsync_output=true\n");
+  }
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--list-only*) printf '%s\\n' "
+             "'-rw-r--r--          7 2026/11/20 10:00:00 build/old.txt' ;;\n"
+             "  *--dry-run*) printf '%s\\n' "
+             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|build/error.log' "
+             "'>f+++++++++|qpy-rsync|2|qpy-rsync||qpy-rsync|build/a.txt' ;;\n"
+             "esac\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  ui::MainWindow window;
+  app::StartupOptions options;
+  options.logFile = dir.path() + QStringLiteral("/logs/app-bench.log");
+  window.applyStartupOptions(options);
+  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) button->click();
+  }
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QMetaObject::invokeMethod(&window, "verifyPlan");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Verification matched")), 5000);
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
+  }
+  QVERIFY(journal != nullptr);
+  const QString text = journal->toPlainText();
+  for (const char* expected : {"rsync dry run finished in", "rsync destination listing finished in",
+                               "rsync verification finished in", "Destination metadata: 1 object(s)",
+                               "rsync record(s) written to"}) {
+    QVERIFY2(text.contains(QLatin1String(expected)), expected);
+  }
+  QVERIFY2(!text.contains(QStringLiteral("item(s) found")), qPrintable(text));
+  QVERIFY2(!text.contains(QStringLiteral("error.log")), qPrintable(text));
+  QVERIFY2(!text.contains(QStringLiteral("Comparison completed")), qPrintable(text));
+  QFile raw(dir.path() + QStringLiteral("/logs/rsync-bench.log"));
+  QVERIFY(raw.open(QIODevice::ReadOnly));
+  const QByteArray rawText = raw.readAll();
+  QVERIFY(rawText.contains("build/error.log"));
+  QVERIFY(rawText.contains("build/old.txt"));
+  qputenv("PATH", oldPath);
+  qputenv("XDG_CONFIG_HOME", oldConfig);
+}
+
+void UiTest::inventoryToggleGathersUnchangedAfterCompare() {
+  QTemporaryDir dir;
+  const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  QFile file(dir.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--list-only*) printf '%s\\n' "
+             "'-rw-r--r--          7 2026/11/20 10:00:00 same.txt' ;;\n"
+             "  *--dry-run*) printf '%s\\n' "
+             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|new.txt' ;;\n"
+             "esac\n");
+  file.close();
+  QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                              QFileDevice::ExeOwner));
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(QStringLiteral("/src"));
+  window.findChild<QLineEdit*>("destination-edit")->setText(QStringLiteral("/dst"));
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* inventory = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Inventory")) inventory = button;
+  }
+  QVERIFY(compare && inventory);
+  if (!inventory->isChecked()) inventory->click();
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Unchanged items: 1")), 5000);
+  const model::DataStore& store = window.findChild<ui::ComparisonView*>()->store();
+  QVERIFY(store.path_to_id.count("same.txt") == 1);
+  qputenv("PATH", oldPath);
+  qputenv("XDG_CONFIG_HOME", oldConfig);
 }
 
 void UiTest::excludedFileIsNotTransferredByRealSync() {

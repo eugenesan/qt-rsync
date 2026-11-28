@@ -97,6 +97,18 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   could show the row selected in some panes only). It now selects the first
   real item in all three panes, the folder only when the list is empty, and a
   reload keeps the item the cursor was on.
+- Fixed: every rsync run now journals its command, a start line and its
+  elapsed time; status-bar progress (for example "Comparing... N item(s)
+  found") is no longer copied into the journal, and duplicated result lines
+  are gone. The destination metadata and unchanged-items listings show a live
+  object count and journal their parse timing. Itemized records no longer
+  reach the journal (records whose names contained "error", "failed" or
+  "warning" were journaled in red during Verify and Sync); with Log raw rsync
+  output on, all raw output of all runs is written to rsync-<profile>.log as
+  that setting always described. The Inventory toolbar toggle and a checked
+  Unchanged box now gather the unchanged items after a comparison, as in qpy,
+  and the Unchanged toggle no longer lists again when the comparison already
+  has them.
 
 ## 0.2.1 — 2026-11-27
 
