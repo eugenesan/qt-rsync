@@ -29,6 +29,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QProcessEnvironment>
+#include <QPointer>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTime>
@@ -267,7 +268,6 @@ class MainWindow::Private {
   QToolButton* sourceOpen = nullptr;
   QToolButton* destinationOpen = nullptr;
   QToolButton* compare = nullptr;
-  QToolButton* verify = nullptr;
   QToolButton* sync = nullptr;
   QToolButton* undo = nullptr;
   QToolButton* cancel = nullptr;
@@ -283,7 +283,6 @@ class MainWindow::Private {
   QString layoutMode = QStringLiteral("normal");
   QAction* undoAction = nullptr;
   QAction* redoAction = nullptr;
-  QAction* verifyAction = nullptr;
   QAction* syncAction = nullptr;
   QComboBox* mode = nullptr;
   QLineEdit* search = nullptr;
@@ -300,6 +299,8 @@ class MainWindow::Private {
   // The last successful verification ran a second rsync dry run (rather
   // than checking the reviewed comparison); the sync dialog says which.
   bool verifiedByDryRun = false;
+  // The open review dialog, told about Verify runs.
+  QPointer<SyncDialog> syncDialog;
   // The last backup status journaled by updateBackupStatus().
   QString lastBackupMessage;
   // advanced/inventory_preload: the source listing was started together
@@ -320,7 +321,6 @@ class MainWindow::Private {
   QLabel* stateLabel = nullptr;
   core::ProcessSpec compareSpec;
   core::ProcessSpec verifySpec;
-  bool previewVerify = false;
   bool previewRequested = false;
   int overviewWidth = 620;
   QString locationBaselineSource;
@@ -484,7 +484,8 @@ MainWindow::MainWindow(QWidget* parent)
                      "Mirror: make Destination match Source, including "
                      "deletions.\n"
                      "New Only: copy missing items; do not update or delete "
-                     "existing items."));
+                     "existing items.\n\n"
+                     "Shortcut: F12 cycles the methods"));
   connect(d_->mode, qOverload<int>(&QComboBox::currentIndexChanged), this,
           [this](int index) {
             const auto mode =
@@ -542,30 +543,17 @@ MainWindow::MainWindow(QWidget* parent)
   connect(d_->inventoryAfter, &QAbstractButton::toggled, this,
           [this](bool checked) { d_->profile.inventoryAfterCompare = checked; });
 
-  // Toolbar: Verify/Synchronize/Cancel/Pause operation controls.
+  // Toolbar: Synchronize/Cancel/Pause operation controls. Verify lives in
+  // the review dialog that Synchronize opens.
   toolbarLayout->addWidget(verticalSeparator(toolbarRow));
-  addTool(
-      d_->verify, QStringLiteral("Verify"), QStringLiteral("verify"),
-      QStringLiteral(
-          "Optional diagnostic: check the selected decisions against the "
-          "plan.\n"
-          "Synchronization does not depend on this check.\n"
-          "When no checkbox decisions were changed after the comparison, the "
-          "latest comparison is reused immediately.\n"
-          "Otherwise a second rsync dry run checks the selected subset; that "
-          "run can be cancelled.\n"
-          "For SSH endpoints the dry run connects to the remote host again, "
-          "so the remote host must be reachable and credentials must be "
-          "available.\n\n"
-          "Shortcut: F8"));
   addTool(
       d_->sync, QStringLiteral("Synchronize"), QStringLiteral("sync"),
       QStringLiteral(
-          "Open the confirmation dialog and review the exact rsync command, "
-          "decision rules and counts before writing. Verification is an "
-          "optional diagnostic and is not required to synchronize.\n\n"
-          "Shortcut: F9"));
-  d_->verify->setEnabled(false);
+          "Open the review dialog: the exact rsync commands, the decision "
+          "rules and the counts. Verify the selected decisions there, then "
+          "synchronize. With verification required (Settings > Advanced), "
+          "Synchronize Now waits for a successful Verify.\n\n"
+          "Shortcut: F8"));
   d_->sync->setEnabled(false);
   setOperationControls(false);
   addTool(d_->cancel, QStringLiteral("Cancel"), QStringLiteral("cancel"),
@@ -631,7 +619,8 @@ MainWindow::MainWindow(QWidget* parent)
   d_->profileButton->setMenu(new QMenu(d_->profileButton));
   d_->profileButton->setPopupMode(QToolButton::InstantPopup);
   d_->profileButton->setToolTip(
-      QStringLiteral("Manage profiles (F2/F3, edit F4)\nRight-click for more options."));
+      QStringLiteral("Manage profiles (F2/F3, edit F4)\nRight-click for more options."
+                     "\n\nShortcut: F9"));
   connect(d_->profileButton->menu(), &QMenu::aboutToShow,
           this, &MainWindow::updateProfileMenu);
   styleTool(d_->profileButton);
@@ -703,7 +692,6 @@ MainWindow::MainWindow(QWidget* parent)
         d_->externalTools = core::loadExternalTools();
         d_->comparison->setExternalTools(d_->externalTools);
         applyActionColours();
-        updateVerificationVisibility();
         updateConflictUi();
       }
       return;
@@ -808,7 +796,8 @@ MainWindow::MainWindow(QWidget* parent)
           "while 'dir/a' finds paths ending in dir/a and '*dir/*.txt' finds "
           "matching files. Enter jumps to the next match, Shift+Enter to the "
           "previous one, Ctrl+G repeats it from anywhere. Searching does not "
-          "change the list."));
+          "change the list.\n\n"
+          "Shortcut: Ctrl+F"));
   toolbarLayout->addWidget(d_->search, 1);
   d_->searchStatus = new QLabel(toolbarRow);
   d_->searchStatus->setObjectName(QStringLiteral("search-status"));
@@ -819,7 +808,7 @@ MainWindow::MainWindow(QWidget* parent)
   toolbarLayout->addWidget(d_->searchStatus);
 
   addTool(d_->settingsButton, QStringLiteral("Settings"),
-          QStringLiteral("settings"), QStringLiteral("Settings"));
+          QStringLiteral("settings"), QStringLiteral("Settings\n\nShortcut: Ctrl+,"));
   connect(d_->settingsButton, &QAbstractButton::clicked, this, [this]() {
     SettingsDialog dialog(
           this, core::paths::appLogPath(
@@ -832,7 +821,6 @@ MainWindow::MainWindow(QWidget* parent)
       d_->externalTools = core::loadExternalTools();
       d_->comparison->setExternalTools(d_->externalTools);
       applyActionColours();
-      updateVerificationVisibility();
       updateConflictUi();
     }
   });
@@ -840,7 +828,8 @@ MainWindow::MainWindow(QWidget* parent)
   d_->layoutButton = layoutButton;
   layoutButton->setIcon(icons::toolbarIcon(QStringLiteral("layout")));
   layoutButton->setAccessibleName(QStringLiteral("Compare layout"));
-  layoutButton->setToolTip(QStringLiteral("Compare layout"));
+  layoutButton->setToolTip(QStringLiteral(
+      "Compare layout\n\nShortcut: Ctrl+Tab next, Ctrl+Shift+Tab previous"));
   auto* layoutMenu = new QMenu(layoutButton);
   const QVector<QPair<QString, QString>> layoutModes{
       {QStringLiteral("Normal"), QStringLiteral("normal")},
@@ -963,14 +952,10 @@ MainWindow::MainWindow(QWidget* parent)
   filtersAction->setShortcut(QKeySequence(Qt::Key_F7));
   connect(filtersAction, &QAction::triggered, d_->filtersButton,
           &QAbstractButton::click);
-  d_->verifyAction = actionsMenu->addAction(QStringLiteral("Verify Decisions"));
-  d_->verifyAction->setEnabled(false);
-  d_->verifyAction->setShortcut(QKeySequence(Qt::Key_F8));
-  connect(d_->verifyAction, &QAction::triggered, this, &MainWindow::verifyPlan);
-  auto* syncAction = actionsMenu->addAction(QStringLiteral("Synchronize"));
+  auto* syncAction = actionsMenu->addAction(QStringLiteral("Synchronize..."));
   syncAction->setEnabled(false);
   d_->syncAction = syncAction;
-  syncAction->setShortcut(QKeySequence(Qt::Key_F9));
+  syncAction->setShortcut(QKeySequence(Qt::Key_F8));
   connect(syncAction, &QAction::triggered, this, &MainWindow::synchronize);
   auto* cancelAction = actionsMenu->addAction(QStringLiteral("Cancel"));
   cancelAction->setShortcut(QKeySequence(Qt::Key_F10));
@@ -999,9 +984,11 @@ MainWindow::MainWindow(QWidget* parent)
             "<b>3. Decide.</b> Click the checkbox in the Decisions pane, or "
             "press Space on selected rows. Right-click for all choices. "
             "Excluded items are not synchronized.<br><br>"
-            "<b>4. Synchronize.</b> Press F9, review the command and rules, "
-            "then confirm. The comparison becomes stale after writing.<br><br>"
-            "F7 filters, F8 optional verification, F10 cancel, F11 pause."));
+            "<b>4. Synchronize.</b> Press F8 to review the commands and "
+            "rules, Verify the decisions there, then Synchronize Now. The "
+            "comparison becomes stale after writing.<br><br>"
+            "F2/F3 save/load, F4 profile, F6 unchanged items, F7 filters, "
+            "F9 profiles menu, F10 cancel, F11 pause, F12 method."));
     box.exec();
   };
   auto* helpMenu = menuBar()->addMenu(QStringLiteral("Help"));
@@ -1244,9 +1231,6 @@ MainWindow::MainWindow(QWidget* parent)
   d_->compare->setAttribute(Qt::WA_Hover, true);
   d_->compare->installEventFilter(this);
   connect(d_->compare, &QAbstractButton::clicked, this, &MainWindow::startCompare);
-  d_->verify->setAttribute(Qt::WA_Hover, true);
-  d_->verify->installEventFilter(this);
-  connect(d_->verify, &QAbstractButton::clicked, this, &MainWindow::verifyPlan);
   connect(d_->sync, &QAbstractButton::clicked, this, &MainWindow::synchronize);
   connect(d_->cancel, &QAbstractButton::clicked, this, &MainWindow::cancelOperation);
   d_->searchTimer = new QTimer(this);
@@ -1449,13 +1433,15 @@ MainWindow::MainWindow(QWidget* parent)
             readOperationOutput(d_->operationProcess);
           });
   // QAction shortcuts in the menu bar are not delivered on this KDE setup
-  // (the menu is exported to the global menu). Use window-level QShortcuts
-  // for the same keys so the keyboard works on every desktop.
+  // (the menu is exported to the global menu). Window-level QShortcuts
+  // below carry the keys. The actions keep their shortcuts so the menus show
+  // them, but only inside the menu itself; clearing them, as before, also
+  // removed every shortcut hint from the menus.
   for (QAction* top : menuBar()->actions()) {
     QMenu* submenu = top->menu();
     if (!submenu) continue;
     for (QAction* action : submenu->actions()) {
-      action->setShortcut(QKeySequence());
+      action->setShortcutContext(Qt::WidgetShortcut);
     }
   }
 
@@ -1473,8 +1459,8 @@ MainWindow::MainWindow(QWidget* parent)
     d_->filterBar->toggleUnchanged();
   });
   addKey(QKeySequence(Qt::Key_F7), [this]() { d_->filtersButton->click(); });
-  addKey(QKeySequence(Qt::Key_F8), &MainWindow::verifyPlan);
-  addKey(QKeySequence(Qt::Key_F9), &MainWindow::synchronize);
+  addKey(QKeySequence(Qt::Key_F8), &MainWindow::synchronize);
+  addKey(QKeySequence(Qt::Key_F9), [this]() { d_->profileButton->showMenu(); });
   addKey(QKeySequence(Qt::Key_F10), &MainWindow::cancelOperation);
   addKey(QKeySequence(Qt::Key_F11), [this]() {
     d_->pauseButton->toggle();
@@ -1556,7 +1542,6 @@ MainWindow::MainWindow(QWidget* parent)
   d_->externalTools = core::loadExternalTools();
   d_->comparison->setExternalTools(d_->externalTools);
   applyActionColours();
-  updateVerificationVisibility();
   updateConflictUi();
   updateStateIcons();
   restoreProfile();
@@ -1836,14 +1821,8 @@ void MainWindow::clearCommandPreview() {
 
 void MainWindow::showCommandPreview() {
   if (!d_->previewRequested || d_->operationActive) return;
-  core::ProcessSpec spec = d_->previewVerify ? d_->verifySpec : d_->compareSpec;
-  if (spec.program.isEmpty()) {
-    spec = d_->previewVerify
-               ? core::buildVerifySpec(
-                     d_->profile,
-                     d_->filterFile != nullptr ? d_->filterFile->fileName() : QString())
-               : core::buildCompareSpec(d_->profile);
-  }
+  core::ProcessSpec spec = d_->compareSpec;
+  if (spec.program.isEmpty()) spec = core::buildCompareSpec(d_->profile);
   if (spec.program.isEmpty()) return;
   clearCommandPreview();
   QTextDocument* document = d_->journal->document();
@@ -1858,9 +1837,7 @@ void MainWindow::showCommandPreview() {
                                        (text.green() + base.green()) / 2,
                                        (text.blue() + base.blue()) / 2));
   format.setFontItalic(true);
-  const QString marker = d_->previewVerify
-                             ? QStringLiteral("verify rsync preview: ")
-                             : QStringLiteral("compare rsync preview: ");
+  const QString marker = QStringLiteral("compare rsync preview: ");
   cursor.insertText(marker + QStringLiteral("$ ") +
                         spec.argv().join(QLatin1Char(' ')),
                     format);
@@ -1888,9 +1865,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     }
   }
   if (event->type() == QEvent::HoverEnter) {
-    if (watched == d_->compare) d_->previewVerify = false;
-    else if (watched == d_->verify) d_->previewVerify = true;
-    else return QMainWindow::eventFilter(watched, event);
+    if (watched != d_->compare) return QMainWindow::eventFilter(watched, event);
     d_->previewRequested = true;
     showCommandPreview();
   }
@@ -2158,7 +2133,6 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   // The comparison is not complete until the destination metadata listing
   // finishes. Keep Compare disabled and Sync/Verify unavailable meanwhile.
   setSyncEnabled(false);
-  setVerifyEnabled(false);
   d_->lastCompareSeconds = compareSeconds;
   d_->pendingCompareChanges = parsed.changes.size();
   const auto& summary = d_->plan.summary;
@@ -2538,7 +2512,6 @@ void MainWindow::finishComparison() {
     // rebuilding it here only repeated the same work a second time. Restore
     // the controls from the existing summary instead.
     const bool actionable = d_->plan.summary.included > 0;
-    setVerifyEnabled(actionable);
     setSyncEnabled(actionable);
     d_->compare->setEnabled(true);
     setOperationControls(false);
@@ -2632,7 +2605,6 @@ void MainWindow::refreshStaleness(const QString& reason, const QString& restored
     d_->stale = true;
     d_->verified = false;
     setSyncEnabled(false);
-    setVerifyEnabled(false);
     updateStateIcons();
     setStatus(QStringLiteral("Stale comparison: %1. Compare again to refresh results.")
                   .arg(reason));
@@ -2645,7 +2617,6 @@ void MainWindow::refreshStaleness(const QString& reason, const QString& restored
   updateStateIcons();
   const bool actionable = d_->plan.summary.included > 0;
   setSyncEnabled(actionable);
-  setVerifyEnabled(actionable);
   setStatus(restoredMessage.isEmpty()
                 ? QStringLiteral("Comparison options restored; the comparison is current again.")
                 : restoredMessage);
@@ -2682,13 +2653,6 @@ void MainWindow::setSyncEnabled(bool enabled) {
   if (d_->syncAction != nullptr) d_->syncAction->setEnabled(enabled);
 }
 
-void MainWindow::setVerifyEnabled(bool enabled) {
-  d_->verify->setEnabled(enabled);
-  if (d_->verifyAction != nullptr) {
-    d_->verifyAction->setEnabled(enabled && d_->verifyAction->isVisible());
-  }
-}
-
 void MainWindow::refreshPlan(bool quick) {
   d_->planDirty = false;
   if (quick) {
@@ -2706,7 +2670,6 @@ void MainWindow::refreshPlan(bool quick) {
   d_->comparison->store().modified_decisions = d_->plan.summary.modified;
   d_->comparison->refreshDecisionHeader();
   const bool actionable = d_->plan.summary.included > 0;
-  setVerifyEnabled(actionable);
   setSyncEnabled(actionable);
 }
 
@@ -2729,10 +2692,9 @@ void MainWindow::verifyPlan() {
   // As in qpy, Verify checks the plan against the comparison the user
   // reviewed. A second rsync dry run re-scans the live tree and reports
   // unrelated changes (caches, browser profiles) as mismatches, so it runs
-  // only when both "verification/enabled" and "verification/rsync" are on.
+  // only with "verification/rsync".
   core::storage::Settings settings;
   const bool rsyncCheck =
-      settings.value(QStringLiteral("verification/enabled"), false).toBool() &&
       settings.value(QStringLiteral("verification/rsync"), false).toBool();
   if (!rsyncCheck) {
     appendJournalLine(QStringLiteral(
@@ -2740,19 +2702,27 @@ void MainWindow::verifyPlan() {
     finishVerification(d_->changes, &d_->comparison->decisions(), false);
     return;
   }
-  // One rules file per operation; the previous one is no longer used.
-  delete d_->filterFile;
-  d_->filterFile = new QTemporaryFile(
-      QDir::tempPath() + QStringLiteral("/qt-rsync-plan-XXXXXX.rules"), this);
-  if (!d_->filterFile->open()) {
-    setStatus(QStringLiteral("Could not write decision rules."));
-    return;
+  // The review dialog shows the rules file Verify and Synchronize share;
+  // otherwise one rules file per operation.
+  if (d_->syncDialog == nullptr || d_->filterFile == nullptr) {
+    delete d_->filterFile;
+    d_->filterFile = new QTemporaryFile(
+        QDir::tempPath() + QStringLiteral("/qt-rsync-plan-XXXXXX.rules"), this);
+    if (!d_->filterFile->open()) {
+      setStatus(QStringLiteral("Could not write decision rules."));
+      notifyVerification(SyncDialog::Outcome::Failed,
+                         QStringLiteral("Could not write decision rules."), true);
+      return;
+    }
+    d_->filterFile->write(core::decisionFilterText(d_->plan).toUtf8());
+    d_->filterFile->flush();
   }
-  d_->filterFile->write(core::decisionFilterText(d_->plan).toUtf8());
-  d_->filterFile->flush();
   const core::ProcessSpec spec =
       core::buildVerifySpec(d_->profile, d_->filterFile->fileName());
-  if (refuseToStart(spec)) return;
+  if (refuseToStart(spec)) {
+    notifyVerification(SyncDialog::Outcome::Failed, d_->status->text(), true);
+    return;
+  }
   setProcessEnvironment(spec, d_->operationProcess);
   d_->verifySpec = spec;
   clearCommandPreview();
@@ -2767,7 +2737,15 @@ void MainWindow::verifyPlan() {
   beginRsyncRun(d_->operationProcess, QStringLiteral("verification"), spec);
   setOperationControls(true);
   setProgressStatus(QStringLiteral("Verifying..."));
+  if (d_->syncDialog != nullptr) d_->syncDialog->verificationStarted();
   startRsyncProcess(d_->operationProcess, spec);
+}
+
+void MainWindow::notifyVerification(SyncDialog::Outcome outcome, const QString& message,
+                                    bool secondDryRun) {
+  if (d_->syncDialog != nullptr) {
+    d_->syncDialog->verificationFinished(outcome, message, secondDryRun);
+  }
 }
 
 void MainWindow::synchronize() {
@@ -2796,7 +2774,26 @@ void MainWindow::synchronize() {
 
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
                     d_->verified, d_->verifiedByDryRun);
-  if (dialog.exec() != QDialog::Accepted) return;
+  // Verify lives here. With verification enabled in Settings it is
+  // required: Synchronize Now waits for a successful Verify.
+  {
+    core::storage::Settings settings;
+    const bool required =
+        settings.value(QStringLiteral("verification/enabled"), false).toBool();
+    const bool rsyncCheck =
+        settings.value(QStringLiteral("verification/rsync"), false).toBool();
+    dialog.setVerification(
+        required, rsyncCheck ? core::buildVerifySpec(d_->profile, d_->filterFile->fileName())
+                                   .argv()
+                                   .join(QLatin1Char(' '))
+                             : QString());
+  }
+  connect(&dialog, &SyncDialog::verifyRequested, this, &MainWindow::verifyPlan);
+  connect(&dialog, &SyncDialog::stopRequested, this, &MainWindow::cancelOperation);
+  d_->syncDialog = &dialog;
+  const int result = dialog.exec();
+  d_->syncDialog = nullptr;
+  if (result != QDialog::Accepted) return;
   d_->compareAfterSync = dialog.compareAfterSync();
   setProcessEnvironment(spec, d_->operationProcess);
   clearCommandPreview();
@@ -2820,6 +2817,10 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
   d_->pauseButton->setChecked(false);
   if (d_->cancelled) {
     d_->cancelled = false;
+    if (d_->verifying) {
+      notifyVerification(SyncDialog::Outcome::Cancelled,
+                         QStringLiteral("Verification stopped."), true);
+    }
     d_->syncing = false;
     d_->verifying = false;
     d_->progress->hide();
@@ -2873,7 +2874,6 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->verified = false;
     updateStateIcons();
     setSyncEnabled(false);
-    setVerifyEnabled(false);
     d_->stateLabel->setText(
         QStringLiteral("State: Stale after synchronization"));
     d_->stateLabel->setStyleSheet(QStringLiteral("color: #EA580C;"));
@@ -2901,6 +2901,8 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->verified = false;
     setStatus(QStringLiteral("Verification failed: %1").arg(failure()));
     playCompletionSound(QStringLiteral("error"));
+    notifyVerification(SyncDialog::Outcome::Failed,
+                       QStringLiteral("Verification failed: %1").arg(failure()), true);
     return;
   }
   const core::ParseResult parsed = core::parseOutput(
@@ -2915,6 +2917,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
                   "Verification failed: could not parse rsync output: %1")
                   .arg(parsed.error));
     playCompletionSound(QStringLiteral("error"));
+    notifyVerification(SyncDialog::Outcome::Failed, d_->status->text(), true);
     return;
   }
   // qpy compares the second run without decisions: the rules file already
@@ -2946,6 +2949,8 @@ void MainWindow::finishVerification(const QVector<core::Change>& actualChanges,
             .arg(model::qpy_format_size(summary.includedSize)));
     setStatus(QStringLiteral("Selected decisions verified."));
     playCompletionSound(QStringLiteral("success"));
+    notifyVerification(SyncDialog::Outcome::Verified,
+                       QStringLiteral("Selected decisions verified."), secondDryRun);
     return;
   }
   const QStringList reports = writeMismatchReports(lists, mismatch, secondDryRun);
@@ -2960,9 +2965,13 @@ void MainWindow::finishVerification(const QVector<core::Change>& actualChanges,
     appendJournalLine(QStringLiteral("Full lists for a diff tool: %1 %2")
                           .arg(reports.at(1), reports.at(2)));
   }
+  notifyVerification(SyncDialog::Outcome::Mismatch,
+                     QStringLiteral("Verification found a mismatch: %1.").arg(summary),
+                     secondDryRun);
   // The dialog stays short; the details are a file the user can read,
   // search and compare, not a text box with hundreds of thousands of lines.
-  QMessageBox box(this);
+  QMessageBox box(d_->syncDialog != nullptr ? static_cast<QWidget*>(d_->syncDialog.data())
+                                            : static_cast<QWidget*>(this));
   box.setIcon(QMessageBox::Warning);
   box.setWindowTitle(QStringLiteral("Verification mismatch"));
   box.setText(secondDryRun
@@ -3955,13 +3964,10 @@ void MainWindow::updateStateIcons() {
                             ? icons::badgedIcon(preserve, info)
                             : preserve);
 
-  QIcon verify = icons::toolbarIcon(QStringLiteral("verify"));
-  if (d_->verified) {
-    verify = icons::badgedIcon(verify, info);
-  } else if (d_->stale) {
-    verify = icons::badgedIcon(verify, warning);
-  }
-  d_->verify->setIcon(verify);
+  // The verified state, formerly on the Verify button, marks Synchronize.
+  QIcon sync = icons::toolbarIcon(QStringLiteral("sync"));
+  if (d_->verified) sync = icons::badgedIcon(sync, info);
+  d_->sync->setIcon(sync);
 
   QIcon profile = icons::toolbarIcon(QStringLiteral("profile"));
   if (!d_->profilePath.isEmpty()) {
@@ -3983,17 +3989,6 @@ void MainWindow::updateConflictUi() {
                            .toBool();
   d_->filterBar->setConflictsAvailable(enabled);
   d_->comparison->setConflictsVisible(enabled);
-}
-
-void MainWindow::updateVerificationVisibility() {
-  core::storage::Settings settings;
-  const bool enabled =
-      settings.value(QStringLiteral("verification/enabled"), false).toBool();
-  if (d_->verify != nullptr) d_->verify->setVisible(enabled);
-  if (d_->verifyAction != nullptr) {
-    d_->verifyAction->setVisible(enabled);
-    d_->verifyAction->setEnabled(enabled && d_->verify->isEnabled());
-  }
 }
 
 void MainWindow::refreshSearchMatches() {

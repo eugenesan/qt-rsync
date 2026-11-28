@@ -8,6 +8,7 @@
 #include "core/Change.h"
 #include "core/Command.h"
 #include "core/Plan.h"
+#include "ui/SyncDialog.h"
 #include "core/Storage.h"
 #include "ui/ActionFilterBar.h"
 
@@ -55,7 +56,6 @@ class MainWindow : public QMainWindow {
   void setOperationControls(bool enabled);
   void updateOpenButtonStates();
   void onLocationChanged();
-  void setVerifyEnabled(bool enabled);
   void queueSetting(const QString& key, const QVariant& value);
   void flushSettings();
   void refreshDiagnosticsSettings();
@@ -110,9 +110,10 @@ class MainWindow : public QMainWindow {
   void refreshSearchMatches();
   void stepSearch(int direction);
   void applyActionColours();
-  void updateVerificationVisibility();
   void updateConflictUi();
   void updateBackupStatus();
+  void notifyVerification(SyncDialog::Outcome outcome, const QString& message,
+                          bool secondDryRun);
   // Compares what the comparison was made with to the current options and
   // locations: stale when they differ (or after a sync), current again when
   // every change was reverted.

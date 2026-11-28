@@ -1,13 +1,15 @@
 #include "ui/SyncDialog.h"
 
 #include <QCheckBox>
-#include <QDialogButtonBox>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QHBoxLayout>
 #include <QSplitter>
 #include <QVBoxLayout>
 
@@ -32,36 +34,47 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        const core::ExecutionPlan& plan,
                        const QString& filterFilePath, QWidget* parent,
                        bool verified, bool secondDryRun)
-    : QDialog(parent) {
-  setWindowTitle(QStringLiteral("Confirm synchronization"));
-  resize(720, 700);
+    : QDialog(parent), verified_(verified) {
+  setWindowTitle(QStringLiteral("Review synchronization"));
+  // Wide rather than tall: room for long command and rule lines and for the
+  // buttons, and the journal behind it stays visible.
+  resize(1180, 600);
+  if (parent != nullptr) {
+    const QRect frame = parent->window()->frameGeometry();
+    move(frame.center().x() - width() / 2, frame.top() + 60);
+  }
   auto* layout = new QVBoxLayout(this);
 
   const auto& summary = plan.summary;
-  auto* heading = new QLabel(
-      QStringLiteral("Review %1 synchronization (fingerprint: %2)")
-          .arg(verified ? QStringLiteral("verified") : QStringLiteral("selected"),
-               plan.itemsFingerprint.left(12)),
-      this);
-  heading->setObjectName(QStringLiteral("confirmation-heading"));
-  heading->setStyleSheet(QStringLiteral("font-weight: bold;"));
-  heading->setWordWrap(true);
-  layout->addWidget(heading);
+  fingerprint_ = plan.itemsFingerprint.left(12);
+  heading_ = new QLabel(this);
+  heading_->setObjectName(QStringLiteral("confirmation-heading"));
+  heading_->setStyleSheet(QStringLiteral("font-weight: bold;"));
+  heading_->setWordWrap(true);
+  layout->addWidget(heading_);
 
+  auto* body = new QHBoxLayout();
+  layout->addLayout(body, 1);
+
+  // Left: what will happen.
+  auto* left = new QWidget(this);
+  left->setFixedWidth(400);
+  auto* leftLayout = new QVBoxLayout(left);
+  leftLayout->setContentsMargins(0, 0, 0, 0);
   auto* details = new QFormLayout();
   details->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-  details->addRow(QStringLiteral("Source"), new QLabel(profile.source.path, this));
-  details->addRow(QStringLiteral("Destination"),
-                  new QLabel(profile.destination.path, this));
-  details->addRow(
-      QStringLiteral("Backup"),
-      new QLabel(profile.backup.directory.isEmpty()
-                     ? QStringLiteral("Disabled")
-                     : profile.backup.directory,
-                 this));
-  details->addRow(QStringLiteral("Nested protection"),
-                  new QLabel(QStringLiteral("Not required"), this));
-  layout->addLayout(details);
+  const auto value = [this](const QString& text) {
+    auto* label = new QLabel(text, this);
+    label->setWordWrap(true);
+    label->setToolTip(text);
+    return label;
+  };
+  details->addRow(QStringLiteral("Source"), value(profile.source.rsyncOperand()));
+  details->addRow(QStringLiteral("Destination"), value(profile.destination.rsyncOperand()));
+  details->addRow(QStringLiteral("Backup"),
+                  value(profile.backup.directory.isEmpty() ? QStringLiteral("Disabled")
+                                                           : profile.backup.directory));
+  leftLayout->addLayout(details);
 
   auto* grid = new QGridLayout();
   grid->setColumnStretch(1, 1);
@@ -85,7 +98,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   addCell(3, 1, QString::number(summary.retainedDestinationOnly));
   addCell(3, 2, QStringLiteral("Delete"));
   addCell(3, 3, QString::number(summary.deletions));
-  layout->addLayout(grid);
+  leftLayout->addLayout(grid);
 
   auto* warning = new QLabel(
       summary.destructive > 0
@@ -100,28 +113,34 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
           ? QStringLiteral("color: #B91C1C; font-weight: bold;")
           : QStringLiteral("color: #15803D; font-weight: bold;"));
   warning->setWordWrap(true);
-  layout->addWidget(warning);
+  leftLayout->addWidget(warning);
+  leftLayout->addStretch(1);
+  details_ = new QLabel(this);
+  details_->setObjectName(QStringLiteral("confirmation-details"));
+  details_->setStyleSheet(QStringLiteral("font-weight: bold;"));
+  details_->setWordWrap(true);
+  leftLayout->addWidget(details_);
+  body->addWidget(left);
 
-  auto* commandLabel = new QLabel(QStringLiteral("rsync command"), this);
-  commandLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
-  // Command and rules share a vertical splitter: the command is short, the
-  // rules can be long and keep the free space.
+  // Right: the command and the decision rules, in a splitter.
   auto* commandPanel = new QWidget(this);
   auto* commandLayout = new QVBoxLayout(commandPanel);
   commandLayout->setContentsMargins(0, 0, 0, 0);
-  commandLayout->addWidget(commandLabel);
-  auto* command = new QPlainTextEdit(this);
-  command->setReadOnly(true);
-  command->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-  command->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-  command->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  command->setPlainText(
-      core::buildSyncSpec(profile, filterFilePath).argv().join(' '));
-  command->setToolTip(command->toPlainText());
-  commandLayout->addWidget(command);
+  commandLabel_ = new QLabel(this);
+  commandLabel_->setObjectName(QStringLiteral("command-label"));
+  commandLabel_->setStyleSheet(QStringLiteral("font-weight: bold;"));
+  commandLayout->addWidget(commandLabel_);
+  command_ = new QPlainTextEdit(this);
+  command_->setObjectName(QStringLiteral("command-preview"));
+  command_->setReadOnly(true);
+  command_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+  command_->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+  command_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  commandLayout->addWidget(command_);
+  syncCommand_ = core::buildSyncSpec(profile, filterFilePath).argv().join(' ');
 
   auto* rulesLabel = new QLabel(
-      QStringLiteral("Decision rules (%1)")
+      QStringLiteral("Decision rules, used by Verify and Synchronize (%1)")
           .arg(QFileInfo(filterFilePath).fileName()),
       this);
   rulesLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
@@ -130,12 +149,13 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   rulesLayout->setContentsMargins(0, 0, 0, 0);
   rulesLayout->addWidget(rulesLabel);
   auto* rules = new QPlainTextEdit(this);
+  rules->setObjectName(QStringLiteral("rules-preview"));
   rules->setReadOnly(true);
-  rules->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-  rules->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  rules->setLineWrapMode(QPlainTextEdit::NoWrap);
   const QString ruleText = core::decisionFilterText(plan);
-  rules->setPlainText(ruleText);
-  rules->setToolTip(ruleText);
+  rules->setPlainText(ruleText.isEmpty()
+                          ? QStringLiteral("# No rules: every compared change is selected.")
+                          : ruleText);
   rulesLayout->addWidget(rules);
   auto* splitter = new QSplitter(Qt::Vertical, this);
   splitter->setObjectName(QStringLiteral("confirmation-preview-splitter"));
@@ -145,44 +165,167 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   splitter->addWidget(rulesPanel);
   splitter->setStretchFactor(0, 0);
   splitter->setStretchFactor(1, 1);
-  splitter->setSizes({140, 300});
-  layout->addWidget(splitter, 1);
+  splitter->setSizes({120, 360});
+  body->addWidget(splitter, 1);
 
+  // Bottom: the verification state and the buttons.
+  auto* bottom = new QHBoxLayout();
+  compareAfter_ = new QCheckBox(QStringLiteral("Compare again after synchronization"), this);
+  compareAfter_->setChecked(true);
+  compareAfter_->setToolTip(QStringLiteral(
+      "Run a fresh dry run as soon as the transfer completes so the "
+      "comparison and overview reflect the new state."));
+  bottom->addWidget(compareAfter_);
+  state_ = new QLabel(this);
+  state_->setObjectName(QStringLiteral("verification-state"));
+  state_->setWordWrap(true);
+  bottom->addWidget(state_, 1);
+  progress_ = new QProgressBar(this);
+  progress_->setRange(0, 0);
+  progress_->setFixedWidth(120);
+  progress_->hide();
+  bottom->addWidget(progress_);
+  verify_ = new QPushButton(QStringLiteral("Verify"), this);
+  verify_->setObjectName(QStringLiteral("verify-button"));
+  verify_->setAutoDefault(false);
+  synchronize_ = new QPushButton(QStringLiteral("Synchronize Now"), this);
+  synchronize_->setObjectName(QStringLiteral("synchronize-button"));
+  synchronize_->setAutoDefault(false);
+  close_ = new QPushButton(QStringLiteral("Cancel"), this);
+  close_->setObjectName(QStringLiteral("close-button"));
+  close_->setAutoDefault(false);
+  for (QPushButton* button : {verify_, synchronize_}) {
+    button->setAttribute(Qt::WA_Hover, true);
+    button->installEventFilter(this);
+    bottom->addWidget(button);
+  }
+  bottom->addWidget(close_);
+  layout->addLayout(bottom);
+  connect(verify_, &QPushButton::clicked, this, &SyncDialog::verifyRequested);
+  connect(synchronize_, &QPushButton::clicked, this, &SyncDialog::accept);
+  connect(close_, &QPushButton::clicked, this, &SyncDialog::reject);
+
+  setDetails(secondDryRun);
+  setVerification(false, QString());
+}
+
+void SyncDialog::setDetails(bool secondDryRun) {
+  heading_->setText(QStringLiteral("Review %1 synchronization (fingerprint: %2)")
+                        .arg(verified_ ? QStringLiteral("verified") : QStringLiteral("selected"),
+                             fingerprint_));
   // Say what the verification was based on, only when one ran.
-  const QString verificationNote =
-      !verified ? QString()
+  const QString note =
+      !verified_ ? QString()
       : secondDryRun
           ? QStringLiteral("This confirmation is based on a verified second dry run. ")
           : QStringLiteral(
                 "This confirmation is based on decisions verified against the "
                 "reviewed comparison. ");
-  auto* confirmation = new QLabel(
-      verificationNote +
-      QStringLiteral(
-          "Confirming will launch write-capable rsync for the reviewed Source "
-          "and Destination. The private decision filter is created for this "
-          "confirmation and removed after execution."),
-      this);
-  confirmation->setObjectName(QStringLiteral("confirmation-details"));
-  confirmation->setStyleSheet(QStringLiteral("font-weight: bold;"));
-  confirmation->setWordWrap(true);
-  layout->addWidget(confirmation);
+  details_->setText(note +
+                    QStringLiteral(
+                        "Confirming will launch write-capable rsync for the reviewed "
+                        "Source and Destination. The private decision filter is "
+                        "created for this confirmation and removed after execution."));
+}
 
-  compareAfter_ = new QCheckBox(
-      QStringLiteral("Compare again after synchronization"), this);
-  compareAfter_->setChecked(true);
-  compareAfter_->setToolTip(QStringLiteral(
-      "Run a fresh dry run as soon as the transfer completes so the "
-      "comparison and overview reflect the new state."));
-  layout->addWidget(compareAfter_);
+void SyncDialog::setVerification(bool required, const QString& verifyCommand) {
+  required_ = required;
+  verifyCommand_ = verifyCommand;
+  verify_->setToolTip(
+      verifyCommand.isEmpty()
+          ? QStringLiteral("Check the selected decisions against the reviewed "
+                           "comparison (no rsync run).")
+          : QStringLiteral("Run a second rsync dry run with the decision rules and "
+                           "compare it with the reviewed comparison."));
+  synchronize_->setToolTip(QStringLiteral("Run the write-capable rsync shown above."));
+  if (!verified_) {
+    state_->setText(required ? QStringLiteral("Verification is required before "
+                                              "synchronizing.")
+                             : QStringLiteral("Verification is optional."));
+    state_->setStyleSheet(QString());
+  }
+  // The default action: Verify while it is needed, otherwise Synchronize.
+  const bool verifyFirst = required && !verified_;
+  (verifyFirst ? verify_ : synchronize_)->setDefault(true);
+  (verifyFirst ? synchronize_ : verify_)->setDefault(false);
+  (verifyFirst ? verify_ : synchronize_)->setFocus();
+  showCommand(verifyFirst);
+  updateButtons();
+}
 
-  auto* buttons = new QDialogButtonBox(
-      QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-  buttons->button(QDialogButtonBox::Ok)
-      ->setText(QStringLiteral("Synchronize Now"));
-  connect(buttons, &QDialogButtonBox::accepted, this, &SyncDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, this, &SyncDialog::reject);
-  layout->addWidget(buttons);
+void SyncDialog::showCommand(bool verify) {
+  if (verify) {
+    commandLabel_->setText(QStringLiteral("Verify"));
+    command_->setPlainText(
+        verifyCommand_.isEmpty()
+            ? QStringLiteral("No rsync run: the selected decisions are checked "
+                             "against the comparison you reviewed. Enable \"Verify "
+                             "with a second rsync dry run\" in Settings > Advanced "
+                             "for a dry run with these rules.")
+            : verifyCommand_);
+  } else {
+    commandLabel_->setText(QStringLiteral("Synchronize: rsync command"));
+    command_->setPlainText(syncCommand_);
+  }
+  command_->setToolTip(command_->toPlainText());
+}
+
+void SyncDialog::updateButtons() {
+  verify_->setEnabled(!verifying_);
+  synchronize_->setEnabled(!verifying_ && (!required_ || verified_));
+  compareAfter_->setEnabled(!verifying_);
+  close_->setText(verifying_ ? QStringLiteral("Stop") : QStringLiteral("Cancel"));
+  close_->setToolTip(verifying_ ? QStringLiteral("Stop the verification.")
+                                : QStringLiteral("Close without synchronizing."));
+  progress_->setVisible(verifying_);
+}
+
+void SyncDialog::verificationStarted() {
+  verifying_ = true;
+  state_->setText(QStringLiteral("Verifying the selected decisions..."));
+  state_->setStyleSheet(QString());
+  updateButtons();
+}
+
+void SyncDialog::verificationFinished(Outcome outcome, const QString& message,
+                                      bool secondDryRun) {
+  verifying_ = false;
+  verified_ = outcome == Outcome::Verified;
+  static const char* colours[] = {"#15803D", "#B45309", "#B91C1C", "#6B7280"};
+  state_->setText(message);
+  state_->setStyleSheet(QStringLiteral("color: %1; font-weight: bold;")
+                            .arg(QLatin1String(colours[static_cast<int>(outcome)])));
+  setDetails(secondDryRun);
+  updateButtons();
+  if (verified_) {
+    synchronize_->setDefault(true);
+    verify_->setDefault(false);
+    synchronize_->setFocus();
+    showCommand(false);
+  }
+}
+
+bool SyncDialog::eventFilter(QObject* watched, QEvent* event) {
+  // Hovering a button shows the command it runs; leaving it shows the
+  // default action's command again.
+  if (event->type() == QEvent::HoverEnter) {
+    if (watched == verify_) showCommand(true);
+    if (watched == synchronize_) showCommand(false);
+  } else if (event->type() == QEvent::HoverLeave &&
+             (watched == verify_ || watched == synchronize_)) {
+    showCommand(required_ && !verified_);
+  }
+  return QDialog::eventFilter(watched, event);
+}
+
+void SyncDialog::reject() {
+  // Esc, the window's close button and Stop end a running verification
+  // first; the dialog closes only when nothing runs.
+  if (verifying_) {
+    emit stopRequested();
+    return;
+  }
+  QDialog::reject();
 }
 
 bool SyncDialog::compareAfterSync() const {

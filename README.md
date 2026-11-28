@@ -116,15 +116,15 @@ items.
 
 ### 5. Verify and synchronize
 
-**Verify Decisions** (F8) builds an immutable plan of your selection and runs
-a second dry run with it. If the result differs from what you see, the
-execution is blocked and the difference is reported. Verification is optional
-and its toolbar button is hidden until **Settings → Advanced** enables the
-verification controls.
-
-**Synchronize** (F9) opens the confirmation dialog with the endpoints, the
-counts, the destructive operations and the backup configuration. Only after
-you confirm, a write-capable `rsync` runs with the verified plan. The
+**Synchronize** (F8) opens the review dialog: the endpoints, the counts, the
+destructive operations, the backup configuration, the decision rules and the
+rsync command (hover **Verify** or **Synchronize Now** to see the command each
+runs). **Verify** checks the selected decisions against the comparison you
+reviewed, or, with **Settings → Advanced → Verify with a second rsync dry
+run**, runs a second dry run; a mismatch is written to a report beside the
+logs. With **Require verification before synchronizing** on, Synchronize Now
+waits for a successful Verify; otherwise Verify is optional and a mismatch
+only warns. After you confirm, a write-capable `rsync` runs with the plan. The
 comparison is then marked stale; it is up to you to press Compare when you
 want a fresh view, so the journal still shows what the sync just did.
 
@@ -192,7 +192,8 @@ tool that the system offers, with the preference of Git.
 | F2 / F3 | save and load a profile |
 | F4 | edit the profile |
 | F5 / F6 / F7 | compare, inventory, filters |
-| F8 / F9 | verify the decisions, synchronize |
+| F8 | review, verify and synchronize |
+| F9 | the profiles menu |
 | F10 / F11 | cancel a running operation, pause it |
 | F12 | cycle the synchronization method |
 | Ctrl+F | focus the filter field |

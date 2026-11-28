@@ -187,6 +187,16 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   whatever the filters show, and lists excluded items and kept destination-
   only items under Not synced with their sizes (deletions weigh their
   destination size).
+- Verify moved into the review dialog that Synchronize (F8) opens. The dialog
+  is wide (summary beside the command and the decision rules) with Verify,
+  Synchronize Now and Cancel; hovering a button shows the command it runs.
+  Settings > Advanced > Require verification before synchronizing (the former
+  Show the Verify Decisions check) keeps Synchronize Now disabled until Verify
+  succeeds; otherwise Verify is optional and a mismatch only warns. A running
+  rsync verification shows progress in the dialog and Cancel becomes Stop. The
+  toolbar Verify button is gone; F9 opens the profiles menu. Menus show their
+  shortcuts again, and the method selector, search field, Settings and layout
+  buttons name theirs.
 
 ## 0.2.1 — 2026-11-27
 

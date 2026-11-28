@@ -7,6 +7,7 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QKeyEvent>
+#include <functional>
 #include <QTextEdit>
 #include "ui/ActionFilterBar.h"
 #include <QContextMenuEvent>
@@ -274,6 +275,9 @@ class UiTest : public QObject {
   void comparisonHasTheFocusAfterCompare();
   void preservedDecisionsKeepTheirUndoSteps();
   void overviewVisualAndSyncModes();
+  void reviewDialogRequiresVerificationWhenEnabled();
+  void reviewDialogVerifyIsOptionalAndStoppable();
+  void menuActionsShowTheirShortcuts();
 };
 
 void UiTest::initTestCase() {
@@ -527,7 +531,7 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QVERIFY(toolsTableFound);
   for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
     if (box->text().contains(QStringLiteral("timing"))) box->setChecked(true);
-    if (box->text().contains(QStringLiteral("Verify Decisions"))) {
+    if (box->text().contains(QStringLiteral("Require verification"))) {
       QVERIFY2(!box->isChecked(), "verification must default to off");
     }
   }
@@ -562,22 +566,20 @@ void UiTest::verifyAndSyncKeepComparisonStale() {
   edits.at(0)->setText(gSrc);
   edits.at(1)->setText(gDst);
   QAbstractButton* compare = nullptr;
-  QAbstractButton* verify = nullptr;
   QAbstractButton* sync = nullptr;
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) compare = button;
-    if (button->text() == QLatin1String("Verify")) verify = button;
     if (button->text() == QLatin1String("Synchronize")) sync = button;
+    // Verify moved into the review dialog.
+    QVERIFY(button->text() != QLatin1String("Verify"));
   }
-  QVERIFY(compare && verify && sync);
+  QVERIFY(compare && sync);
   compare->click();
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
-  QVERIFY(verify->isEnabled());
   QVERIFY(sync->isEnabled());
 
-  verify->click();
-  QTest::qWait(100);
+  QMetaObject::invokeMethod(&window, "verifyPlan");
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text() == QStringLiteral("Selected decisions verified."), 5000);
 
@@ -2754,7 +2756,7 @@ void UiTest::syncIsDisabledOnStartup() {
   QVERIFY(!syncButton->isEnabled());
   QAction* syncAction = nullptr;
   for (QAction* action : window.findChildren<QAction*>()) {
-    if (action->text() == QStringLiteral("Synchronize")) syncAction = action;
+    if (action->text() == QStringLiteral("Synchronize...")) syncAction = action;
   }
   QVERIFY(syncAction != nullptr);
   QVERIFY(!syncAction->isEnabled());
@@ -2892,11 +2894,12 @@ void UiTest::startupActionStatesMatchPython() {
   QVERIFY(undo != nullptr && redo != nullptr);
   QVERIFY(!undo->isEnabled());
   QVERIFY(!redo->isEnabled());
-  QAction* verify = findAction(QStringLiteral("Verify Decisions"));
-  QVERIFY(verify != nullptr);
-  QVERIFY(!verify->isEnabled());
-  QVERIFY(findAction(QStringLiteral("Synchronize")) != nullptr);
-  QVERIFY(!findAction(QStringLiteral("Synchronize"))->isEnabled());
+  // Verify is in the review dialog; the menu opens it with F8.
+  QVERIFY(findAction(QStringLiteral("Verify Decisions")) == nullptr);
+  QAction* sync = findAction(QStringLiteral("Synchronize..."));
+  QVERIFY(sync != nullptr);
+  QVERIFY(!sync->isEnabled());
+  QCOMPARE(sync->shortcut(), QKeySequence(Qt::Key_F8));
 }
 
 void UiTest::journalSeverityColoursMatchPython() {
@@ -3017,12 +3020,11 @@ void UiTest::dialogRoundTripsCoverPortedFields() {
   core::Decisions decisions;
   const auto plan = core::buildExecutionPlan(profile, changes, decisions);
   ui::SyncDialog sync(profile, plan, QStringLiteral("/tmp/rules"));
-  QCOMPARE(sync.windowTitle(), QStringLiteral("Confirm synchronization"));
-  auto* syncButtons = sync.findChild<QDialogButtonBox*>();
-  QVERIFY(syncButtons != nullptr);
-  QVERIFY(syncButtons->button(QDialogButtonBox::Ok)->isEnabled());
-  QCOMPARE(syncButtons->button(QDialogButtonBox::Ok)->text(),
-           QStringLiteral("Synchronize Now"));
+  QCOMPARE(sync.windowTitle(), QStringLiteral("Review synchronization"));
+  auto* synchronizeNow = sync.findChild<QPushButton*>(QStringLiteral("synchronize-button"));
+  QVERIFY(synchronizeNow != nullptr);
+  QVERIFY(synchronizeNow->isEnabled());
+  QCOMPARE(synchronizeNow->text(), QStringLiteral("Synchronize Now"));
   const QString allText = sync.findChildren<QLabel*>().size() > 0
                               ? sync.findChildren<QLabel*>().first()->text()
                               : QString();
@@ -4693,6 +4695,140 @@ void UiTest::overviewVisualAndSyncModes() {
   }
   folders.sort();
   QCOMPARE(folders, (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+}
+
+namespace {
+// Runs `body` on the review dialog once it is open (inside its exec()).
+void onReviewDialog(std::function<void(ui::SyncDialog*)> body) {
+  QTimer::singleShot(100, [body]() {
+    auto* dialog = qobject_cast<ui::SyncDialog*>(QApplication::activeModalWidget());
+    if (dialog == nullptr) return;
+    body(dialog);
+  });
+}
+}  // namespace
+
+void UiTest::reviewDialogRequiresVerificationWhenEnabled() {
+  ScopedSettings settings("[verification]\nenabled=true\n");
+  FakeRsync rsync("case \"$*\" in\n"
+                  "  *--dry-run*) printf '%s\\n' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QTest::qWait(200);
+  QStringList seen;
+  onReviewDialog([&seen](ui::SyncDialog* dialog) {
+    auto* verify = dialog->findChild<QPushButton*>(QStringLiteral("verify-button"));
+    auto* synchronize = dialog->findChild<QPushButton*>(QStringLiteral("synchronize-button"));
+    auto* state = dialog->findChild<QLabel*>(QStringLiteral("verification-state"));
+    auto* label = dialog->findChild<QLabel*>(QStringLiteral("command-label"));
+    auto* command = dialog->findChild<QPlainTextEdit*>(QStringLiteral("command-preview"));
+    // Required: Synchronize Now waits; Verify is the default and its
+    // command (here: no rsync run) is shown.
+    seen << QString::number(synchronize->isEnabled()) << QString::number(verify->isDefault())
+         << label->text() << state->text();
+    QVERIFY(command->toPlainText().startsWith(QStringLiteral("No rsync run")));
+    // Hovering Synchronize Now shows the sync command.
+    QEvent enter(QEvent::HoverEnter);
+    QApplication::sendEvent(synchronize, &enter);
+    seen << QString::number(command->toPlainText().startsWith(QStringLiteral("rsync")));
+    QEvent leave(QEvent::HoverLeave);
+    QApplication::sendEvent(synchronize, &leave);
+    verify->click();
+    seen << state->text() << QString::number(synchronize->isEnabled())
+         << QString::number(synchronize->isDefault());
+    dialog->reject();
+  });
+  buttonWithText(window, QStringLiteral("Synchronize"))->click();
+  QCOMPARE(seen, (QStringList{QStringLiteral("0"), QStringLiteral("1"), QStringLiteral("Verify"),
+                              QStringLiteral("Verification is required before synchronizing."),
+                              QStringLiteral("1"), QStringLiteral("Selected decisions verified."),
+                              QStringLiteral("1"), QStringLiteral("1")}));
+}
+
+void UiTest::reviewDialogVerifyIsOptionalAndStoppable() {
+  // Optional verification with the rsync check: Synchronize Now is the
+  // default and available; a slow Verify can be stopped without closing.
+  ScopedSettings settings("[verification]\nenabled=false\nrsync=true\n");
+  QTemporaryDir dir;
+  const QByteArray marker = (dir.path() + QStringLiteral("/compared")).toUtf8();
+  FakeRsync rsync("case \"$*\" in\n"
+                  "  *--dry-run*)\n"
+                  "    if [ -e '" + marker + "' ]; then exec sleep 10; fi\n"
+                  "    touch '" + marker + "'\n"
+                  "    printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QTest::qWait(200);
+  QStringList seen;
+  bool stillOpen = false;
+  onReviewDialog([&](ui::SyncDialog* dialog) {
+    auto* verify = dialog->findChild<QPushButton*>(QStringLiteral("verify-button"));
+    auto* synchronize = dialog->findChild<QPushButton*>(QStringLiteral("synchronize-button"));
+    auto* close = dialog->findChild<QPushButton*>(QStringLiteral("close-button"));
+    auto* state = dialog->findChild<QLabel*>(QStringLiteral("verification-state"));
+    auto* label = dialog->findChild<QLabel*>(QStringLiteral("command-label"));
+    seen << QString::number(synchronize->isEnabled()) << QString::number(synchronize->isDefault())
+         << label->text();
+    // Hovering Verify shows its rsync dry run.
+    QEvent enter(QEvent::HoverEnter);
+    QApplication::sendEvent(verify, &enter);
+    auto* command = dialog->findChild<QPlainTextEdit*>(QStringLiteral("command-preview"));
+    seen << QString::number(command->toPlainText().contains(QStringLiteral("--dry-run")) &&
+                            command->toPlainText().contains(QStringLiteral("--filter=merge")));
+    verify->click();
+    QTest::qWait(200);
+    seen << state->text() << close->text() << QString::number(synchronize->isEnabled());
+    close->click();  // Stop
+    const bool stopped = QTest::qWaitFor(
+        [state]() { return state->text() == QLatin1String("Verification stopped."); }, 5000);
+    seen << QString::number(stopped);
+    seen << state->text() << close->text();
+    stillOpen = dialog->isVisible();
+    dialog->reject();
+  });
+  buttonWithText(window, QStringLiteral("Synchronize"))->click();
+  QCOMPARE(seen, (QStringList{QStringLiteral("1"), QStringLiteral("1"),
+                              QStringLiteral("Synchronize: rsync command"), QStringLiteral("1"),
+                              QStringLiteral("Verifying the selected decisions..."),
+                              QStringLiteral("Stop"), QStringLiteral("0"), QStringLiteral("1"),
+                              QStringLiteral("Verification stopped."), QStringLiteral("Cancel")}));
+  QVERIFY(stillOpen);
+}
+
+void UiTest::menuActionsShowTheirShortcuts() {
+  // Menu actions keep their keys so the menus show them; the window-level
+  // shortcuts deliver them.
+  ui::MainWindow window;
+  const auto shortcutOf = [&window](const QString& text) {
+    for (QAction* action : window.findChildren<QAction*>()) {
+      if (action->text() == text) return action->shortcut();
+    }
+    return QKeySequence(QStringLiteral("missing"));
+  };
+  QCOMPARE(shortcutOf(QStringLiteral("Synchronize...")), QKeySequence(Qt::Key_F8));
+  QCOMPARE(shortcutOf(QStringLiteral("Compare")), QKeySequence(Qt::Key_F5));
+  QCOMPARE(shortcutOf(QStringLiteral("Undo Decision")), QKeySequence(QKeySequence::Undo));
+  for (QAction* top : window.menuBar()->actions()) {
+    if (top->menu() == nullptr) continue;
+    for (QAction* action : top->menu()->actions()) {
+      if (!action->shortcut().isEmpty()) {
+        QCOMPARE(action->shortcutContext(), Qt::WidgetShortcut);
+      }
+    }
+  }
 }
 
 QTEST_MAIN(UiTest)

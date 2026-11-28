@@ -145,7 +145,10 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   filter), `TreeDelegate` (chevron/indent for name columns).
 - **Dialogs/editors** — `SettingsDialog` (four tabs, plain INI settings),
   `ProfileEditorDialog` (Options/Preservation/Backup/Filters), `SyncDialog`
-  (confirmation, fingerprint, rules, `compareAfterSync`), `UseAsLocationDialog`
+  (the review dialog Synchronize/F8 opens: summary, rules, command; Verify
+  asks MainWindow through `verifyRequested` and is told the outcome via
+  `verificationStarted`/`verificationFinished`; required verification gates
+  Synchronize Now; hovering a button shows its command), `UseAsLocationDialog`
   (both-sides/cancel + optional filter adaptation), `LockedProfileDialog`
   (retry/temporary copy/quit), `FilterEditorWidget` (rules, highlighter,
   line numbers, validation).

@@ -420,14 +420,14 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
   auto* advanced = new QWidget(tabs);
   auto* advancedLayout = new QVBoxLayout(advanced);
   verification_ = new QCheckBox(
-      QStringLiteral("Show the Verify Decisions check"), advanced);
+      QStringLiteral("Require verification before synchronizing"), advanced);
   verification_->setChecked(
       settings.value(QStringLiteral("verification/enabled"), false).toBool());
   verification_->setToolTip(
       QStringLiteral(
-          "Off by default. Shows an optional consistency check between the "
-          "selected decisions and the execution plan. Synchronization does "
-          "not depend on it."));
+          "Off by default: Verify in the review dialog (Synchronize, F8) is "
+          "optional, and a mismatch only warns. On: Synchronize Now stays "
+          "disabled until Verify succeeds."));
   advancedLayout->addWidget(verification_);
   verificationRsync_ = new QCheckBox(
       QStringLiteral("Verify with a second rsync dry run"), advanced);
@@ -435,10 +435,11 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
       settings.value(QStringLiteral("verification/rsync"), false).toBool());
   verificationRsync_->setToolTip(
       QStringLiteral(
-          "Off by default. Re-scans the live tree and reports differences "
-          "from the reviewed comparison as a warning. On a changing "
-          "directory this will report unrelated changes; re-compare close "
-          "to verification to reduce them."));
+          "Off by default: Verify checks the selected decisions against the "
+          "reviewed comparison, with no rsync run. On: Verify runs a second "
+          "rsync dry run with the decision rules. It re-scans the live tree, "
+          "so on a changing directory it reports unrelated changes; "
+          "re-compare close to verification to reduce them."));
   advancedLayout->addWidget(verificationRsync_);
   detectInherited_ = new QCheckBox(
       QStringLiteral(
@@ -528,20 +529,13 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
   advancedLayout->addSpacing(24);
   auto* advancedHint = new QLabel(
       QStringLiteral(
-          "Verification checks are diagnostics, not gates: the "
-          "synchronization confirmation dialog remains the final review "
-          "before writing, and the optional rsync check needs Verify "
-          "Decisions."),
+          "Verify is in the review dialog that Synchronize (F8) opens. "
+          "Unless it is required above, it is a diagnostic, not a gate: the "
+          "review dialog remains the final check before writing."),
       advanced);
   advancedHint->setWordWrap(true);
   advancedLayout->addWidget(advancedHint);
   advancedLayout->addStretch(1);
-  connect(verification_, &QCheckBox::toggled, verificationRsync_,
-          &QWidget::setEnabled);
-  connect(verificationRsync_, &QCheckBox::toggled, this, [this](bool checked) {
-    if (checked && !verification_->isChecked()) verification_->setChecked(true);
-  });
-  verificationRsync_->setEnabled(verification_->isChecked());
 
   tabs->addTab(advanced, QStringLiteral("Advanced"));
 
