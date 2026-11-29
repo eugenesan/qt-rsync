@@ -318,6 +318,7 @@ class UiTest : public QObject {
   void reviewDialogEndpointsDoNotOverlap();
   void menuActionsShowTheirShortcuts();
   void profileSaveAsksForConfirmation();
+  void exitPromptCancelReturnsCancel();
 };
 
 void UiTest::initTestCase() {
@@ -3468,6 +3469,26 @@ void UiTest::exitSavePromptOffersSaveAs() {
   QVERIFY(labels.contains(QStringLiteral("Save")));
   QVERIFY(labels.contains(QStringLiteral("Save As...")));
   QVERIFY(labels.contains(QStringLiteral("Don't Save")));
+  QVERIFY(labels.contains(QStringLiteral("Cancel")));
+}
+
+void UiTest::exitPromptCancelReturnsCancel() {
+  QWidget parent;
+  QTimer::singleShot(0, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* box = qobject_cast<QMessageBox*>(widget);
+      if (box == nullptr || !box->isVisible()) continue;
+      for (QAbstractButton* button : box->buttons()) {
+        if (button->text() == QLatin1String("Cancel")) {
+          button->click();
+          return;
+        }
+      }
+    }
+  });
+  const auto choice =
+      ui::MainWindow::askSaveProfile(&parent, QStringLiteral("Changed: Filters"), true);
+  QCOMPARE(choice, ui::MainWindow::SaveChoice::Cancel);
 }
 
 void UiTest::headerMenuTogglesExactSections() {

@@ -3748,6 +3748,10 @@ void MainWindow::saveProfileAs() {
   core::storage::saveProfile(path, d_->profile);
   d_->profileLock = std::move(lock);
   setProfilePath(path);
+  // A freshly saved file is the new baseline; otherwise closing immediately
+  // would ask to save the profile we just wrote.
+  d_->baselineProfile = d_->profile;
+  d_->hasBaseline = true;
   setStatus(QStringLiteral("Profile saved: %1").arg(QFileInfo(path).fileName()));
 }
 
@@ -3776,6 +3780,10 @@ void MainWindow::saveCurrentProfile() {
   box.setDefaultButton(save);
   box.exec();
   if (box.clickedButton() != save) return;
+  writeCurrentProfile();
+}
+
+void MainWindow::writeCurrentProfile() {
   core::storage::saveProfile(d_->profilePath, d_->profile);
   setProfilePath(d_->profilePath);
   d_->baselineProfile = d_->profile;
@@ -3975,12 +3983,18 @@ MainWindow::SaveChoice MainWindow::askSaveProfile(QWidget* parent,
                                   QMessageBox::ActionRole);
   auto* discard = prompt.addButton(QStringLiteral("Don't Save"),
                                    QMessageBox::DestructiveRole);
+  auto* cancel = prompt.addButton(QStringLiteral("Cancel"),
+                                  QMessageBox::RejectRole);
   if (!hasProfilePath) save->setEnabled(false);
   prompt.setDefaultButton(hasProfilePath ? save : saveAs);
   prompt.exec();
+  // A RejectRole button also makes the window-manager close button dismiss
+  // the prompt instead of leaving a modal dialog stranded on screen.
+  if (prompt.clickedButton() == cancel || prompt.result() == QDialog::Rejected) {
+    return SaveChoice::Cancel;
+  }
   if (prompt.clickedButton() == save) return SaveChoice::Save;
   if (prompt.clickedButton() == saveAs) return SaveChoice::SaveAs;
-  Q_UNUSED(discard)
   return SaveChoice::Discard;
 }
 
@@ -4028,13 +4042,17 @@ void MainWindow::closeEvent(QCloseEvent* event) {
                            .arg(QFileInfo(d_->profilePath).fileName());
     switch (askSaveProfile(this, question, !d_->profilePath.isEmpty())) {
       case SaveChoice::Save:
-        saveCurrentProfile();
+        // The exit prompt is already the confirmation; do not ask again.
+        writeCurrentProfile();
         break;
       case SaveChoice::SaveAs:
         saveProfileAs();
         break;
       case SaveChoice::Discard:
         break;
+      case SaveChoice::Cancel:
+        event->ignore();
+        return;
     }
   }
   QMainWindow::closeEvent(event);

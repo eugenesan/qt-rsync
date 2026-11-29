@@ -24,7 +24,7 @@ namespace qt_rsync::ui {
 class MainWindow : public QMainWindow {
   Q_OBJECT
  public:
-  enum class SaveChoice { Save, SaveAs, Discard };
+  enum class SaveChoice { Save, SaveAs, Discard, Cancel };
   static SaveChoice askSaveProfile(QWidget* parent, const QString& question,
                                    bool hasProfilePath);
 
@@ -100,6 +100,7 @@ class MainWindow : public QMainWindow {
   void loadProfileFile(const QString& path);
   void saveProfileAs();
   void saveCurrentProfile();
+  void writeCurrentProfile();
   void loadProfile();
   void resetProfile();
   void updateProfileMenu();

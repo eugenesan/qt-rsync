@@ -47,7 +47,7 @@ export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 ./build.sh --build-dir /tmp/qt-rsync-check   # argument wins over the env var
 ./test.sh --build-dir /tmp/qt-rsync-check
 
-# CTest: exactly core (71), ui (122) and install
+# CTest: exactly core (71), ui (123) and install
 ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 
 # Single test / list functions
@@ -113,8 +113,8 @@ without agent/askpass".
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (71 cases) and `tests/test_ui.cpp` (122 cases)
-  — 193 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (71 cases) and `tests/test_ui.cpp` (123 cases)
+  — 194 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -332,8 +332,8 @@ round-trips; see `docs/testing.md`.
   benchmark. ADR-009..013 cover in-dialog verification, overview Visual/Sync,
   undecidable unchanged rows, completion sounds and sandboxing. ADR-014 records
   the passwordless-key-only SSH model and future askpass/terminal options.
-- `docs/testing.md` — commands, oracle strategy, current 193-case status
-  (71 core, 122 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 194-case status
+  (71 core, 123 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark and remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
