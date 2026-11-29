@@ -7,6 +7,13 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Compare now shows "Comparing... building file list" until rsync emits its
+  first itemized record, instead of a zero count that looked like a stalled
+  parser. The final tail is counted through the same live path.
+- Journal command lines and the review dialog's command preview are now
+  shell-quoted, so copying a command with filter rules or paths containing
+  spaces reproduces the exact argv.
+
 - `--debug` now journals and profiles one-time timestamps for the first
   successful stdout read from each rsync spool and the first itemized record
   seen by the compare parser. This distinguishes rsync's file-list phase from
@@ -31,8 +38,8 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   reports named `<profile>-<report|plan|comparison|rsync>-<timestamp>.txt`.
   No random-suffix `QTemporaryFile`/`QTemporaryDir` is used for these purposes,
   and reports no longer accumulate in the XDG cache. Pre-1.x filenames are
-  ignored, not migrated. See ADR-015. Test counts are 71 core and 125 UI
-  cases (196); `tempRootHoldsSpoolRulesDiffAndReports` covers the new layout.
+  ignored, not migrated. See ADR-015. Test counts are 72 core and 126 UI
+  cases (198); `tempRootHoldsSpoolRulesDiffAndReports` covers the new layout.
 - The exit "Save profile" prompt now has a Cancel button, so its window close
   button dismisses it and keeps the application open instead of leaving a
   stranded modal dialog. Saving (including Save As) also refreshes the profile
@@ -71,7 +78,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   diagnostics" checkbox is gone and `logging/debug` is no longer read or
   written; an old value in a settings file is ignored. The new `--debug`
   startup option enables the same diagnostics for one launch without
-  changing the setting. Test counts are now 71 core and 125 UI cases (196);
+  changing the setting. Test counts are now 72 core and 126 UI cases (198);
   `debugFlagEnablesDiagnosticsForLaunch` covers the CLI override.
 - `build.sh` and `test.sh` accept `--build-dir PATH` (`--build-dir=PATH` or a
   bare first path also works). The argument overrides `QT_RSYNC_BUILD_DIR`;

@@ -321,6 +321,7 @@ class UiTest : public QObject {
   void profileSaveAsksForConfirmation();
   void exitPromptCancelReturnsCancel();
   void debugReportsFirstStdoutRead();
+  void compareShowsFileListPhase();
 };
 
 void UiTest::initTestCase() {
@@ -5593,6 +5594,24 @@ void UiTest::debugReportsFirstStdoutRead() {
   const QString text = journal->toPlainText();
   QVERIFY(text.contains(QStringLiteral("first stdout read after")));
   QVERIFY(text.contains(QStringLiteral("first itemized record after")));
+}
+
+void UiTest::compareShowsFileListPhase() {
+  // rsync emits nothing while it builds the file list; the UI should say so
+  // instead of showing a zero count that looks like a stalled parser.
+  FakeRsync rsync("/bin/sleep 1\n"
+                  "printf '%s\\n' "
+                  "'>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-29|qpy-rsync|a.txt'\\n"
+                  "/bin/sleep 1\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->setText(gSrc);
+  window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))->setText(gDst);
+  auto* status = window.findChild<QLineEdit*>(QStringLiteral("status-label"));
+  QVERIFY(status != nullptr);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  QVERIFY(status->text().startsWith(QStringLiteral("Comparing... building file list")));
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
 }
 
 QTEST_MAIN(UiTest)

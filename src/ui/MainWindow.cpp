@@ -1385,44 +1385,7 @@ MainWindow::MainWindow(QWidget* parent)
     if (chunk.isEmpty()) return;
     d_->compareBytes += chunk;
     recordRsyncOutput(d_->compareProcess, chunk);
-    // Count records on complete lines only; a partial last line waits for
-    // the next chunk. The check works on bytes, so nothing is decoded here.
-    const char* data = d_->compareBytes.constData();
-    const qsizetype size = d_->compareBytes.size();
-    qsizetype start = d_->compareScanned;
-    for (qsizetype index = start; index < size; ++index) {
-      const char character = data[index];
-      if (character != '\n' && character != '\r') continue;
-      if (index > start &&
-          core::looksLikeItemizedRecord(QByteArrayView(data + start, index - start))) {
-        if (d_->compareItemsFound == 0 && core::perfEnabled()) {
-          const auto run = d_->rsyncRuns.find(d_->compareProcess);
-          if (run != d_->rsyncRuns.end() && !run->firstRecordReported) {
-            run->firstRecordReported = true;
-            const qint64 elapsed = run->clock.elapsed();
-            appendJournalLine(
-                QStringLiteral("rsync dry run: first itemized record after %1 ms")
-                    .arg(elapsed));
-            core::perfLog("stdout.first-record.dry-run", elapsed);
-          }
-        }
-        ++d_->compareItemsFound;
-      }
-      start = index + 1;
-    }
-    d_->compareScanned = start;
-    const bool batchReady =
-        d_->compareItemsFound - d_->compareItemsReported >= kCompareProgressBatch;
-    const bool timeReady = d_->compareProgressClock.elapsed() >= 250;
-    if (d_->compareItemsFound != d_->compareItemsReported &&
-        (batchReady || timeReady)) {
-      d_->compareItemsReported = d_->compareItemsFound;
-      // Progress, not a result: the journal keeps the command, the timing
-      // and the summary only.
-      setProgressStatus(
-          QStringLiteral("Comparing... %1 item(s) found").arg(d_->compareItemsFound));
-      d_->compareProgressClock.restart();
-    }
+    countCompareRecords();
   });
   // Rsync writes itemized records, progress and the statistics block to the
   // same stream. Keep every line for the verification diff, but only progress
@@ -1919,7 +1882,7 @@ void MainWindow::showCommandPreview() {
   format.setFontItalic(true);
   const QString marker = QStringLiteral("compare rsync preview: ");
   cursor.insertText(marker + QStringLiteral("$ ") +
-                        spec.argv().join(QLatin1Char(' ')),
+                        spec.shellCommand(),
                     format);
   cursor.block().setUserData(new PreviewBlockData);
   d_->journal->setTextCursor(cursor);
@@ -2078,7 +2041,9 @@ void MainWindow::startCompare() {
   d_->progress->setRange(0, 0);
   d_->progress->setValue(0);
   d_->progress->show();
-  setProgressStatus(QStringLiteral("Comparing... 0 item(s) found"));
+  // rsync emits no itemized records while it builds the file list. Say so
+  // instead of showing a zero count that looks like a stalled parser.
+  setProgressStatus(QStringLiteral("Comparing... building file list"));
   d_->pauseButton->setChecked(false);
   startRsyncProcess(d_->compareProcess, spec);
 }
@@ -2097,9 +2062,13 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   const QByteArray tail = readStdout(d_->compareProcess);
   d_->spools[d_->compareProcess].detach();
   output.append(tail);
-  // A fast rsync can finish before the spool timer sees any bytes; the final
-  // tail still contains the first record, so report it here too.
-  reportFirstItemizedRecord(output);
+  // A fast rsync can finish before the spool timer sees any bytes. Feed the
+  // final tail through the live counter too, so the first record is reported
+  // and the status stops saying "building file list".
+  d_->compareBytes = output;
+  countCompareRecords();
+  d_->compareBytes.clear();
+  d_->compareScanned = 0;
   recordRsyncOutput(d_->compareProcess, tail);
   const QByteArray errorBytes = d_->compareProcess->readAllStandardError();
   recordRsyncOutput(d_->compareProcess, errorBytes);
@@ -3306,7 +3275,7 @@ void MainWindow::openDiff(const QString& path) {
                                spec.error);
       return;
     }
-    appendJournalLine(QStringLiteral("$ ") + spec.argv().join(QLatin1Char(' ')));
+    appendJournalLine(QStringLiteral("$ ") + spec.shellCommand());
     QProcess fetch(this);
     setProcessEnvironment(spec, &fetch);
     fetch.start(spec.program, spec.arguments);
@@ -3511,18 +3480,44 @@ QByteArray MainWindow::readStdout(QProcess* process) {
   return bytes;
 }
 
-void MainWindow::reportFirstItemizedRecord(const QByteArray& output) {
-  if (!core::perfEnabled()) return;
-  const auto run = d_->rsyncRuns.find(d_->compareProcess);
-  if (run == d_->rsyncRuns.end() || run->firstRecordReported) return;
-  for (const QByteArray& line : output.split('\n')) {
-    if (!core::looksLikeItemizedRecord(QByteArrayView(line).trimmed())) continue;
-    run->firstRecordReported = true;
-    const qint64 elapsed = run->clock.elapsed();
-    appendJournalLine(QStringLiteral("rsync dry run: first itemized record after %1 ms")
-                          .arg(elapsed));
-    core::perfLog("stdout.first-record.dry-run", elapsed);
-    return;
+void MainWindow::countCompareRecords() {
+  // Count records on complete lines only; a partial last line waits for the
+  // next chunk. The check works on bytes, so nothing is decoded here.
+  const char* data = d_->compareBytes.constData();
+  const qsizetype size = d_->compareBytes.size();
+  qsizetype start = d_->compareScanned;
+  for (qsizetype index = start; index < size; ++index) {
+    const char character = data[index];
+    if (character != '\n' && character != '\r') continue;
+    if (index > start &&
+        core::looksLikeItemizedRecord(QByteArrayView(data + start, index - start))) {
+      if (d_->compareItemsFound == 0 && core::perfEnabled()) {
+        const auto run = d_->rsyncRuns.find(d_->compareProcess);
+        if (run != d_->rsyncRuns.end() && !run->firstRecordReported) {
+          run->firstRecordReported = true;
+          const qint64 elapsed = run->clock.elapsed();
+          appendJournalLine(
+              QStringLiteral("rsync dry run: first itemized record after %1 ms")
+                  .arg(elapsed));
+          core::perfLog("stdout.first-record.dry-run", elapsed);
+        }
+      }
+      ++d_->compareItemsFound;
+    }
+    start = index + 1;
+  }
+  d_->compareScanned = start;
+  const bool batchReady =
+      d_->compareItemsFound - d_->compareItemsReported >= kCompareProgressBatch;
+  const bool timeReady = d_->compareProgressClock.elapsed() >= 250;
+  if (d_->compareItemsFound != d_->compareItemsReported &&
+      (batchReady || timeReady)) {
+    d_->compareItemsReported = d_->compareItemsFound;
+    // Progress, not a result: the journal keeps the command, the timing
+    // and the summary only.
+    setProgressStatus(
+        QStringLiteral("Comparing... %1 item(s) found").arg(d_->compareItemsFound));
+    d_->compareProgressClock.restart();
   }
 }
 
@@ -3536,7 +3531,7 @@ void MainWindow::startRsyncProcess(QProcess* process, const core::ProcessSpec& s
 
 void MainWindow::beginRsyncRun(QProcess* process, const QString& label,
                                const core::ProcessSpec& spec) {
-  appendJournalLine(QStringLiteral("$ ") + spec.argv().join(' '));
+  appendJournalLine(QStringLiteral("$ ") + spec.shellCommand());
   appendJournalLine(QStringLiteral("rsync %1 start clock set.").arg(label));
   Private::RsyncRun run;
   run.label = label;

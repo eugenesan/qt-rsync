@@ -173,7 +173,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   command_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   commandLayout->addWidget(command_);
   syncCommand_ =
-      core::buildSyncSpec(profile, filterFilePath, rsyncProgram).argv().join(' ');
+      core::buildSyncSpec(profile, filterFilePath, rsyncProgram).shellCommand();
 
   auto* rulesLabel = new QLabel(
       QStringLiteral("Decision rules, used by Verify and Synchronize (%1)")

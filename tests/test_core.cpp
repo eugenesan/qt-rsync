@@ -104,6 +104,7 @@ class CoreTest : public QObject {
 
   // rsync command construction
   void compareSpecUsesDryRunAndDestinationInventory();
+  void shellCommandQuotesFilterArguments();
   void syncSpecIsWriteCapableAndHasNoDryRun();
   void filterMergePrecedesUserFilters();
   void mirrorAndFuzzyChangeDeleteTiming();
@@ -826,6 +827,25 @@ void CoreTest::planFreshnessAcceptsSyntheticDelete() {
   const auto plan = buildExecutionPlan(testProfile(), changes, decisions);
   QVERIFY(checkPlanFreshness(plan, testProfile(), changes,
                              decisionSignature(decisions)).fresh);
+}
+
+void CoreTest::shellCommandQuotesFilterArguments() {
+  ProcessSpec spec;
+  spec.program = QStringLiteral("rsync");
+  spec.arguments << QStringLiteral("--filter=merge /tmp/qt-rsync-plan.rules")
+                 << QStringLiteral("--filter") << QStringLiteral("- *.tmp")
+                 << QStringLiteral("--out-format=%i|qpy-rsync|%n");
+  QCOMPARE(spec.shellCommand(),
+           QStringLiteral(
+               "rsync '--filter=merge /tmp/qt-rsync-plan.rules' --filter "
+               "'- *.tmp' '--out-format=%i|qpy-rsync|%n'"));
+  // A path with a single quote is escaped without changing the argv form.
+  ProcessSpec quoted;
+  quoted.program = QStringLiteral("rsync");
+  quoted.arguments << QStringLiteral("/tmp/alice's data");
+  QCOMPARE(quoted.shellCommand(),
+           QStringLiteral("rsync '/tmp/alice'\\''s data'"));
+  QCOMPARE(quoted.argv().at(1), QStringLiteral("/tmp/alice's data"));
 }
 
 void CoreTest::compareSpecUsesDryRunAndDestinationInventory() {

@@ -18,6 +18,10 @@ struct ProcessSpec {
   QString error;
 
   [[nodiscard]] QStringList argv() const;
+  // Shell-quoted form for the journal and the command preview, so copying it
+  // into a terminal reproduces the exact argv (filter rules and paths can
+  // contain spaces or shell metacharacters).
+  [[nodiscard]] QString shellCommand() const;
 };
 
 // Session environment for a remote rsync, taken from `host`: a valid

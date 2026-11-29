@@ -193,6 +193,29 @@ QStringList ProcessSpec::argv() const {
   return result;
 }
 
+namespace {
+QString shellQuote(const QString& value) {
+  const QString safe = QStringLiteral("_./:=,@%+~-");
+  bool needsQuotes = value.isEmpty();
+  for (const QChar character : value) {
+    if (!character.isLetterOrNumber() && !safe.contains(character)) {
+      needsQuotes = true;
+      break;
+    }
+  }
+  if (!needsQuotes) return value;
+  QString quoted = value;
+  quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+  return QLatin1Char('\'') + quoted + QLatin1Char('\'');
+}
+}  // namespace
+
+QString ProcessSpec::shellCommand() const {
+  QStringList result{shellQuote(program)};
+  for (const QString& argument : arguments) result << shellQuote(argument);
+  return result.join(QLatin1Char(' '));
+}
+
 ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFile,
                              const QString& rsyncProgram) {
   QStringList args{QStringLiteral("--dry-run"),

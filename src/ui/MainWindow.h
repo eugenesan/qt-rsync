@@ -77,7 +77,7 @@ class MainWindow : public QMainWindow {
   // OutputSpool in MainWindow.cpp) and reads what it wrote so far.
   void startRsyncProcess(QProcess* process, const core::ProcessSpec& spec);
   QByteArray readStdout(QProcess* process);
-  void reportFirstItemizedRecord(const QByteArray& output);
+  void countCompareRecords();
   void beginRsyncRun(QProcess* process, const QString& label,
                      const core::ProcessSpec& spec);
   void recordRsyncOutput(QProcess* process, const QByteArray& bytes);
