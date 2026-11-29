@@ -299,8 +299,8 @@ Install the binary, desktop entry and icon with:
 cmake --install "$QT_RSYNC_BUILD_DIR" --prefix /usr/local
 ```
 
-`"$QT_RSYNC_BUILD_DIR/bin/qt-rsync" --version` includes the checkout commit, so
-a shared binary can be identified.
+`"$QT_RSYNC_BUILD_DIR/bin/qt-rsync" --version` includes the build's source
+revision, so a shared binary can be traced to its origin.
 
 ### Command line options
 

@@ -5,8 +5,8 @@
 Copy this prompt verbatim into a **fresh session** whose working directory is
 `/home/user/Develop/src/qt-rsync`. It contains everything needed to continue
 development without access to the earlier qpy-rsync sessions. The canonical
-copy is committed as `docs/bootstrap.md` so it survives reboots and /tmp
-cleanup.
+copy lives in the repository at `docs/bootstrap.md` so it survives reboots
+and /tmp cleanup.
 
 ## 1. Project identity and constraints
 
@@ -16,12 +16,11 @@ cleanup.
 - Single source of truth: one C++ core decision store / comparison dataset;
   the Qt item models only project it. No Python runtime, no QML, no `.ui`
   files, no second internal state, no Python↔C++ bridge.
-- Version: `0.2.1` (tag `0.2.1`, `CMakeLists.txt`, `debian/changelog`), but
-  **HEAD is unreleased**: `CHANGELOG.md` has a large `Unreleased` section for
-  the Nov 28 2026 cycle of optimizations, bug fixes and UI changes.
-  qpy-rsync is `0.4.1` (tag `0.4.1`, branch `main`, at `a77134f`).
-- **Never push** unless the user explicitly approves. All work is committed
-  locally on `master`.
+- Version: `0.3.0`, released `2026-11-28` (`CMakeLists.txt`,
+  `debian/changelog`, `CHANGELOG.md`). That release covers the Nov 28 cycle of
+  optimizations, bug fixes and UI changes. qpy-rsync `0.4.1` is the
+  behavioural oracle.
+- **Never push** unless the user explicitly approves — keep all work local.
 - **Do not repack `.deb` files on every iteration** — package rebuilds only at
   release milestones, when the user asks.
 - qpy-rsync is the **behavioural oracle** for porting: compare outcomes for
@@ -29,22 +28,10 @@ cleanup.
   (no Python/C++ implementation details in the name).
 - Settings/state must be plain human-editable INI values — **no b64 anywhere**.
   No settings/profile import/migration from qpy into Qt. Profiles stay JSON.
-- Recent git state (at the time this prompt was written):
-  - `master` is at the tip of the Nov 28 cycle: feature commit `3da2ae5`, then
-    a local docs refresh, README/screenshot refresh and this bootstrap-state
-    update. It is well ahead of `origin/master`; all work is local and
-    **not pushed**. The working tree is clean after those commits.
-  - `origin/master` is at `f1631dc`; the whole Nov 28 cycle is local only.
-  - `master-cc` and `master-cc-orig` are identical replays, both at `4371422`
-    — same tree as `master`'s tip but different commit IDs (not ancestors).
-  - `master-b4-cc` at `f1631dc` — baseline before the split/README work.
-  - `master-b4-split` at `0ee3800` (tag `0.2.1`) — snapshot of master before
-    the separation work; `master-split` was fast-forwarded into master and
-    deleted.
-  - qpy `main` at `a77134f` (release `0.4.1`, tag `0.4.1`); a deleted
-    `debian/files` was present in that checkout during this docs pass.
-  - Release packages built: `/home/user/Develop/src/qt-rsync_0.2.1-0_amd64.deb`
-    and `/home/user/Develop/src/qpy-rsync_0.4.1-0_amd64.deb`.
+- State at hand-off: all work is local and unpushed. Exact revisions,
+  branch names and ahead/behind counts are a snapshot in the appendix; re-check
+  them with `git` before relying on them. Debian packages are built only at
+  release milestones and appear in `/home/user/Develop/src/*.deb`.
 
 ## 2. Commands
 
@@ -176,8 +163,8 @@ Both scripts default to `/tmp/opencode/qt-rsync-build` when
 
 ### Formerly unported behaviour (all 17 resolved)
 
-Ported, with QtTest cases, in the three "port ... qpy behaviours" commits,
-the inventory-settings commit and the Nov 2026 UI/optimization cycle.
+Ported with QtTest cases during the earlier porting work, the
+inventory-settings work and the Nov 2026 UI/optimization cycle.
 Where Qt deliberately differs from qpy:
 
 1. **Backup directory inspection** — `core::inspectBackupDirectory`
@@ -273,7 +260,7 @@ equivalent, so there is no qpy case to port for them):
     update are kept, compare builds only the plan summary, decisions resolve
     through `Decisions::KeyIndex` in one pass, the view takes column storage
     by move, the overview recounts in place, and rsync stdout is spooled to a
-    file; see `CHANGELOG.md` Unreleased for the measurements.
+    file; see `CHANGELOG.md`, `0.3.0 — 2026-11-28`, for the measurements.
 
 ### Genuine remaining coverage gaps (qpy test is the oracle)
 
@@ -360,8 +347,8 @@ were merged into testing.md). Stale one-off artefacts: `FIRST-REMOTE-RUN.md`
 (claimed qpy settings were imported — explicitly false), `cli.md` (merged into
 README), `design.md` (old Python spec; newer qpy version is authoritative).
 
-All of those can be read in the qpy-rsync checkout if ever needed. Full rationale
-is in the commit that performed the cleanup.
+All of those can be read in the qpy-rsync source tree if ever needed. The reasons
+for each removal are summarised above.
 
 ## 6. Conventions a maintainer must preserve
 
@@ -394,7 +381,8 @@ is in the commit that performed the cleanup.
 
 ## 7. Where to look in qpy-rsync when porting behaviour
 
-qpy checkout: `/home/user/Develop/src/qpy-rsync` (branch `main`, at `a77134f`, tag `0.4.1`).
+qpy source tree: `/home/user/Develop/src/qpy-rsync` (release `0.4.1`; exact
+revision in the appendix).
 
 - `src/qpy_rsync/gui/main_window.py` — application controller; compare/verify/
   sync flows, journal, progress, profile prompts, shortcuts, stale state.
@@ -422,7 +410,8 @@ qpy checkout: `/home/user/Develop/src/qpy-rsync` (branch `main`, at `a77134f`, t
 
 ## 8. Session hand-off checklist
 
-- Before editing, confirm both trees are clean with `git status --short`.
+- Before editing, check live git state with `git status -sb`,
+  `git log --oneline -5` and `git describe --tags --always`.
 - After any source change: build, run `./test.sh`, commit locally with a clear
   message, update `CHANGELOG.md` / `debian/changelog` and the case counts in
   `docs/testing.md`, `docs/decisions.md` and this file when behaviour or test
@@ -431,3 +420,25 @@ qpy checkout: `/home/user/Develop/src/qpy-rsync` (branch `main`, at `a77134f`, t
 - When a behaviour is missing, inspect qpy first (`/home/user/Develop/src/qpy-rsync/src/qpy_rsync/...`),
   then implement the Qt equivalent and add a QtTest case named for the
   behaviour, not the implementation.
+
+## 9. Appendix — machine-readable session state (snapshot)
+
+Snapshot only; re-check with `git status -sb`, `git log --oneline -5` and
+`git describe --tags --always` before relying on any value below.
+
+```text
+qt-rsync:
+  path:      /home/user/Develop/src/qt-rsync
+  branch:    master
+  HEAD:      336173f            # release 0.3.0
+  describe:  0.2.9-cc-s1-5-g336173f
+  upstream:  origin/master [ahead 1], nothing pushed
+  branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig
+  tags:      0.2.0, 0.2.1, 0.2.2-b4-cc, 0.2.9-cc-s1
+
+qpy-rsync (behavioural oracle):
+  path:    /home/user/Develop/src/qpy-rsync
+  branch:  main
+  HEAD:    a77134f
+  version: 0.4.1
+```

@@ -18,7 +18,7 @@ qt_standard_project_setup()
 
 option(QT_RSYNC_BUILD_TESTS "Build the QtTest suite" ON)
 
-# Embed the checkout commit in --version so a shared binary can be identified.
+# Embed the source revision in --version so a shared binary can be identified.
 set(QT_RSYNC_GIT_COMMIT "unknown")
 find_package(Git QUIET)
 if(GIT_FOUND)

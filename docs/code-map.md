@@ -51,7 +51,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 
 - `main()` is a five-line trampoline into `app::run`.
 - `app::run(argc, argv)` — creates `QApplication`, sets org/app name and version
-  (`QT_RSYNC_VERSION` + embedded git commit), installs the window icon, parses
+  (`QT_RSYNC_VERSION` + embedded source revision), installs the window icon, parses
   startup options, removes obsolete encoded settings, shows `MainWindow`, enters
   `exec()`. It deliberately does not force the Fusion style (comment in
   `Application.cpp`).
