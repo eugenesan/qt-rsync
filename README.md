@@ -19,20 +19,22 @@ stays inspectable and no file is touched without a preview.
   remote host over SSH
 - shows the source, the decision and the destination of every item in one flat
   list, with the folders painted as a hierarchy
-- lets you include or exclude items, whole folders or a whole comparison
+- lets you include or exclude changed items and folders (unchanged items have
+  nothing to decide)
 - excludes items for the duration of one comparison, and folds folders away
   while you read a large tree
 - keeps one ordered list of rsync include and exclude rules, with a live
   preview of the command
 - takes a backup of everything it changes, in a directory you choose
-- optionally verifies the selection with a second dry run, and asks for an
-  explicit confirmation before it writes anything
+- verifies the selected decisions in a review dialog — against the comparison
+  you reviewed, or with an optional second dry run — and can require that
+  verification before writing
 - reports the progress, keeps a journal of every command, and logs the raw
   rsync output in a session file
 - opens an item in an external diff tool, or in any external tool you
   configure
-- summarizes the folders in an overview with item counts, sizes, shares and the
-  same decisions as the list
+- summarizes folders in a Visual or Sync overview with item counts, sizes and
+  shares
 - keeps one C++ decision store and one comparison dataset; the views only
   project them
 
@@ -61,9 +63,10 @@ comparison when both sides are filled in.
 | **Mirror** | makes the destination match the source, deleting the items that only exist there |
 | **New Only** | copies only the items that are missing in the destination |
 
-Changing the method after a comparison marks it stale, disables Sync/Verify
-and badges Compare until a fresh comparison. **Preserve Decisions** stays as
-you set it.
+Changing the method after a comparison marks it stale, disables Sync (and
+verification inside the review dialog) and badges Compare until a fresh
+comparison. Reverting the change makes the comparison current again.
+**Preserve Decisions** stays as you set it.
 
 ### 3. Compare
 
@@ -71,11 +74,14 @@ you set it.
 rsync reported, grouped by folder. The three panes stay synchronized: the
 source on the left, the decision in the middle, the destination on the right.
 
-The decision pane carries a checkbox for every item that can be decided.
-Checking an item includes it in the synchronization, unchecking it excludes
-it. A folder decides for everything below it, and a child can override its
-folder. The **Preserve Decisions** button beside Compare keeps manual
-decisions across the next comparison.
+The decision pane carries a checkbox for every changed item. Checking an item
+includes it in the synchronization, unchecking it excludes it. A folder decides
+for everything below it, and a child can override its folder. Unchanged files
+have no checkbox: there is nothing to synchronize. An unchanged folder becomes
+decidable only while a changed row sits below it. **Preserve Decisions** keeps
+manual decisions (and their undo history) across the next comparison; its green
+check shows the setting and a blue badge shows that decisions were carried into
+the current comparison.
 
 ### 4. Filter, fold and exclude
 
@@ -98,12 +104,14 @@ The branch marker in front of a folder folds its contents out of the list.
 Folding is a view-only operation: the synchronization, the totals and the
 overview keep every item.
 
-**Space** excludes the selected item. An excluded item is left out of the
-synchronization, stays in the comparison so that you can restore it, and is
-forgotten with the next comparison. The crossed-eye marker in the decision
-column excludes and includes an item, the *Show excluded items* toggle in the
-filter bar reveals them, and its right-click menu offers *Reset All
-Exclusions*.
+**Space** excludes the selected item, except an unchanged file with no changes
+below it. An excluded item is left out of the synchronization, stays in the
+comparison so that you can restore it, and is forgotten with the next
+comparison. The checkbox in the decision column includes or excludes an item;
+the glyph beside it shows the action (`+` create, `↑` update, `←` delete, `×`
+destructive, `=` unchanged). *Show excluded items* in the filter bar reveals
+excluded rows, and its right-click menu offers *Reset All Exclusions*. **Exclude
+via Filter** is the way to keep an unchanged item out of future comparisons.
 
 The checkboxes above the panes filter the list by decision. A plain click
 toggles one decision, **Ctrl+click** inverts the bar so that only the clicked
@@ -112,7 +120,8 @@ this*, *Show everything but this*, *Show all* and *Reset to default*. The
 folder toggle next to them applies the same filters to reported directories:
 off, directories ignore the decision filters; on, a directory whose own
 change is filtered out stays as a faded parent when it still contains visible
-items.
+items. The final toggle selects the **overview mode** (Visual or Sync); it is a
+lens on the overview, not a list filter.
 
 ### 5. Verify and synchronize
 
@@ -120,15 +129,18 @@ items.
 destructive operations, the backup configuration, the decision rules and the
 rsync command (hover **Verify** or **Synchronize Now** to see the command each
 runs). **Verify** checks the selected decisions against the comparison you
-reviewed, or, with **Settings → Advanced → Verify with a second rsync dry
-run**, runs a second dry run; a mismatch is written to a report beside the
-logs. With **Require verification before synchronizing** on, Synchronize Now
-waits for a successful Verify; otherwise Verify is optional and a mismatch
-only warns. After you confirm, a write-capable `rsync` runs with the plan. The
-comparison is then marked stale; it is up to you to press Compare when you
-want a fresh view, so the journal still shows what the sync just did.
+reviewed; with **Settings → Advanced → Verify with a second rsync dry run** it
+instead runs a second dry run. Verification shows progress and its Cancel button
+becomes **Stop**; the outcome is Verified, Mismatch, Failed or Cancelled. A
+mismatch writes `verify-<profile>-<timestamp>-report.txt` plus two full lists
+beside the logs, and the dialog's **Show Details...** opens the report. With
+**Require verification before synchronizing** on, Synchronize Now stays
+disabled until Verify succeeds; otherwise a mismatch only warns. After you
+confirm, a write-capable `rsync` runs with the plan. **Compare again after
+synchronization** is on by default; if you leave it off the comparison stays
+stale until you press Compare, so the journal still shows what the sync did.
 
-![The confirmation dialog of a synchronization](resources/sync-dialog.png)
+![The review dialog of a synchronization](resources/sync-dialog.png)
 
 ### Overview
 
@@ -136,13 +148,24 @@ The overview summarizes the comparison by folder. **Total** carries the whole
 selection, the synthetic **Files** row lists the objects that live in the
 compared folder itself, and every folder shows its items, size and share of
 its parent. A reported directory counts as one item of its parent; synthesized
-navigation folders and faded, filtered-out parents do not. The overview follows
-the same decision filters as the list, starts collapsed, and sorts by share by
-default. Click the **go-jump** icon to the left of a folder to reveal it in the
-comparison panes; a normal click still selects and expands the folder.
-Press **Space** on a folder to exclude it, or use its right-click menu to
-exclude, restore, or add an rsync filter. **Ctrl+Tab** cycles Normal, Compare
-only and Compare with overview.
+navigation folders and faded, filtered-out parents do not. Both modes are plain
+trees that start collapsed and sort by share by default.
+
+The **overview mode** toggle beside *Apply filters to directories* switches
+between:
+
+- **Visual** — the rows the list shows, following the action filters, *Show
+  excluded* and *Show unchanged*. Statistics count those rows, including
+  excluded ones under *Show only excluded*.
+- **Sync** — what Synchronize will do, including items hidden by filters and
+  leaving out excluded and kept destination-only items.
+
+The choice is remembered in `overview/sync-mode`. Click the **go-jump** icon to
+the left of a folder to reveal it in the comparison panes; a normal click still
+selects and expands the folder. Press **Space** on a folder to exclude it, or
+use its right-click menu to exclude, restore, use it as a location, or add an
+rsync filter. **Ctrl+Tab** cycles Normal, Compare only and Compare with
+overview.
 
 ### Filters, backups and profiles
 
@@ -180,7 +203,18 @@ scp %d/%f %U%V%R%W%D/%F
 ```
 
 The same page holds the command of the diff tool. An empty field keeps the
-tool that the system offers, with the preference of Git.
+tool that the system offers, with the preference of Git. While editing a tool
+command, an *Unknown placeholder(s)* warning names any placeholder the app
+does not recognise.
+
+### Sounds
+
+**Settings → General → Play a sound when a comparison or a sync finishes**
+(`sound/enabled`, on by default) enables completion and warning sounds for
+Compare, Inventory, Verify and Synchronize. The app asks the desktop theme for
+standard event sounds via `canberra-gtk-play`, then tries `pw-play`/`paplay`
+with freedesktop sound files, and finally falls back to the terminal bell. No
+audio files are bundled with qt-rsync.
 
 ![Settings, including the decision colours](resources/settings-dialog.png)
 
@@ -191,16 +225,16 @@ tool that the system offers, with the preference of Git.
 | F1 | the how-to |
 | F2 / F3 | save and load a profile |
 | F4 | edit the profile |
-| F5 / F6 / F7 | compare, inventory, filters |
+| F5 / F6 / F7 | compare, toggle unchanged items (Inventory), filters |
 | F8 | review, verify and synchronize |
 | F9 | the profiles menu |
 | F10 / F11 | cancel a running operation, pause it |
 | F12 | cycle the synchronization method |
-| Ctrl+F | focus the filter field |
+| Ctrl+F | focus the search field |
 | Ctrl+G / Ctrl+Shift+G | find next / previous |
 | Ctrl+S / Ctrl+D / Ctrl+N / Ctrl+W | focus the Source / Destination / Decisions / Overview pane |
 | Ctrl+[ / Ctrl+] | focus the Source / Destination location field (Esc ends editing) |
-| Alt+1..8 / Ctrl+1..8 | click / invert a decision filter; 9 is the directory filter |
+| Alt / Ctrl+1..6, 8, 9 | click / invert Excluded, the five actions, Show unchanged, the directory filter (there is no 7) |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous layout |
 | Ctrl+, | the settings |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo a decision |
@@ -223,36 +257,62 @@ tool that the system offers, with the preference of Git.
 - an askpass helper (`ksshaskpass`) for the password prompts of a remote host
 - optionally, KDE Breeze for the matching desktop appearance
 
+## Running under X11 with KDE
+
+The app never forces a widget style. In a KDE Plasma session it inherits the
+Breeze style and the configured colour scheme, including the dark palette.
+Launch it from that session, or point Qt at one explicitly:
+
+```sh
+DISPLAY=:50 QT_QPA_PLATFORM=xcb QT_QPA_PLATFORMTHEME=kde XDG_CURRENT_DESKTOP=KDE \
+  QT_XCB_GL_INTEGRATION=none "${QT_RSYNC_BUILD_DIR:-/tmp/opencode/qt-rsync-build}/bin/qt-rsync"
+```
+
+- `DISPLAY=:0` (or `:50`) selects the X server; `xdotool` and `wmctrl` can drive
+  the window for manual checks.
+- `QT_QPA_PLATFORMTHEME=kde` and `XDG_CURRENT_DESKTOP=KDE` load the KDE platform
+  theme. The palette comes from `~/.config/kdeglobals` (or `XDG_CONFIG_HOME`);
+  without them Qt may fall back to a light Fusion look.
+- Qt switches such as `-style Breeze` and `-platform xcb` are accepted and
+  passed through to Qt.
+- Tests set `QT_QPA_PLATFORM=offscreen` and need no X server. Remote askpass
+  prompts do need `DISPLAY` or `WAYLAND_DISPLAY`, and remote endpoints are
+  refused without one.
+
+The screenshots in this README were captured with Breeze on X11.
+
 ## Build
 
 ```sh
-./build.sh                       # builds into ./build (or $QT_RSYNC_BUILD_DIR)
-./build/bin/qt-rsync --help
+QT_RSYNC_BUILD_DIR=/tmp/opencode/qt-rsync-build ./build.sh   # build only
+"$QT_RSYNC_BUILD_DIR/bin/qt-rsync" --help
 ./test.sh                        # configure, build and run all QtTest cases
 ```
 
 `build.sh` accepts extra CMake arguments, for example
-`./build.sh -DQT_RSYNC_BUILD_TESTS=OFF`.
+`./build.sh -DQT_RSYNC_BUILD_TESTS=OFF`. The default build directory is
+`/tmp/opencode/qt-rsync-build`; set `QT_RSYNC_BUILD_DIR` to override it.
 
 Install the binary, desktop entry and icon with:
 
 ```sh
-cmake --install ./build --prefix /usr/local
+cmake --install "$QT_RSYNC_BUILD_DIR" --prefix /usr/local
 ```
 
-`./build/bin/qt-rsync --version` includes the checkout commit, so a shared
-binary can be identified.
+`"$QT_RSYNC_BUILD_DIR/bin/qt-rsync" --version` includes the checkout commit, so
+a shared binary can be identified.
 
 ### Command line options
 
 There is one executable, `qt-rsync`; startup options are carried over from the
-qpy-rsync GUI launcher, and unrecognised arguments are forwarded to Qt.
+qpy-rsync GUI launcher. Unrecognised arguments are left in `argv` for Qt, so
+switches such as `-style Breeze` work.
 
 | Option | Meaning |
 |---|---|
 | `--dir-pair SOURCE DESTINATION`, `-d` | Populate Source and Destination. Required with `--compare`. |
 | `--backup DIRECTORY` | Populate the backup directory. |
-| `--mode MODE` | `update` (default), `mirror` or `new-only`. |
+| `--mode MODE` | `update`, `mirror` or `new-only`; only overrides the profile when given. |
 | `--compare` | Start a comparison once the event loop initializes. |
 | `--log-file PATH` | Override the persistent session log path. |
 | `--no-log-file` | Disable persistent session logging for this launch. |
@@ -263,7 +323,7 @@ qpy-rsync GUI launcher, and unrecognised arguments are forwarded to Qt.
 both locations and start a comparison immediately:
 
 ```sh
-./build/bin/qt-rsync --dir-pair /home/alice/data server:/srv/data --compare
+$QT_RSYNC_BUILD_DIR/bin/qt-rsync --dir-pair /home/alice/data server:/srv/data --compare
 ```
 
 ## Debian package
@@ -283,10 +343,11 @@ recommended.
 |---|---|
 | `~/.config/qt-rsync/profiles/` | JSON profiles (`*.json`) |
 | `<profile>.lock` | PID lock beside a profile; stale locks are taken over automatically |
-| `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced, tools, colours, comparison options, current profile |
+| `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced (`overview/sync-mode`, inventory preload, two-pass), tools, colours, comparison options, current profile |
 | `$XDG_STATE_HOME/qt-rsyncstaterc` (default `~/.local/state/qt-rsyncstaterc`) | Window geometry, splitter/layout state and other session state |
 | `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` | Session log with commands, decisions and diagnostics |
 | `$XDG_CACHE_HOME/qt-rsync/rsync-<profile>.log` | Raw rsync output, when logging is enabled |
+| `$XDG_CACHE_HOME/qt-rsync/verify-<profile>-<timestamp>-*.txt` | Verification mismatch report, plan and full comparison/rsync lists |
 
 All settings and widget state are plain INI scalars, so these files can be
 read and edited by hand; profiles are JSON. There is no base64 encoding and no
@@ -303,9 +364,11 @@ credentials. Before a remote comparison:
 4. Install `ksshaskpass` when graphical password or key-passphrase prompting
    is needed, and keep an X display available for the prompt.
 
-Remote rsync runs through `setsid --wait`, which needs `util-linux`. If a
-remote operation hangs before rsync starts, the askpass helper or the display
-is the first thing to check.
+Remote rsync runs through `setsid --wait`, which needs `util-linux`. A remote
+endpoint is refused before rsync starts when no askpass helper can be found or
+neither `DISPLAY` nor `WAYLAND_DISPLAY` is set, even if an SSH key would work.
+If a remote operation hangs, the askpass helper or the display is the first
+thing to check.
 
 ## Layout
 
@@ -335,6 +398,9 @@ qpy-rsync hybrid phase and is documented in ADR-002
 - Byte-size columns 9/10 are hidden by default; recent profiles are ordered by
   modification time; timing diagnostics go to the session log and stderr, not
   to a separate perf-log file.
+- Verification inside the F8 review dialog and the overview's Visual/Sync modes
+  are Qt-only additions at qpy 0.4.1; completion sounds and the unchanged-row
+  decision rule are shared with qpy's Python view.
 - The test-level N/A list is in [`docs/testing.md`](docs/testing.md).
 
 ## Development and debugging
@@ -343,7 +409,7 @@ qpy-rsync hybrid phase and is documented in ADR-002
 QT_RSYNC_BUILD_DIR=/path/to/build ./build.sh   # build only
 QT_RSYNC_BUILD_DIR=/path/to/build ./test.sh    # build + all QtTest cases
 ctest --test-dir /path/to/build --output-on-failure
-QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests <FunctionName>  # one case
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/ui_tests" <FunctionName>  # one case
 ```
 
 Qt tests use `Qt6::Test` with the `offscreen` platform, so no X server is
@@ -355,18 +421,23 @@ samples of stdout/stderr — it can be very verbose on large trees.
 
 The qpy-rsync suite in `/home/user/Develop/src/qpy-rsync/tests/unit` is the
 behavioural oracle. `docs/bootstrap.md` is a hand-off prompt for continuing
-this project in a new session.
+this project in a new session. An opt-in large-tree benchmark is available with
+`./build.sh -DQT_RSYNC_BUILD_BENCH=ON` and
+`QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/bench_large"`; it is not
+part of CTest.
 
 ## Troubleshooting
 
-- **Sync/Verify disabled, Compare badged:** the comparison is stale after a
-  location, method or filter change. Press **Compare** before deciding again.
+- **Sync disabled, Compare badged:** the comparison is stale after a location,
+  method or filter change. Verify inside the review dialog is unavailable too.
+  Press **Compare** before deciding again.
 - **"Temporary profile name is locked" / locked-profile dialog:** another
   instance holds `<profile>.lock`. Check again, work on a temporary copy, or
   quit; do not delete the lock while the other instance is running.
-- **Verification blocked:** the second dry run differs from the reviewed
-  comparison. The status bar and journal list the missing/unexpected items;
-  re-compare and review the decisions again.
+- **Verify reports a mismatch:** the status bar and journal list missing and
+  unexpected items. With *Require verification* on, Synchronize Now stays
+  disabled; otherwise it only warns. Open **Show Details** or the
+  `verify-*.txt` report beside the logs, then re-compare and review.
 - **Remote operation hangs before rsync starts:** check the SSH connection,
   the askpass helper and the display. Use the debug toggle to see the command
   and process state.
@@ -395,9 +466,10 @@ equivalent host/SSH setup and build instructions are in **Requirements**,
 ## Safety status
 
 qt-rsync is a young release. Synchronization is tested against disposable
-trees, mirror-mode deletions and filtered transfers. The explicit confirmation,
-the optional second dry run and the profile locks stand between a comparison
-and a write, and the application never runs a command through a shell.
+trees, mirror-mode deletions and filtered transfers. The F8 review dialog,
+verification (required or optional, against the reviewed comparison or a second
+dry run) and the profile locks stand between a comparison and a write, and the
+application never runs a command through a shell.
 
 ## License
 
