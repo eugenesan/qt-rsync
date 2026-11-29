@@ -16,7 +16,7 @@ and /tmp cleanup.
 - Single source of truth: one C++ core decision store / comparison dataset;
   the Qt item models only project it. No Python runtime, no QML, no `.ui`
   files, no second internal state, no Python↔C++ bridge.
-- Version: `0.3.0`, released `2026-11-28` (`CMakeLists.txt`,
+- Version: `0.3.1`, released `2026-11-29` (`CMakeLists.txt`,
   `debian/changelog`, `CHANGELOG.md`). That release covers the Nov 28 cycle of
   optimizations, bug fixes and UI changes. qpy-rsync `0.4.1` is the
   behavioural oracle.
@@ -461,8 +461,8 @@ Snapshot only; re-check with `git status -sb`, `git log --oneline -5` and
 qt-rsync:
   path:      /home/user/Develop/src/qt-rsync
   branch:    master
-  HEAD:      336173f            # release 0.3.0
-  describe:  0.2.9-cc-s1-5-g336173f
+  HEAD:      (snapshot; re-check with git log --oneline -1)
+  describe:  (snapshot; re-check with git describe --tags --always)
   upstream:  origin/master [ahead 1], nothing pushed
   branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig
   tags:      0.2.0, 0.2.1, 0.2.2-b4-cc, 0.2.9-cc-s1

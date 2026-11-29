@@ -2,10 +2,10 @@
 
 All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
-2026-11-24, with the 0.2.1 maintenance release on 2026-11-27 and 0.3.0 on
-2026-11-28.
+2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
+2026-11-28 and 0.3.1 on 2026-11-29.
 
-## Unreleased
+## 0.3.1 — 2026-11-29
 
 - Compare now shows "Comparing... building file list" until rsync emits its
   first itemized record, instead of a zero count that looked like a stalled

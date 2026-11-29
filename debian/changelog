@@ -1,21 +1,24 @@
-qt-rsync (0.3.0+unreleased-0) resolute; urgency=medium
+qt-rsync (0.3.1-0) resolute; urgency=medium
 
-  * Unreleased: all legacy/qpy compatibility shims are removed — pre-1.x
-    settings and profiles are not migrated, legacy keys/formats are ignored,
-    and startup no longer deletes live settings sub-keys; unsupported profile
-    schemas or parse failures are only journaled. Remote runs no longer need
-    an askpass helper or display: passwordless keys or an ssh-agent work
-    headlessly and a valid user-supplied SSH_ASKPASS is passed through without
-    forcing prompts.
-  * Logs and temporary files are reorganized: the session journal is
-    <profile>-journal.log and raw rsync output <profile>-rsync.log in the XDG
-    cache, both derived from a sanitized profile name and tagged by rsync run
-    label. logging/file and --log-file are gone; --no-log-file disables both
-    logs and logging/rsync_output is independent of logging/enabled. Rules,
-    spools, diff staging and mismatch reports share one <temp>/qt-rsync.<PID>
-    directory that is removed at exit; old filenames are ignored, not migrated.
+  * 0.3.1: maintenance and diagnostics release. Minimum Qt lowered to 6.4;
+    --build-dir and --rsync-path (with Advanced > Rsync program) added. All
+    legacy/qpy settings and profile compatibility shims are removed, including
+    the startup cleanup that deleted live tool and colour keys; pre-1.x files
+    are ignored, not migrated. Remote runs no longer require askpass or a
+    display: passwordless keys or an ssh-agent work headlessly.
+  * Logs and temporary files reorganized: <profile>-journal.log and
+    <profile>-rsync.log in the XDG cache, tagged by rsync run label; rules,
+    spools, diff staging and mismatch reports share one qt-rsync.<PID>
+    directory removed at exit. logging/file and --log-file are gone;
+    --no-log-file disables both logs.
+  * Profile Save now confirms with Changed/Unchanged state, the exit prompt has
+    Cancel so its close button works, and saving no longer causes a second
+    prompt. --debug records first spool read and first parsed record; Compare
+    says "building file list" until records arrive. Displayed rsync commands
+    are shell-quoted so they can be copied verbatim.
+  * 72 core and 126 UI QtTest cases pass.
 
- -- Eugene San (eugenesan) <eugenesan@gmail.com>  Sun, 29 Nov 2026 12:00:00 -0700
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Sun, 29 Nov 2026 14:50:00 -0700
 
 qt-rsync (0.3.0-0) resolute; urgency=medium
 
