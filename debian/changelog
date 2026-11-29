@@ -1,3 +1,21 @@
+qt-rsync (0.3.0-0) resolute; urgency=medium
+
+  * 0.3.0: major parity, performance and UI release. Verification moved into
+    the F8 review dialog with required/optional gating, progress/Stop, outcome
+    states and mismatch report files; F9 opens the profiles menu. The overview
+    has Visual and Sync modes with matching statistics, and the review dialog
+    now shows endpoints in a full-width header without overlapping labels.
+    Unchanged rows are not decidable, action signs line up, and excluded-only
+    folders disappear from the list. Backup inspection, diff-tool resolution,
+    strict rsync parsing, askpass/display guards, metadata watchdog, missing
+    folder checks, inventory preload and two-pass listing close the remaining
+    qpy behaviour gaps. The parser, decision reconcile, plan summary, overview
+    rebuild and view loading were rewritten for large trees, with an opt-in
+    benchmark target. Completion sounds use the desktop theme, with new
+    icons/badges and shortcut hints. 70 core and 118 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Sat, 28 Nov 2026 12:00:00 -0700
+
 qt-rsync (0.2.1-0) resolute; urgency=medium
 
   * 0.2.1: post-0.2.0 maintenance release. UI parity corrections and button

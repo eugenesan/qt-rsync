@@ -2,9 +2,15 @@
 
 All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
-2026-11-24, with the 0.2.1 maintenance release on 2026-11-27.
+2026-11-24, with the 0.2.1 maintenance release on 2026-11-27 and 0.3.0 on
+2026-11-28.
 
-## Unreleased
+## 0.3.0 — 2026-11-28
+
+A large parity, performance and UI cycle: the review dialog owns verification,
+the overview gained Visual and Sync modes, the remaining qpy behaviours were
+ported, and the compare/decision/overview hot paths were rebuilt around string
+views, single-pass indexes and batched updates.
 
 - The review dialog now puts Source, Destination and Backup in a full-width
   header above both columns, so the counts grid and the "Verify / Synchronize"
