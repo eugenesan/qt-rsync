@@ -69,7 +69,7 @@ all other arguments go to CMake. For the manual SSH-auth regression (no agent,
 no askpass helper on PATH) see `docs/testing.md` → "Testing SSH authentication
 without agent/askpass".
 
-- Toolchain: system Qt 6.10.2, GCC 15.2, CMake ≥3.20, Ninja. C++20, AUTOMOC,
+- Toolchain: Qt 6.4+ (system here is 6.10.2), GCC 15.2, CMake ≥3.20, Ninja. C++20, AUTOMOC,
   AUTORCC, AUTOUIC **off**. GUI tests use `QT_QPA_PLATFORM=offscreen`.
 - X11 / KDE notes: no style is forced — `app::run` deliberately leaves the
   platform style alone, so under KDE the app inherits Breeze and its palette

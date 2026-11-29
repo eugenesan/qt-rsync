@@ -7,6 +7,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Minimum Qt version lowered to 6.4. No code uses APIs newer than Qt 6.3;
+  the two version-sensitive behaviours (journal tenths formatting and the
+  QHoverEvent test constructor) are already release-independent.
+
 - Log and temporary files are reorganized. The session journal is now
   `<profile>-journal.log` and raw rsync output `<profile>-rsync.log` in
   `$XDG_CACHE_HOME/qt-rsync`, both derived from one sanitized profile name;
