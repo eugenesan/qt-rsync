@@ -3,20 +3,35 @@
 #include <QCheckBox>
 #include <QEvent>
 #include <QFileInfo>
-#include <QFormLayout>
+#include <QFontMetrics>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QHBoxLayout>
+#include <QResizeEvent>
+#include <QShowEvent>
+#include <QSizePolicy>
 #include <QSplitter>
+#include <QTimer>
 #include <QVBoxLayout>
+#include <QWidget>
 
 #include "core/Command.h"
 
 namespace qt_rsync::ui {
 namespace {
+
+// QFormLayout/QVBoxLayout do not honour heightForWidth for word-wrapped
+// labels. Reserve the height the wrapped text actually needs so the next row
+// cannot paint over it.
+void reserveWrappedHeight(QLabel* label, int width) {
+  const QRect box = QFontMetrics(label->font()).boundingRect(
+      QRect(0, 0, width, QWIDGETSIZE_MAX), Qt::TextWordWrap | Qt::AlignLeft,
+      label->text());
+  label->setMinimumHeight(box.height() + 2);
+}
 
 QString formatSize(std::int64_t bytes) {
   if (bytes < 1024) return QString::number(bytes) + QStringLiteral(" B");
@@ -53,6 +68,37 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   heading_->setWordWrap(true);
   layout->addWidget(heading_);
 
+  // Endpoints and backup span the full width above both columns, so the
+  // counts grid on the left and the command label on the right start level.
+  // Long paths are elided in the middle; the full value stays in the tooltip.
+  auto* endpoints = new QGridLayout();
+  endpoints->setContentsMargins(0, 0, 0, 0);
+  endpoints->setColumnStretch(1, 1);
+  const auto endpointValue = [this, endpoints](int row, const QString& title,
+                                               const QString& name,
+                                               const QString& text) {
+    endpoints->addWidget(new QLabel(title, this), row, 0);
+    auto* label = new QLabel(text, this);
+    label->setObjectName(name);
+    label->setWordWrap(false);
+    // Expanding takes the free width without inflating the dialog's sizeHint.
+    label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    label->setMinimumWidth(120);
+    label->setToolTip(text);
+    endpointLabels_.append(label);
+    endpoints->addWidget(label, row, 1);
+  };
+  endpointValue(0, QStringLiteral("Source"), QStringLiteral("endpoint-source"),
+                profile.source.rsyncOperand());
+  endpointValue(1, QStringLiteral("Destination"),
+                QStringLiteral("endpoint-destination"),
+                profile.destination.rsyncOperand());
+  endpointValue(2, QStringLiteral("Backup"), QStringLiteral("endpoint-backup"),
+                profile.backup.directory.isEmpty() ? QStringLiteral("Disabled")
+                                                   : profile.backup.directory);
+  layout->addLayout(endpoints);
+  layout->addSpacing(8);
+
   auto* body = new QHBoxLayout();
   layout->addLayout(body, 1);
 
@@ -61,20 +107,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   left->setFixedWidth(400);
   auto* leftLayout = new QVBoxLayout(left);
   leftLayout->setContentsMargins(0, 0, 0, 0);
-  auto* details = new QFormLayout();
-  details->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-  const auto value = [this](const QString& text) {
-    auto* label = new QLabel(text, this);
-    label->setWordWrap(true);
-    label->setToolTip(text);
-    return label;
-  };
-  details->addRow(QStringLiteral("Source"), value(profile.source.rsyncOperand()));
-  details->addRow(QStringLiteral("Destination"), value(profile.destination.rsyncOperand()));
-  details->addRow(QStringLiteral("Backup"),
-                  value(profile.backup.directory.isEmpty() ? QStringLiteral("Disabled")
-                                                           : profile.backup.directory));
-  leftLayout->addLayout(details);
+  leftLayout->setSpacing(8);
 
   auto* grid = new QGridLayout();
   grid->setColumnStretch(1, 1);
@@ -113,6 +146,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
           ? QStringLiteral("color: #B91C1C; font-weight: bold;")
           : QStringLiteral("color: #15803D; font-weight: bold;"));
   warning->setWordWrap(true);
+  reserveWrappedHeight(warning, 400);
   leftLayout->addWidget(warning);
   leftLayout->addStretch(1);
   details_ = new QLabel(this);
@@ -226,6 +260,7 @@ void SyncDialog::setDetails(bool secondDryRun) {
                         "Confirming will launch write-capable rsync for the reviewed "
                         "Source and Destination. The private decision filter is "
                         "created for this confirmation and removed after execution."));
+  reserveWrappedHeight(details_, 400);
 }
 
 void SyncDialog::setVerification(bool required, const QString& verifyCommand) {
@@ -316,6 +351,29 @@ bool SyncDialog::eventFilter(QObject* watched, QEvent* event) {
     showCommand(required_ && !verified_);
   }
   return QDialog::eventFilter(watched, event);
+}
+
+void SyncDialog::refreshEndpointLabels() {
+  for (QLabel* label : endpointLabels_) {
+    if (label == nullptr) continue;
+    if (label->width() <= 0) {
+      label->setText(label->toolTip());
+      continue;
+    }
+    label->setText(QFontMetrics(label->font()).elidedText(
+        label->toolTip(), Qt::ElideMiddle, label->width()));
+  }
+}
+
+void SyncDialog::resizeEvent(QResizeEvent* event) {
+  QDialog::resizeEvent(event);
+  refreshEndpointLabels();
+}
+
+void SyncDialog::showEvent(QShowEvent* event) {
+  QDialog::showEvent(event);
+  // The form layout has no final field widths until the event loop runs.
+  QTimer::singleShot(0, this, &SyncDialog::refreshEndpointLabels);
 }
 
 void SyncDialog::reject() {

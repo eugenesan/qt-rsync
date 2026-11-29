@@ -55,7 +55,7 @@ export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 ./build.sh
 ./test.sh                       # configure, build, then ctest (offscreen)
 
-# CTest: exactly core (70), ui (117) and install
+# CTest: exactly core (70), ui (118) and install
 ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 
 # Single test / list functions
@@ -117,8 +117,8 @@ Both scripts default to `/tmp/opencode/qt-rsync-build` when
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (70 cases) and `tests/test_ui.cpp` (117 cases)
-  — 187 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (70 cases) and `tests/test_ui.cpp` (118 cases)
+  — 188 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -336,8 +336,8 @@ round-trips; see `docs/testing.md`.
   ADR-008 records direct QProcess + fake-rsync tests, the askpass guard and the
   opt-in benchmark. ADR-009..013 cover in-dialog verification, overview
   Visual/Sync, undecidable unchanged rows, completion sounds and sandboxing.
-- `docs/testing.md` — commands, oracle strategy, current 187-case status
-  (70 core, 117 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 188-case status
+  (70 core, 118 UI) plus `install`, sandboxing, deliberate N/A differences,
   timing diagnostics, benchmark and remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from

@@ -297,6 +297,7 @@ class UiTest : public QObject {
   void foldersHoldingOnlyExcludedItemsAreHidden();
   void reviewDialogRequiresVerificationWhenEnabled();
   void reviewDialogVerifyIsOptionalAndStoppable();
+  void reviewDialogEndpointsDoNotOverlap();
   void menuActionsShowTheirShortcuts();
 };
 
@@ -5095,6 +5096,57 @@ void UiTest::menuActionsShowTheirShortcuts() {
       if (!action->shortcut().isEmpty()) {
         QCOMPARE(action->shortcutContext(), Qt::WidgetShortcut);
       }
+    }
+  }
+}
+
+void UiTest::reviewDialogEndpointsDoNotOverlap() {
+  const QString sourcePath = QStringLiteral("/home/alice/") +
+                             QString(300, QLatin1Char('a')) +
+                             QStringLiteral("/src");
+  const QString destinationPath = QStringLiteral("/home/bob/") +
+                                  QString(300, QLatin1Char('b')) +
+                                  QStringLiteral("/dst");
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(sourcePath);
+  profile.destination = core::parseEndpoint(destinationPath);
+  const core::ExecutionPlan plan = core::buildExecutionPlan(
+      profile, fileChanges({QStringLiteral("a.txt")}), core::Decisions());
+
+  ui::SyncDialog dialog(profile, plan, QStringLiteral("/tmp/rules"));
+  dialog.show();
+  QTest::qWait(10);
+
+  auto* source = dialog.findChild<QLabel*>(QStringLiteral("endpoint-source"));
+  auto* destination =
+      dialog.findChild<QLabel*>(QStringLiteral("endpoint-destination"));
+  auto* backup = dialog.findChild<QLabel*>(QStringLiteral("endpoint-backup"));
+  QVERIFY(source != nullptr && destination != nullptr && backup != nullptr);
+  QCOMPARE(source->toolTip(), profile.source.rsyncOperand());
+  QVERIFY(source->text().contains(QStringLiteral("…")));
+  QVERIFY(!source->wordWrap());
+
+  QLabel* included = nullptr;
+  for (QLabel* candidate : dialog.findChildren<QLabel*>()) {
+    if (candidate->text() == QLatin1String("Included")) included = candidate;
+  }
+  auto* command = dialog.findChild<QLabel*>(QStringLiteral("command-label"));
+  QVERIFY(included != nullptr && command != nullptr);
+  // geometry() is parent-relative; map everything into the dialog first.
+  const auto topInDialog = [&dialog](QWidget* widget) {
+    return widget->mapTo(&dialog, QPoint(0, 0)).y();
+  };
+  const auto bottomInDialog = [&dialog](QWidget* widget) {
+    return widget->mapTo(&dialog, QPoint(0, widget->height())).y();
+  };
+  QVERIFY(bottomInDialog(source) < topInDialog(included));
+  QVERIFY(bottomInDialog(source) < topInDialog(command));
+  QVERIFY(qAbs(topInDialog(included) - topInDialog(command)) <= 2);
+
+  for (QLabel* candidate : dialog.findChildren<QLabel*>()) {
+    if (candidate->text().startsWith(QLatin1String("No destructive")) ||
+        candidate->objectName() == QLatin1String("confirmation-details")) {
+      QVERIFY(candidate->minimumHeight() >= candidate->fontMetrics().height());
     }
   }
 }

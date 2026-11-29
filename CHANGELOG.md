@@ -6,6 +6,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- The review dialog now puts Source, Destination and Backup in a full-width
+  header above both columns, so the counts grid and the "Verify / Synchronize"
+  command label start at the same height. Long paths are elided in the middle
+  with the full value in the tooltip; word-wrapped warning text reserves its
+  own height, so rows no longer overlap. Added a layout regression test.
 - Added an opt-in large-tree benchmark: configure with
   `-DQT_RSYNC_BUILD_BENCH=ON` to build `tests/bench_large.cpp`, which drives
   the real `MainWindow` against a fake rsync over ~530k synthetic items and
@@ -18,8 +23,8 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   sounds for Verify and Inventory), `overview/sync-mode` (persisted Visual or
   Sync overview view), `verification/enabled` ("Require verification before
   synchronizing", gates Synchronize Now) and `verification/rsync` (a second
-  rsync dry run runs only when both are on; otherwise Verify checks decisions
-  against the reviewed comparison), `advanced/inventory_preload`,
+  rsync dry run selects a second dry run by itself; verification/enabled only
+  gates Synchronize Now), `advanced/inventory_preload`,
   `advanced/dest_metadata_two_pass` and `logging/rsync_output`. Config keys go
   to `$XDG_CONFIG_HOME/qt-rsync/settingsrc` and state keys to
   `$XDG_STATE_HOME/qt-rsyncstaterc`; the config prefix list also covers
@@ -33,7 +38,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   records glued to a progress update). Both suites now sandbox
   `XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME` into a `QTemporaryDir`
   and put a fake rsync on `PATH`; no real user settings are touched. Current
-  totals: 70 core and 117 UI test functions (187), excluding `initTestCase`.
+  totals: 70 core and 118 UI test functions (188), excluding `initTestCase`.
 - README gained Files and locations, Remote hosts, Development and debugging,
   Troubleshooting and a worked CLI example; the Keyboard table now lists the
   current shortcuts. The new-session bootstrap prompt is kept in the tree as
@@ -119,7 +124,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   folders on the way down were written without their "+" prefix.
 - docs (historical — the counts were correct at that point): testing.md
   documented the large-tree benchmark and the then-current case counts
-  (core 58, ui 83); the current counts are core 70, ui 117. code-map and
+  (core 58, ui 83); the current counts are core 70, ui 118. code-map and
   bootstrap followed the parser, overview and test changes.
 - Fixed: a new comparison left nothing selected, so the first key press or
   focus landed on the compared folder, which offers no decision or tool (and

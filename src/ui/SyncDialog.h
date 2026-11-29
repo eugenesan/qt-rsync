@@ -2,11 +2,15 @@
 
 #include <QDialog>
 
+#include <QList>
+
 class QCheckBox;
 class QLabel;
 class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
+class QResizeEvent;
+class QShowEvent;
 
 #include "core/Command.h"
 #include "core/Plan.h"
@@ -41,6 +45,8 @@ class SyncDialog : public QDialog {
 
   bool eventFilter(QObject* watched, QEvent* event) override;
   void reject() override;
+  void resizeEvent(QResizeEvent* event) override;
+  void showEvent(QShowEvent* event) override;
 
  signals:
   void verifyRequested();
@@ -50,6 +56,7 @@ class SyncDialog : public QDialog {
   void showCommand(bool verify);
   void updateButtons();
   void setDetails(bool secondDryRun);
+  void refreshEndpointLabels();
 
   QCheckBox* compareAfter_ = nullptr;
   QLabel* heading_ = nullptr;
@@ -61,6 +68,7 @@ class SyncDialog : public QDialog {
   QPushButton* verify_ = nullptr;
   QPushButton* synchronize_ = nullptr;
   QPushButton* close_ = nullptr;
+  QList<QLabel*> endpointLabels_;
   QString syncCommand_;
   QString verifyCommand_;
   QString fingerprint_;
