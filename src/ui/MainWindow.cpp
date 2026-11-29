@@ -457,6 +457,8 @@ class MainWindow::Private {
     QElapsedTimer clock;
     qint64 records = 0;
     QByteArray partial;
+    bool firstReadReported = false;
+    bool firstRecordReported = false;
   };
   QHash<QProcess*, RsyncRun> rsyncRuns;
   // Listing output accumulated while it streams, with a line count for
@@ -1393,6 +1395,17 @@ MainWindow::MainWindow(QWidget* parent)
       if (character != '\n' && character != '\r') continue;
       if (index > start &&
           core::looksLikeItemizedRecord(QByteArrayView(data + start, index - start))) {
+        if (d_->compareItemsFound == 0 && core::perfEnabled()) {
+          const auto run = d_->rsyncRuns.find(d_->compareProcess);
+          if (run != d_->rsyncRuns.end() && !run->firstRecordReported) {
+            run->firstRecordReported = true;
+            const qint64 elapsed = run->clock.elapsed();
+            appendJournalLine(
+                QStringLiteral("rsync dry run: first itemized record after %1 ms")
+                    .arg(elapsed));
+            core::perfLog("stdout.first-record.dry-run", elapsed);
+          }
+        }
         ++d_->compareItemsFound;
       }
       start = index + 1;
@@ -2084,6 +2097,9 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   const QByteArray tail = readStdout(d_->compareProcess);
   d_->spools[d_->compareProcess].detach();
   output.append(tail);
+  // A fast rsync can finish before the spool timer sees any bytes; the final
+  // tail still contains the first record, so report it here too.
+  reportFirstItemizedRecord(output);
   recordRsyncOutput(d_->compareProcess, tail);
   const QByteArray errorBytes = d_->compareProcess->readAllStandardError();
   recordRsyncOutput(d_->compareProcess, errorBytes);
@@ -3465,10 +3481,49 @@ void MainWindow::closeSessionLog() {
 
 QByteArray MainWindow::readStdout(QProcess* process) {
   const auto found = d_->spools.find(process);
+  QByteArray bytes;
   if (found != d_->spools.end() && found->second.active()) {
-    return found->second.takeNew();
+    bytes = found->second.takeNew();
+  } else {
+    bytes = process->readAllStandardOutput();
   }
-  return process->readAllStandardOutput();
+  // One-time diagnostic: how long rsync ran before the UI saw its first
+  // bytes. With --debug this makes a slow file-list phase distinguishable
+  // from a stalled spool reader.
+  if (!bytes.isEmpty()) {
+    const auto run = d_->rsyncRuns.find(process);
+    if (run != d_->rsyncRuns.end() && !run->firstReadReported) {
+      run->firstReadReported = true;
+      if (core::perfEnabled()) {
+        const qint64 elapsed = run->clock.elapsed();
+        appendJournalLine(
+            QStringLiteral("rsync %1: first stdout read after %2 ms")
+                .arg(run->label)
+                .arg(elapsed));
+        const QByteArray phase =
+            QStringLiteral("stdout.first-read.%1")
+                .arg(run->label.simplified().replace(QLatin1Char(' '), QLatin1Char('-')))
+                .toLocal8Bit();
+        core::perfLog(phase.constData(), elapsed);
+      }
+    }
+  }
+  return bytes;
+}
+
+void MainWindow::reportFirstItemizedRecord(const QByteArray& output) {
+  if (!core::perfEnabled()) return;
+  const auto run = d_->rsyncRuns.find(d_->compareProcess);
+  if (run == d_->rsyncRuns.end() || run->firstRecordReported) return;
+  for (const QByteArray& line : output.split('\n')) {
+    if (!core::looksLikeItemizedRecord(QByteArrayView(line).trimmed())) continue;
+    run->firstRecordReported = true;
+    const qint64 elapsed = run->clock.elapsed();
+    appendJournalLine(QStringLiteral("rsync dry run: first itemized record after %1 ms")
+                          .arg(elapsed));
+    core::perfLog("stdout.first-record.dry-run", elapsed);
+    return;
+  }
 }
 
 void MainWindow::startRsyncProcess(QProcess* process, const core::ProcessSpec& spec) {

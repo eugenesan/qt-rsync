@@ -320,6 +320,7 @@ class UiTest : public QObject {
   void menuActionsShowTheirShortcuts();
   void profileSaveAsksForConfirmation();
   void exitPromptCancelReturnsCancel();
+  void debugReportsFirstStdoutRead();
 };
 
 void UiTest::initTestCase() {
@@ -5563,6 +5564,35 @@ void UiTest::profileSaveAsksForConfirmation() {
   QTRY_VERIFY_WITH_TIMEOUT(!savedMessage.isEmpty(), 5000);
   QCOMPARE(window.findChild<QLineEdit*>("status-label")->text(),
            QStringLiteral("Profile saved"));
+}
+
+void UiTest::debugReportsFirstStdoutRead() {
+  FakeRsync rsync(
+      "printf '%s\\n' "
+      "'>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-29|qpy-rsync|a.txt'\\n");
+  app::StartupOptions options;
+  options.source = gSrc;
+  options.destination = gDst;
+  options.debug = true;
+
+  ui::MainWindow window;
+  window.applyStartupOptions(options);
+  window.show();
+  window.activateWindow();
+  QTest::qWait(10);
+  auto* compare = buttonWithText(window, QStringLiteral("Compare"));
+  QVERIFY(compare != nullptr);
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>(QStringLiteral("status-label"));
+  QVERIFY(status != nullptr);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+
+  auto* journal = window.findChild<QPlainTextEdit*>();
+  QVERIFY(journal != nullptr);
+  const QString text = journal->toPlainText();
+  QVERIFY(text.contains(QStringLiteral("first stdout read after")));
+  QVERIFY(text.contains(QStringLiteral("first itemized record after")));
 }
 
 QTEST_MAIN(UiTest)
