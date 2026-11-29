@@ -317,6 +317,7 @@ class UiTest : public QObject {
   void reviewDialogVerifyIsOptionalAndStoppable();
   void reviewDialogEndpointsDoNotOverlap();
   void menuActionsShowTheirShortcuts();
+  void profileSaveAsksForConfirmation();
 };
 
 void UiTest::initTestCase() {
@@ -5345,6 +5346,59 @@ void UiTest::reviewDialogEndpointsDoNotOverlap() {
       QVERIFY(candidate->minimumHeight() >= candidate->fontMetrics().height());
     }
   }
+}
+
+void UiTest::profileSaveAsksForConfirmation() {
+  ui::MainWindow window;
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("save-check");
+  profile.source = core::parseEndpoint(QStringLiteral("/src"));
+  profile.destination = core::parseEndpoint(QStringLiteral("/dst"));
+  const QString path =
+      core::paths::profilesDirectory() + QStringLiteral("/save-check.json");
+  core::storage::saveProfile(path, profile);
+  QVERIFY(QFile::exists(path));
+  QMetaObject::invokeMethod(&window, "loadProfileFile", Q_ARG(QString, path));
+
+  QString message;
+  bool cancelled = false;
+  QTimer::singleShot(50, [&]() {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (box == nullptr) return;
+    message = box->text();
+    for (QAbstractButton* button : box->buttons()) {
+      if (button->text() == QLatin1String("Cancel")) {
+        button->click();
+        cancelled = true;
+        return;
+      }
+    }
+  });
+  QMetaObject::invokeMethod(&window, "saveCurrentProfile");
+  QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 5000);
+  QVERIFY(cancelled);
+  QVERIFY(message.contains(QStringLiteral("Profile: save-check.json")));
+  QVERIFY(message.contains(QStringLiteral("State: Unchanged")));
+  QVERIFY(!window.findChild<QLineEdit*>("status-label")
+               ->text()
+               .contains(QStringLiteral("Profile saved")));
+
+  QString savedMessage;
+  QTimer::singleShot(50, [&]() {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (box == nullptr) return;
+    savedMessage = box->text();
+    for (QAbstractButton* button : box->buttons()) {
+      if (button->text() == QLatin1String("Save")) {
+        button->click();
+        return;
+      }
+    }
+  });
+  QMetaObject::invokeMethod(&window, "saveCurrentProfile");
+  QTRY_VERIFY_WITH_TIMEOUT(!savedMessage.isEmpty(), 5000);
+  QCOMPARE(window.findChild<QLineEdit*>("status-label")->text(),
+           QStringLiteral("Profile saved"));
 }
 
 QTEST_MAIN(UiTest)

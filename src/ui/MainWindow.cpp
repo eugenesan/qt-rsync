@@ -3753,11 +3753,33 @@ void MainWindow::saveProfileAs() {
 
 void MainWindow::saveCurrentProfile() {
   if (d_->profilePath.isEmpty()) {
-    saveProfileAs();
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("Save profile"),
+        QStringLiteral("No profile is open. Save the current settings as a "
+                       "new profile?"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer == QMessageBox::Yes) saveProfileAs();
     return;
   }
+  const bool modified =
+      d_->hasBaseline &&
+      core::storage::profileToJson(d_->profile) !=
+          core::storage::profileToJson(d_->baselineProfile);
+  QMessageBox box(this);
+  box.setWindowTitle(QStringLiteral("Save profile"));
+  box.setText(
+      QStringLiteral("Profile: %1\nState: %2\n\nSave the current profile settings?")
+          .arg(QFileInfo(d_->profilePath).fileName(),
+               modified ? QStringLiteral("Changed") : QStringLiteral("Unchanged")));
+  auto* save = box.addButton(QStringLiteral("Save"), QMessageBox::AcceptRole);
+  box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
+  box.setDefaultButton(save);
+  box.exec();
+  if (box.clickedButton() != save) return;
   core::storage::saveProfile(d_->profilePath, d_->profile);
   setProfilePath(d_->profilePath);
+  d_->baselineProfile = d_->profile;
+  d_->hasBaseline = true;
   setStatus(QStringLiteral("Profile saved"));
 }
 

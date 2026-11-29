@@ -7,6 +7,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Restored the profile save confirmation lost in the port: File → Save Profile
+  now asks "Save the current profile settings?" and shows the profile name and
+  Changed/Unchanged state, matching qpy. Cancel leaves the file untouched; a
+  successful save refreshes the baseline so the exit prompt does not fire
+  again. With no profile open, Save asks before switching to Save As.
 - All settings/profile legacy and migration support is removed. Startup no
   longer deletes live `tools/external` or `colours/actions` sub-keys; profile
   parsing no longer maps `delete`, `backup.mode` or `new_only`, and
@@ -35,7 +40,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   diagnostics" checkbox is gone and `logging/debug` is no longer read or
   written; an old value in a settings file is ignored. The new `--debug`
   startup option enables the same diagnostics for one launch without
-  changing the setting. Test counts are now 71 core and 121 UI cases (192);
+  changing the setting. Test counts are now 71 core and 122 UI cases (193);
   `debugFlagEnablesDiagnosticsForLaunch` covers the CLI override.
 - `build.sh` and `test.sh` accept `--build-dir PATH` (`--build-dir=PATH` or a
   bare first path also works). The argument overrides `QT_RSYNC_BUILD_DIR`;
