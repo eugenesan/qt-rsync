@@ -29,15 +29,12 @@ cleanup.
   (no Python/C++ implementation details in the name).
 - Settings/state must be plain human-editable INI values — **no b64 anywhere**.
   No settings/profile import/migration from qpy into Qt. Profiles stay JSON.
-- Recent git state (at the time this prompt was written; this documentation
-  commit sits on top of it):
-  - `master` at `3da2ae5` ("view: excluded rows hidden by Show excluded keep
-    no folder rows"), **ahead of `origin/master` by 43 commits**,
-    `git describe --tags --always` = `0.2.1-48-g3da2ae5`, **not pushed**. The
-    committed code and the five maintenance docs are clean; the working tree
-    also holds in-progress edits to `README.md` and `resources/*.png` that are
-    out of scope for this docs pass.
-  - `origin/master` is at `f1631dc`; the 43-cycle work is local only.
+- Recent git state (at the time this prompt was written):
+  - `master` is at the tip of the Nov 28 cycle: feature commit `3da2ae5`, then
+    a local docs refresh, README/screenshot refresh and this bootstrap-state
+    update. It is well ahead of `origin/master`; all work is local and
+    **not pushed**. The working tree is clean after those commits.
+  - `origin/master` is at `f1631dc`; the whole Nov 28 cycle is local only.
   - `master-cc` and `master-cc-orig` are identical replays, both at `4371422`
     — same tree as `master`'s tip but different commit IDs (not ancestors).
   - `master-b4-cc` at `f1631dc` — baseline before the split/README work.
