@@ -7,6 +7,13 @@ qt-rsync (0.3.0+unreleased-0) resolute; urgency=medium
     an askpass helper or display: passwordless keys or an ssh-agent work
     headlessly and a valid user-supplied SSH_ASKPASS is passed through without
     forcing prompts.
+  * Logs and temporary files are reorganized: the session journal is
+    <profile>-journal.log and raw rsync output <profile>-rsync.log in the XDG
+    cache, both derived from a sanitized profile name and tagged by rsync run
+    label. logging/file and --log-file are gone; --no-log-file disables both
+    logs and logging/rsync_output is independent of logging/enabled. Rules,
+    spools, diff staging and mismatch reports share one <temp>/qt-rsync.<PID>
+    directory that is removed at exit; old filenames are ignored, not migrated.
 
  -- Eugene San (eugenesan) <eugenesan@gmail.com>  Sun, 29 Nov 2026 12:00:00 -0700
 

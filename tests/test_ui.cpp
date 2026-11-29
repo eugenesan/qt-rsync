@@ -291,6 +291,7 @@ class UiTest : public QObject {
   // Ported from qpy (batch B)
   void verificationReusesTheReviewedComparison();
   void rsyncVerificationMismatchDoesNotBlockSync();
+  void tempRootHoldsSpoolRulesDiffAndReports();
   void syncDialogSaysWhatVerificationRan();
   void conflictReviewFollowsTheDetectionSetting();
   void backupStatusIsJournaledOnce();
@@ -554,16 +555,16 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   ui::SettingsDialog dialog;
   QCOMPARE(dialog.findChildren<QTabWidget*>().size(), 1);
   QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 9);
-  bool logEditFound = false;
+  bool journalNoteFound = false;
   for (QLabel* label : dialog.findChildren<QLabel*>()) {
-    if (label->text() != QLatin1String("Log file")) continue;
-    auto* edit = qobject_cast<QLineEdit*>(label->buddy());
-    QVERIFY(edit != nullptr);
-    // An empty path means the session log follows the loaded profile.
-    QCOMPARE(edit->text(), QString());
-    logEditFound = true;
+    // The log-file setting is gone; the journal path follows the profile.
+    QVERIFY2(label->text() != QLatin1String("Log file"),
+             "the log-file setting must not be offered");
+    if (label->text().contains(QStringLiteral("<profile>-journal.log"))) {
+      journalNoteFound = true;
+    }
   }
-  QVERIFY(logEditFound);
+  QVERIFY(journalNoteFound);
   bool toolsTableFound = false;
   for (QTableWidget* table : dialog.findChildren<QTableWidget*>()) {
     if (table->columnCount() == 4 &&
@@ -1299,14 +1300,18 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   // stays in the status bar; itemized records (even one named "error") go
   // only to the rsync log, which is written when raw logging is on.
   QTemporaryDir dir;
-  const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
   qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
   QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
   {
     QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
     QVERIFY(settings.open(QIODevice::WriteOnly));
     // The rsync check (a second dry run) is opt-in, as in qpy.
-    settings.write("[logging]\nrsync_output=true\n"
+    settings.write("[logging]\nrsync_output=true\nenabled=false\n"
                    "[verification]\nenabled=true\nrsync=true\n");
   }
   QFile file(dir.path() + QStringLiteral("/rsync"));
@@ -1325,9 +1330,13 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
-  app::StartupOptions options;
-  options.logFile = dir.path() + QStringLiteral("/logs/app-bench.log");
-  window.applyStartupOptions(options);
+  // The raw log name is derived from the profile, not from a CLI override.
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("bench");
+  const QString profilePath =
+      core::paths::profilesDirectory() + QStringLiteral("/bench.json");
+  core::storage::saveProfile(profilePath, profile);
+  QMetaObject::invokeMethod(&window, "loadProfileFile", Q_ARG(QString, profilePath));
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
   window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
@@ -1353,13 +1362,21 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   QVERIFY2(!text.contains(QStringLiteral("item(s) found")), qPrintable(text));
   QVERIFY2(!text.contains(QStringLiteral("error.log")), qPrintable(text));
   QVERIFY2(!text.contains(QStringLiteral("Comparison completed")), qPrintable(text));
-  QFile raw(dir.path() + QStringLiteral("/logs/rsync-bench.log"));
-  QVERIFY(raw.open(QIODevice::ReadOnly));
+  const QString rawPath =
+      dir.path() + QStringLiteral("/cache/qt-rsync/bench-rsync.log");
+  QFile raw(rawPath);
+  QVERIFY2(raw.open(QIODevice::ReadOnly), qPrintable(rawPath));
   const QByteArray rawText = raw.readAll();
   QVERIFY(rawText.contains("build/error.log"));
   QVERIFY(rawText.contains("build/old.txt"));
+  // Each raw line carries the rsync run's label.
+  QVERIFY(rawText.contains("[dry run]"));
+  QVERIFY(rawText.contains("[verification]"));
+  QVERIFY(rawText.contains("[destination listing]"));
+  // logging/enabled=false disabled only the journal; raw output still exists.
+  QVERIFY(!QFile::exists(dir.path() +
+                         QStringLiteral("/cache/qt-rsync/bench-journal.log")));
   qputenv("PATH", oldPath);
-  qputenv("XDG_CONFIG_HOME", oldConfig);
 }
 
 void UiTest::inventoryToggleGathersUnchangedAfterCompare() {
@@ -2672,8 +2689,7 @@ void UiTest::startupOptionsParseAllOptions() {
        QStringLiteral("/src/"), QStringLiteral("/dst/"),
        QStringLiteral("--backup"), QStringLiteral("/backup/"),
        QStringLiteral("--mode"), QStringLiteral("new-only"),
-       QStringLiteral("--compare"), QStringLiteral("--log-file"),
-       QStringLiteral("/tmp/run.log"), QStringLiteral("--rsync-path"),
+       QStringLiteral("--compare"), QStringLiteral("--rsync-path"),
        QStringLiteral("/opt/rsync-3"), QStringLiteral("--debug"),
        QStringLiteral("-style"), QStringLiteral("Fusion")}, &error);
   QVERIFY(error.isEmpty());
@@ -2682,7 +2698,6 @@ void UiTest::startupOptionsParseAllOptions() {
   QCOMPARE(options.backup, QStringLiteral("/backup/"));
   QCOMPARE(options.mode, QStringLiteral("new-only"));
   QVERIFY(options.compare);
-  QCOMPARE(options.logFile, QStringLiteral("/tmp/run.log"));
   QCOMPARE(options.rsyncPath, QStringLiteral("/opt/rsync-3"));
   QVERIFY(options.debug);
   QVERIFY(!options.noLogFile);
@@ -2957,7 +2972,7 @@ void UiTest::journalEntriesHaveTimestamps() {
   for (const QString& line : lines) {
     if (line.trimmed().isEmpty()) continue;
     // The command preview is a temporary journal entry: no timestamp and no
-    // log-file persistence.
+    // session-journal persistence.
     if (line.contains(QStringLiteral("rsync preview: $ "))) continue;
     QVERIFY2(stamped.match(line).hasMatch(), qPrintable(line));
     ++checked;
@@ -4402,12 +4417,22 @@ void UiTest::settingsDialogOpensOnASection() {
 
 void UiTest::sessionLogUsesLocalTimeWithOffset() {
   QTemporaryDir dir;
-  const QString logPath = dir.path() + QStringLiteral("/session.log");
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
   ui::MainWindow window;
-  app::StartupOptions options;
-  options.logFile = logPath;
-  window.applyStartupOptions(options);
-  // Any journaled status reaches the session log.
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("time-check");
+  const QString profilePath =
+      core::paths::profilesDirectory() + QStringLiteral("/time-check.json");
+  core::storage::saveProfile(profilePath, profile);
+  QMetaObject::invokeMethod(&window, "loadProfileFile", Q_ARG(QString, profilePath));
+  const QString logPath =
+      dir.path() + QStringLiteral("/cache/qt-rsync/time-check-journal.log");
+  // Any journaled status reaches the session journal.
   window.findChild<QLineEdit*>("source-edit")->clear();
   buttonWithText(window, QStringLiteral("Compare"))->click();
   QFile file(logPath);
@@ -4495,14 +4520,21 @@ void UiTest::rsyncVerificationMismatchDoesNotBlockSync() {
   // With the opt-in rsync check, a live tree that changed between the two
   // runs shows a bounded dialog; synchronization stays available.
   QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
   QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
   {
     QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
     QVERIFY(settings.open(QIODevice::WriteOnly));
     settings.write("[verification]\nenabled=true\nrsync=true\n");
   }
-  const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
   qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("mismatch");
+  const QString profilePath =
+      core::paths::profilesDirectory() + QStringLiteral("/mismatch.json");
+  core::storage::saveProfile(profilePath, profile);
   const QString counter = dir.path() + QStringLiteral("/runs");
   FakeRsync rsync(QByteArray("case \"$*\" in\n"
                              "  *--dry-run*)\n"
@@ -4515,6 +4547,7 @@ void UiTest::rsyncVerificationMismatchDoesNotBlockSync() {
                   "esac\n");
   {
     ui::MainWindow window;
+    QMetaObject::invokeMethod(&window, "loadProfileFile", Q_ARG(QString, profilePath));
     window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
     window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
     buttonWithText(window, QStringLiteral("Compare"))->click();
@@ -4547,12 +4580,18 @@ void UiTest::rsyncVerificationMismatchDoesNotBlockSync() {
     QVERIFY(journal.contains(QStringLiteral("rsync verification finished in")));
     const QRegularExpression reportLine(QStringLiteral("Verification mismatch report: (\\S+)"));
     const QString reportPath = reportLine.match(journal).captured(1);
-    QVERIFY2(reportPath.endsWith(QStringLiteral("-report.txt")), qPrintable(journal));
+    QVERIFY2(reportPath.startsWith(core::paths::tempRootPath() + QLatin1Char('/')),
+             qPrintable(reportPath));
+    QVERIFY2(reportPath.contains(QStringLiteral("mismatch-report-")) &&
+                 reportPath.endsWith(QStringLiteral(".txt")),
+             qPrintable(reportPath));
     const QRegularExpression listsLine(
         QStringLiteral("Full lists for a diff tool: (\\S+) (\\S+)"));
     const auto lists = listsLine.match(journal);
-    QVERIFY(lists.captured(1).endsWith(QStringLiteral("-plan.txt")));
-    QVERIFY(lists.captured(2).endsWith(QStringLiteral("-rsync.txt")));
+    QVERIFY(lists.captured(1).contains(QStringLiteral("mismatch-plan-")));
+    QVERIFY(lists.captured(2).contains(QStringLiteral("mismatch-rsync-")));
+    QVERIFY(lists.captured(1).startsWith(core::paths::tempRootPath() + QLatin1Char('/')));
+    QVERIFY(lists.captured(2).startsWith(core::paths::tempRootPath() + QLatin1Char('/')));
     const QString report = readFile(reportPath);
     QVERIFY2(report.contains(QStringLiteral("1 missing (plan only), 1 unexpected (rsync only)")),
              qPrintable(report));
@@ -4570,7 +4609,111 @@ void UiTest::rsyncVerificationMismatchDoesNotBlockSync() {
     QAbstractButton* sync = buttonWithText(window, QStringLiteral("Synchronize"));
     QVERIFY(sync != nullptr && sync->isEnabled());
   }
-  qputenv("XDG_CONFIG_HOME", oldConfig);
+}
+
+void UiTest::tempRootHoldsSpoolRulesDiffAndReports() {
+  // All transient files share one PID-named directory: the decision rules,
+  // one spool per rsync run, diff staging and the mismatch reports.
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
+  {
+    QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
+    QVERIFY(settings.open(QIODevice::WriteOnly));
+    settings.write("[verification]\nenabled=true\nrsync=true\n");
+  }
+  const QString marker = dir.path() + QStringLiteral("/rsync-started");
+  const QString counter = dir.path() + QStringLiteral("/runs");
+  FakeRsync rsync(QByteArray("case \"$*\" in\n"
+                             "  *--dry-run*)\n"
+                             "    : > '" + marker.toUtf8() + "'\n"
+                             "    sleep 1\n"
+                             "    if [ -e '" + counter.toUtf8() + "' ]; then\n"
+                             "      printf '%s\\n' "
+                             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|b.txt'\n"
+                             "    else\n"
+                             "      touch '" + counter.toUtf8() + "'\n"
+                             "      printf '%s\\n' "
+                             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n"
+                             "    fi ;;\n"
+                             "esac\n"));
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("temp-root");
+  const QString profilePath =
+      core::paths::profilesDirectory() + QStringLiteral("/temp-root.json");
+  core::storage::saveProfile(profilePath, profile);
+
+  ui::MainWindow window;
+  QMetaObject::invokeMethod(&window, "loadProfileFile", Q_ARG(QString, profilePath));
+  const QString root = core::paths::tempRootPath();
+  QVERIFY(QFileInfo::exists(root));
+  QVERIFY(QFileInfo::exists(core::paths::diffDirectory()));
+  QVERIFY2(QDir(root).entryList({QStringLiteral("qt-rsync-*")}, QDir::Files).isEmpty(),
+           "legacy temp names must not be created");
+
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  buttonWithText(window, QStringLiteral("Compare"))->click();
+  QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(marker), 5000);
+  const auto spoolFiles = [&root]() {
+    return QDir(root).entryList({QStringLiteral("rsync-*")}, QDir::Files);
+  };
+  QVERIFY2(!spoolFiles().isEmpty(), "an rsync run must have a numbered spool file");
+  for (const QString& name : spoolFiles()) {
+    QVERIFY2(QRegularExpression(QStringLiteral("^rsync-\\d+$"))
+                 .match(name)
+                 .hasMatch(),
+             qPrintable(name));
+  }
+  QFile::remove(marker);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QTRY_VERIFY_WITH_TIMEOUT(spoolFiles().isEmpty(), 2000);
+
+  QString message;
+  QTimer closer;
+  closer.setInterval(50);
+  QObject::connect(&closer, &QTimer::timeout, [&]() {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (box == nullptr) return;
+    message = box->text();
+    box->close();
+    closer.stop();
+  });
+  closer.start();
+  QMetaObject::invokeMethod(&window, "verifyPlan");
+  QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(marker), 5000);
+  QVERIFY(QFile::exists(root + QStringLiteral("/plan.rules")));
+  QVERIFY2(!spoolFiles().isEmpty(), "verification must use its own spool file");
+  QFile::remove(marker);
+  QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 5000);
+  QVERIFY(message.contains(QStringLiteral("Synchronization is not blocked")));
+  QTRY_VERIFY_WITH_TIMEOUT(spoolFiles().isEmpty(), 2000);
+
+  const QStringList reports =
+      QDir(root).entryList({QStringLiteral("temp-root-*.txt")}, QDir::Files);
+  QCOMPARE(reports.size(), 3);
+  int reportCount = 0;
+  int planCount = 0;
+  int rsyncCount = 0;
+  for (const QString& name : reports) {
+    if (name.contains(QStringLiteral("-report-"))) ++reportCount;
+    if (name.contains(QStringLiteral("-plan-"))) ++planCount;
+    if (name.contains(QStringLiteral("-rsync-"))) ++rsyncCount;
+  }
+  QCOMPARE(reportCount, 1);
+  QCOMPARE(planCount, 1);
+  QCOMPARE(rsyncCount, 1);
+  QVERIFY(QDir(root).entryList({QStringLiteral("verify-*")}, QDir::Files).isEmpty());
+  QVERIFY(QDir(dir.path() + QStringLiteral("/cache/qt-rsync"))
+              .entryList({QStringLiteral("*.txt")}, QDir::Files)
+              .isEmpty());
 }
 
 void UiTest::syncDialogSaysWhatVerificationRan() {

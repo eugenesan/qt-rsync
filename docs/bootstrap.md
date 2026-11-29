@@ -47,7 +47,7 @@ export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 ./build.sh --build-dir /tmp/qt-rsync-check   # argument wins over the env var
 ./test.sh --build-dir /tmp/qt-rsync-check
 
-# CTest: exactly core (71), ui (123) and install
+# CTest: exactly core (71), ui (124) and install
 ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 
 # Single test / list functions
@@ -113,8 +113,8 @@ without agent/askpass".
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (71 cases) and `tests/test_ui.cpp` (123 cases)
-  — 194 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (71 cases) and `tests/test_ui.cpp` (124 cases)
+  — 195 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -139,7 +139,11 @@ without agent/askpass".
   comparison/backup comparison/filter-directories profile/current_path` are
   config; `main-window/*` and `comparison/flat-*` are state at
   `$XDG_STATE_HOME/qt-rsyncstaterc`); writes are debounced 1 s via
-  `queueSetting()`/`flushSettings()`.
+  `queueSetting()`/`flushSettings()`. Session/rsync logs are
+  `<profile>-journal.log` / `<profile>-rsync.log` in the XDG cache; temporary
+  rules, spools, diff staging and reports live in one `qt-rsync.<PID>`
+  directory under the system temp path and are removed at window destruction
+  (ADR-015). No old filenames or keys are read.
 - Layout modes `normal | focus | wide` reparent the overview between splitters
   and persist per-mode state.
 - The overview has two independent-of-filter modes (Visual/Sync,
@@ -246,7 +250,7 @@ equivalent, so there is no qpy case to port for them):
     cycle, default on), `overview/sync-mode` (new this cycle),
     `verification/enabled`/`verification/rsync`,
     `advanced/inventory_preload`, `advanced/dest_metadata_two_pass`,
-    `logging/rsync_output` (ADR-009/012).
+    `logging/rsync_output` (now independent of `logging/enabled`; ADR-009/012/015).
 19. **Overview Visual/Sync modes** — `OverviewModel::Mode`, one plain tree;
     `Visual` counts `DataStore::shown` (including excluded rows), `Sync`
     counts `DataStore::sync_class()` (including what filters hide), with no
@@ -332,8 +336,11 @@ round-trips; see `docs/testing.md`.
   benchmark. ADR-009..013 cover in-dialog verification, overview Visual/Sync,
   undecidable unchanged rows, completion sounds and sandboxing. ADR-014 records
   the passwordless-key-only SSH model and future askpass/terminal options.
-- `docs/testing.md` — commands, oracle strategy, current 194-case status
-  (71 core, 123 UI) plus `install`, sandboxing, deliberate N/A differences,
+  ADR-015 records the log/temp layout: profile-derived `-journal.log` and
+  `-rsync.log` in the XDG cache, and one PID temp root for rules, spools,
+  diff staging and mismatch reports.
+- `docs/testing.md` — commands, oracle strategy, current 195-case status
+  (71 core, 124 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark and remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
@@ -367,8 +374,10 @@ for each removal are summarised above.
   import/migration and no legacy shims. An unsupported `schema_version` or
   unparseable JSON only journals a line in `MainWindow::applyLoadedProfile`;
   no field is converted, auto-saved or otherwise changed. `--dir-pair`,
-  `--backup`, `--mode`, `--compare`, `--log-file`, `--no-log-file`,
-  `--rsync-path`, `--debug`, `--version`, `--help` are the CLI. `--debug`
+  `--backup`, `--mode`, `--compare`, `--no-log-file`, `--rsync-path`,
+  `--debug`, `--version`, `--help` are the CLI. `--log-file` and
+  `logging/file` are gone; `--no-log-file` disables both persistent logs for
+  one launch. `--debug`
   enables the one diagnostics setting for one launch without writing settings; the retired second checkbox and its
   `logging/debug` key are not used. `--rsync-path` and
   `advanced/rsync_program` select the **local** executable (CLI wins); core

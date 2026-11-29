@@ -17,7 +17,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | Change endpoint syntax, sync mode or validation messages | `src/core/Profile.h/.cpp` (`parseEndpoint`, `validateProfile`, `SyncProfile::fingerprint`, `BackupDirectoryStatus`, `inspectBackupDirectory`) |
 | Change decision semantics / reconcile | `src/core/Decision.h/.cpp` (`Decisions::reconcile`, `effective`, `set`, `resetSubtree`, `selectable`, `isSelectable`, conflict API) |
 | Change execution plan or sync rules | `src/core/Plan.h/.cpp` (`buildExecutionPlan`, `buildPlanSummary`, `planVerificationLists`, `comparePlanToChanges`, `checkPlanFreshness`, `decisionFilterText`, `planItemsFingerprint`) |
-| Change settings keys, profile JSON, locks or XDG paths | `src/core/Storage.cpp` (`isConfigKey` prefixes), `src/core/Paths.h/.cpp` (`stateHome`, `configSettingsPath`, `statePath`) |
+| Change settings keys, profile JSON, locks or XDG paths | `src/core/Storage.cpp` (`isConfigKey` prefixes), `src/core/Paths.h/.cpp` (`stateHome`, `configSettingsPath`, log/temp helpers) |
 | Add an external-tool placeholder or change diff-tool lookup | `src/core/ExternalTools.h/.cpp` (`expandPlaceholders`, `placeholderValues`, `unknownPlaceholders`, `resolveDiffTool`) |
 | Change a row's visible columns, roles or sort | `src/model/DataStore.h` (`TableModel::data`, `sort_visible`) → `src/ui/ComparisonView.cpp` (`sortSectionFor`) |
 | Change filtering/folding/aggregates | `src/model/DataStore.h` (`rebuild_visible`, `compute_aggregates`, `folded_out`) |
@@ -77,7 +77,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | `Plan.h/.cpp` | `buildExecutionPlan`, `PlanItem`, `buildPlanSummary` (compare builds only the summary), `planVerificationLists`, `comparePlanToChanges`, `checkPlanFreshness`, `decisionFilterLines`/`decisionFilterText`, `planItemsFingerprint` (table-driven CRC-32, incremental hashing). |
 | `Storage.h/.cpp` | `FileLock` (PID file, stale takeover), `Settings` (two INI backends via `isConfigKey()` prefixes — config: `logging/ sound/ verification/ decisions/ advanced/ tools/ colours/ comparison/backup comparison/filter-directories profile/current_path`, state: `main-window/*`, `comparison/flat-*` etc.; `statePath()`), `profileToJson/profileFromJson` (current JSON profile format only; optional out-param reports a non-current `schema_version` or a parse failure without converting anything), `saveProfile/loadProfile/listProfiles` (newest mtime first, max 10), `encodeIntList/decodeIntList` (geometry/splitters). **No b64, no qpy import, no legacy/migration shims.** |
 | `ExternalTools.h/.cpp` | `loadExternalTools/saveExternalTools` (`tools/external/count`, `tools/external/N/...`), `placeholderValues`, `expandPlaceholders`, `unknownPlaceholders`, `buildToolCommand` (quote-aware), `resolveDiffTool` (Git config then installed tools), `itemContext`. |
-| `Paths.h/.cpp` | XDG helpers: `stateHome` (`$XDG_STATE_HOME`, default `~/.local/state`), `configSettingsPath` (`$XDG_CONFIG_HOME/qt-rsync/settingsrc`), `statePath`/`settingsPath` (`$XDG_STATE_HOME/qt-rsyncstaterc`), `profilesDirectory`, `cacheHome`/`logDirectory`. |
+| `Paths.h/.cpp` | XDG helpers: `stateHome` (`$XDG_STATE_HOME`, default `~/.local/state`), `configSettingsPath` (`$XDG_CONFIG_HOME/qt-rsync/settingsrc`), `settingsPath` (`$XDG_STATE_HOME/qt-rsyncstaterc`), `profilesDirectory`, `cacheHome`/`logDirectory`, `sanitizeProfileName`, `appLogPath` (`<profile>-journal.log`), `rsyncLogPath` (`<profile>-rsync.log`), `tempRootPath` (`<temp>/qt-rsync.<PID>`), `planRulesPath`, `rsyncSpoolPath`, `diffDirectory`, `mismatchReportPath`. No dead `statePath()` alias (ADR-015). |
 | `Perf.h` | `ScopedPerf` RAII probe, `perfFlag`, opt-in via Settings → Advanced → "Include diagnostics in the session log" (`logging/timing`) or `--debug` for one launch. Phases named `ui.setChanges.*`, `ui.decision.*`, `addDirs.*`, `overview.build.*`, `compare.*`. |
 
 ### 3. Model (`src/model/DataStore.h`)
@@ -129,10 +129,11 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 
 - **`MainWindow.h/.cpp`** — application controller with pimpl `Private* d_`.
   Every rsync run starts through `startRsyncProcess` (stdout spooled to a
-  temporary file by `OutputSpool`, polled every 100 ms, so rsync never waits
-  for the GUI thread) and is journaled by `beginRsyncRun`/`endRsyncRun`; raw
-  output goes to `rsync-<profile>.log` via `recordRsyncOutput` when
-  `logging/rsync_output` is on.
+  numbered `rsync-<n>` file in the PID temp root by `OutputSpool`, polled every
+  100 ms, so rsync never waits for the GUI thread) and is journaled by
+  `beginRsyncRun`/`endRsyncRun`; raw output goes to `<profile>-rsync.log` via
+  `recordRsyncOutput`, tagged with the run label, when `logging/rsync_output`
+  is on (independent of `logging/enabled`).
   Run helpers: `beginRsyncRun`/`endRsyncRun`, `recordRsyncOutput`, and
   `reportListingProgress`/`takeListingText` for streamed listing text;
   `setProgressStatus` owns the status bar; `sessionLogTimestamp` formats log
@@ -147,7 +148,10 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   first check `missingLocalDirectories`. Verify is owned
   by the review dialog: `verifyPlan` builds the spec, `finishVerification`
   consumes `planVerificationLists`/`comparePlanToChanges`, and
-  `writeMismatchReports` writes the side-by-side report and sorted lists.
+  `writeMismatchReports` writes the side-by-side report and sorted lists to
+  the PID temp root as `<profile>-<report|plan|comparison|rsync>-<timestamp>.txt`.
+  The constructor creates the temp root and `diff/`, the destructor removes
+  it recursively; diff staging gets a numbered subdirectory under `diff/`.
   `playCompletionSound`/`playCompletionSoundNow` play success/warning/error at
   the end of Verify and Inventory (gated by `sound/enabled`, default on).
   The post-compare destination listing has a 60 s no-output watchdog, an
@@ -218,7 +222,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  71 core and 123 UI cases (194) plus the `install` CTest target.
+  71 core and 124 UI cases (195) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.

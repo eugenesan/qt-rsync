@@ -7,6 +7,23 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Log and temporary files are reorganized. The session journal is now
+  `<profile>-journal.log` and raw rsync output `<profile>-rsync.log` in
+  `$XDG_CACHE_HOME/qt-rsync`, both derived from one sanitized profile name;
+  raw lines carry the rsync run label (for example `[dry run]`,
+  `[destination listing]`, `[verification]`). `logging/file` and `--log-file`
+  are removed, `--no-log-file` disables both logs for one launch, and
+  `logging/rsync_output` works even with `logging/enabled` off. Clear Log
+  truncates both files, and temporary-profile promote/discard rename/remove
+  the new names.
+- All transient files now share one `<temp>/qt-rsync.<PID>/` directory created
+  with the window and removed recursively at exit: `plan.rules`, one
+  `rsync-<n>` spool per rsync run, `diff/<filename>` staging and verification
+  reports named `<profile>-<report|plan|comparison|rsync>-<timestamp>.txt`.
+  No random-suffix `QTemporaryFile`/`QTemporaryDir` is used for these purposes,
+  and reports no longer accumulate in the XDG cache. Pre-1.x filenames are
+  ignored, not migrated. See ADR-015. Test counts are 71 core and 124 UI
+  cases (195); `tempRootHoldsSpoolRulesDiffAndReports` covers the new layout.
 - The exit "Save profile" prompt now has a Cancel button, so its window close
   button dismisses it and keeps the application open instead of leaving a
   stranded modal dialog. Saving (including Save As) also refreshes the profile
@@ -22,8 +39,8 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   parsing no longer maps `delete`, `backup.mode` or `new_only`, and
   `examples/profile.json` now uses the current v3 schema. Pre-1.x releases are
   unstable: legacy keys and formats are ignored, and no compatibility shims
-  are provided. The session log path is empty by default, meaning "follow the
-  current profile".
+  are provided. Old log, report and temporary filenames are likewise ignored,
+  not upgraded.
 - Loading a profile with a non-current `schema_version`, or with unparseable
   JSON, now journals one line when the profile is applied: "Profile uses schema
   version N; unsupported fields were ignored. Use Save or Save As to write the
@@ -45,7 +62,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   diagnostics" checkbox is gone and `logging/debug` is no longer read or
   written; an old value in a settings file is ignored. The new `--debug`
   startup option enables the same diagnostics for one launch without
-  changing the setting. Test counts are now 71 core and 123 UI cases (194);
+  changing the setting. Test counts are now 71 core and 124 UI cases (195);
   `debugFlagEnablesDiagnosticsForLaunch` covers the CLI override.
 - `build.sh` and `test.sh` accept `--build-dir PATH` (`--build-dir=PATH` or a
   bare first path also works). The argument overrides `QT_RSYNC_BUILD_DIR`;

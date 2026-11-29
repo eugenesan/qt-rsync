@@ -17,10 +17,8 @@ void StartupOptions::setupParser(QCommandLineParser& p) {
        QStringLiteral("MODE"), QStringLiteral("update")},
       {QStringLiteral("compare"),
        QStringLiteral("start a comparison after the event loop initializes")},
-      {QStringLiteral("log-file"), QStringLiteral("override the session log path"),
-       QStringLiteral("PATH")},
       {QStringLiteral("no-log-file"),
-       QStringLiteral("disable persistent session logging for this launch")},
+       QStringLiteral("disable persistent logs (session and raw rsync) for this launch")},
       {QStringLiteral("rsync-path"),
        QStringLiteral("use PATH as the local rsync executable (overrides "
                       "Settings > Advanced > Rsync program; not rsync's "
@@ -40,7 +38,7 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   // them (it rejects unknown switches).
   const QStringList known{QStringLiteral("--dir-pair"), QStringLiteral("-d"),
                           QStringLiteral("--backup"), QStringLiteral("--mode"),
-                          QStringLiteral("--compare"), QStringLiteral("--log-file"),
+                          QStringLiteral("--compare"),
                           QStringLiteral("--no-log-file"), QStringLiteral("--rsync-path"),
                           QStringLiteral("--debug"), QStringLiteral("--version"),
                           QStringLiteral("-v"), QStringLiteral("--help"),
@@ -83,7 +81,6 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   result.mode = p.value(QStringLiteral("mode"));
   result.modeSet = p.isSet(QStringLiteral("mode"));
   result.compare = p.isSet(QStringLiteral("compare"));
-  result.logFile = p.value(QStringLiteral("log-file"));
   result.noLogFile = p.isSet(QStringLiteral("no-log-file"));
   result.rsyncPath = p.value(QStringLiteral("rsync-path"));
   result.debug = p.isSet(QStringLiteral("debug"));

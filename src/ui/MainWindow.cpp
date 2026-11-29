@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QCloseEvent>
 #include <QStandardPaths>
 #include <QDialogButtonBox>
@@ -33,7 +34,6 @@
 #include <QProcessEnvironment>
 #include <QPointer>
 #include <QProcess>
-#include <QTemporaryDir>
 #include <QTime>
 #include <QPlainTextEdit>
 #include <QTextCharFormat>
@@ -49,7 +49,6 @@
 #include <QSizePolicy>
 #include <QSplitter>
 #include <QStatusBar>
-#include <QTemporaryFile>
 
 #include <functional>
 #include <map>
@@ -241,19 +240,19 @@ void setProcessEnvironment(const core::ProcessSpec& spec, QProcess* process) {
 // blocks; the GUI reads what rsync wrote so far on a short timer.
 class OutputSpool {
  public:
-  // Before QProcess::start(): redirect stdout to a fresh spool file.
-  bool attach(QProcess* process) {
+  // Before QProcess::start(): redirect stdout to a fresh spool file inside the
+  // process-wide temp root. Each rsync run gets its own numbered path.
+  bool attach(QProcess* process, const QString& path) {
     detach();
-    file_ = std::make_unique<QTemporaryFile>(
-        QDir::tempPath() + QStringLiteral("/qt-rsync-output-XXXXXX"));
-    if (!file_->open()) {
+    file_ = std::make_unique<QFile>(path);
+    if (!file_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
       file_.reset();
       process->setStandardOutputFile(QString());
       return false;
     }
     file_->close();  // keep the name; rsync and the reader open it themselves
-    process->setStandardOutputFile(file_->fileName(), QIODevice::Truncate);
-    reader_.setFileName(file_->fileName());
+    process->setStandardOutputFile(path, QIODevice::Truncate);
+    reader_.setFileName(path);
     return true;
   }
   bool active() const { return file_ != nullptr; }
@@ -274,11 +273,14 @@ class OutputSpool {
   }
   void detach() {
     reader_.close();
-    file_.reset();  // removes the spool file
+    if (file_ != nullptr) {
+      QFile::remove(file_->fileName());
+      file_.reset();  // removes the spool file
+    }
   }
 
  private:
-  std::unique_ptr<QTemporaryFile> file_;
+  std::unique_ptr<QFile> file_;
   QFile reader_;
 };
 
@@ -337,7 +339,12 @@ class MainWindow::Private {
   QTimer* searchTimer = nullptr;
   QHash<QString, QVariant> pendingSettings;
   QVector<core::ExternalTool> externalTools;
-  QVector<QTemporaryDir*> diffStagingDirs;
+  QStringList diffStagingDirs;
+  // One flat temp directory per process, created in the constructor and
+  // removed recursively in the destructor.
+  QString tempRoot;
+  int rsyncRunNumber = 0;
+  int diffStagingNumber = 0;
   QLineEdit* status = nullptr;
   QLabel* stateLabel = nullptr;
   core::ProcessSpec compareSpec;
@@ -376,7 +383,7 @@ class MainWindow::Private {
   // badge on Preserve).
   bool decisionsPreserved = false;
   QHash<QString, QPair<qlonglong, QString>> destinationListingCache;
-  QTemporaryFile* filterFile = nullptr;
+  QFile* filterFile = nullptr;
   core::SyncProfile profile;
   core::SyncProfile baselineProfile;
   bool hasBaseline = false;
@@ -436,7 +443,13 @@ class MainWindow::Private {
   QToolButton* logButton = nullptr;
   QString logPath;
   QFile* logFile = nullptr;
-  // Raw rsync output, beside the session log (app-X.log -> rsync-X.log).
+  // Sanitized profile name shared by the journal, the raw rsync log and the
+  // verification reports. "session" is used until a profile is associated.
+  QString logProfile = QStringLiteral("session");
+  // --no-log-file disables both persistent logs for this launch.
+  bool noLogFileForLaunch = false;
+  // Raw rsync output goes to <profile>-rsync.log independently of whether the
+  // session journal is enabled.
   bool rawRsyncLogging = false;
   QFile* rsyncLogFile = nullptr;
   struct RsyncRun {
@@ -461,6 +474,11 @@ class MainWindow::Private {
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), d_(new Private) {
+  // All transient files live in one flat directory per process. The PID makes
+  // it unique, so no random suffix is needed; the destructor removes it.
+  d_->tempRoot = core::paths::tempRootPath();
+  QDir().mkpath(d_->tempRoot);
+  QDir().mkpath(core::paths::diffDirectory());
   setWindowTitle(QStringLiteral("qt-rsync"));
   resize(1280, 800);
   {
@@ -708,18 +726,29 @@ MainWindow::MainWindow(QWidget* parent)
     prompt.setIcon(QMessageBox::Question);
     prompt.setWindowTitle(QStringLiteral("Clear Log"));
     prompt.setText(QStringLiteral(
-        "Clear the current session log? This cannot be undone."));
+        "Clear the session journal and the raw rsync log? This cannot be undone."));
     auto* approve = prompt.addButton(QStringLiteral("Approve"),
                                      QMessageBox::AcceptRole);
     prompt.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
     prompt.setDefaultButton(approve);
     if (prompt.exec() != QDialog::Accepted) return;
-    if (d_->logFile != nullptr) {
-      d_->logFile->close();
-      d_->logFile->open(QIODevice::WriteOnly | QIODevice::Truncate);
-      d_->logFile->close();
-      d_->logFile->open(QIODevice::WriteOnly | QIODevice::Append);
-    }
+    // Truncate the open handles (so later appends start at offset zero) and
+    // any file on disk that is not currently open.
+    const auto truncateLog = [](QFile*& handle, const QString& path) {
+      if (handle != nullptr && handle->isOpen()) {
+        handle->close();
+        handle->open(QIODevice::WriteOnly | QIODevice::Truncate);
+        handle->close();
+        handle->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text);
+      } else {
+        QFile file(path);
+        if (file.exists() && file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+          file.close();
+        }
+      }
+    };
+    truncateLog(d_->logFile, core::paths::appLogPath(d_->logProfile));
+    truncateLog(d_->rsyncLogFile, core::paths::rsyncLogPath(d_->logProfile));
     setStatus(QStringLiteral("Log files cleared."));
   };
   const auto configureLocation = [this](bool logging) {
@@ -1649,29 +1678,18 @@ MainWindow::MainWindow(QWidget* parent)
 MainWindow::~MainWindow() {
   discardTempProfile();
   closeSessionLog();
+  if (!d_->tempRoot.isEmpty()) QDir(d_->tempRoot).removeRecursively();
   delete d_;
 }
 
 void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
   // --debug wins over the setting for this launch; a plain launch restores
   // the setting's value (for example when options are applied again).
+  // --no-log-file turns off both persistent logs without writing settings.
   d_->debugForLaunch = options.debug;
+  d_->noLogFileForLaunch = options.noLogFile;
   refreshDiagnosticsSettings();
-  if (options.noLogFile) {
-    closeSessionLog();
-    refreshDiagnosticsSettings();
-  } else if (!options.logFile.isEmpty()) {
-    closeSessionLog();
-    d_->logPath = options.logFile;
-    refreshDiagnosticsSettings();
-    QFileInfo(d_->logPath).absoluteDir().mkpath(QStringLiteral("."));
-    d_->logFile = new QFile(d_->logPath, this);
-    if (d_->logFile->open(QIODevice::Append | QIODevice::Text)) {
-      d_->logFile->write((QStringLiteral("\n===== qt-rsync session %1 =====\n")
-                               .arg(sessionLogTimestamp())).toUtf8());
-      d_->logFile->flush();
-    }
-  }
+  if (options.noLogFile) closeSessionLog();
   // Empty options mean no --dir-pair was given; keep the profile's endpoints.
   if (!options.source.isEmpty()) {
     d_->source->setText(withTrailingSlash(options.source));
@@ -2769,9 +2787,8 @@ void MainWindow::verifyPlan() {
   // otherwise one rules file per operation.
   if (d_->syncDialog == nullptr || d_->filterFile == nullptr) {
     delete d_->filterFile;
-    d_->filterFile = new QTemporaryFile(
-        QDir::tempPath() + QStringLiteral("/qt-rsync-plan-XXXXXX.rules"), this);
-    if (!d_->filterFile->open()) {
+    d_->filterFile = new QFile(core::paths::planRulesPath(), this);
+    if (!d_->filterFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
       setStatus(QStringLiteral("Could not write decision rules."));
       notifyVerification(SyncDialog::Outcome::Failed,
                          QStringLiteral("Could not write decision rules."), true);
@@ -2821,9 +2838,8 @@ void MainWindow::synchronize() {
     return;
   }
   delete d_->filterFile;
-  d_->filterFile = new QTemporaryFile(
-      QDir::tempPath() + QStringLiteral("/qt-rsync-plan-XXXXXX.rules"), this);
-  if (!d_->filterFile->open()) {
+  d_->filterFile = new QFile(core::paths::planRulesPath(), this);
+  if (!d_->filterFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     setStatus(QStringLiteral("Could not write decision rules."));
     return;
   }
@@ -3078,24 +3094,22 @@ void MainWindow::finishVerification(const QVector<core::Change>& actualChanges,
 QStringList MainWindow::writeMismatchReports(const core::VerificationLists& lists,
                                              const core::PlanMismatch& mismatch,
                                              bool secondDryRun) {
-  // Beside the session and rsync logs: a side-by-side report of the
-  // differences, and the two full sorted lists for a diff tool.
-  const QString directory = d_->logPath.isEmpty()
-                                ? core::paths::logDirectory()
-                                : QFileInfo(d_->logPath).absolutePath();
-  if (!QDir().mkpath(directory)) return {};
+  // Temporary reports in the process-wide temp root: a side-by-side report
+  // of the differences, and the two full sorted lists for a diff tool. They
+  // disappear at app exit; "Show Details..." opens the path while it runs.
   QString profile = QFileInfo(d_->profilePath).completeBaseName();
-  if (profile.isEmpty()) profile = QStringLiteral("session");
-  const QString base = QStringLiteral("%1/verify-%2-%3")
-                           .arg(directory, profile,
-                                QDateTime::currentDateTime().toString(
-                                    QStringLiteral("yyyyMMdd-HHmmss")));
+  if (profile.isEmpty()) profile = d_->logProfile;
+  profile = core::paths::sanitizeProfileName(profile);
+  const QString directory = core::paths::tempRootPath();
+  if (!QDir().mkpath(directory)) return {};
+  const QString timestamp =
+      QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
   const QString otherName =
       secondDryRun ? QStringLiteral("rsync") : QStringLiteral("comparison");
-  const QStringList paths{base + QStringLiteral("-report.txt"),
-                          base + QStringLiteral("-plan.txt"),
-                          base + QStringLiteral("-") + otherName +
-                              QStringLiteral(".txt")};
+  const QStringList paths{
+      core::paths::mismatchReportPath(profile, QStringLiteral("report"), timestamp),
+      core::paths::mismatchReportPath(profile, QStringLiteral("plan"), timestamp),
+      core::paths::mismatchReportPath(profile, otherName, timestamp)};
   // "path<US>action<US>kind" -> "action, kind" and the path.
   const auto split = [](const QString& key) {
     const QStringList parts = key.split(QChar('\x1f'));
@@ -3248,11 +3262,22 @@ void MainWindow::openDiff(const QString& path) {
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QApplication::processEvents();
 
-    auto* stage = new QTemporaryDir(
-        QDir::tempPath() + QStringLiteral("/qt-rsync-diff-XXXXXX"));
+    // One diff/ directory in the temp root, with a distinct subdirectory per
+    // staged file (basename plus a counter when the name repeats).
+    const QString base =
+        core::paths::diffDirectory() + QLatin1Char('/') + QFileInfo(path).fileName();
+    QString stage = base;
+    while (QFileInfo::exists(stage)) {
+      stage = base + QStringLiteral("-%1").arg(++d_->diffStagingNumber);
+    }
+    if (!QDir().mkpath(stage)) {
+      QApplication::restoreOverrideCursor();
+      d_->progress->hide();
+      setStatus(QStringLiteral("Could not prepare the diff staging directory."));
+      return;
+    }
     d_->diffStagingDirs.append(stage);
-    const QString target =
-        stage->path() + QLatin1Char('/') + QFileInfo(path).fileName();
+    const QString target = stage + QLatin1Char('/') + QFileInfo(path).fileName();
     const core::Endpoint& remote =
         sourceRemote ? d_->profile.source : d_->profile.destination;
     const core::ProcessSpec spec =
@@ -3447,8 +3472,10 @@ QByteArray MainWindow::readStdout(QProcess* process) {
 }
 
 void MainWindow::startRsyncProcess(QProcess* process, const core::ProcessSpec& spec) {
-  // Falls back to the pipe when no spool file can be created.
-  if (d_->spools[process].attach(process)) d_->spoolTimer->start();
+  // Falls back to the pipe when no spool file can be created. Each run gets a
+  // new numbered file in the temp root; it is deleted on detach/finish/cancel.
+  const QString path = core::paths::rsyncSpoolPath(++d_->rsyncRunNumber);
+  if (d_->spools[process].attach(process, path)) d_->spoolTimer->start();
   process->start(spec.program, spec.arguments);
 }
 
@@ -3463,16 +3490,16 @@ void MainWindow::beginRsyncRun(QProcess* process, const QString& label,
 }
 
 void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
-  if (bytes.isEmpty() || !d_->rawRsyncLogging || d_->logFile == nullptr) return;
+  if (bytes.isEmpty() || !d_->rawRsyncLogging) return;
   const auto found = d_->rsyncRuns.find(process);
   if (found == d_->rsyncRuns.end()) return;
   if (d_->rsyncLogFile == nullptr) {
-    const QFileInfo session(d_->logPath);
-    QString name = session.fileName();
-    name = name.startsWith(QLatin1String("app-")) ? QStringLiteral("rsync-") + name.mid(4)
-                                                  : QStringLiteral("rsync-") + name;
-    d_->rsyncLogFile = new QFile(session.absoluteDir().filePath(name), this);
-    if (!d_->rsyncLogFile->open(QIODevice::Append)) {
+    // Derived from the profile name, not from the session journal's filename:
+    // the journal can be disabled while raw rsync logging stays on.
+    const QString path = core::paths::rsyncLogPath(d_->logProfile);
+    QFileInfo(path).absoluteDir().mkpath(QStringLiteral("."));
+    d_->rsyncLogFile = new QFile(path, this);
+    if (!d_->rsyncLogFile->open(QIODevice::Append | QIODevice::Text)) {
       delete d_->rsyncLogFile;
       d_->rsyncLogFile = nullptr;
       d_->rawRsyncLogging = false;
@@ -3481,11 +3508,14 @@ void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
     }
   }
   // Complete lines only; one timestamp per chunk keeps this cheap for the
-  // hundreds of thousands of records of a large comparison.
+  // hundreds of thousands of records of a large comparison. Every line is
+  // tagged with the rsync run's label, e.g. "[dry run]" or "[verification]".
   QByteArray& partial = found->partial;
   partial += bytes;
   const QByteArray stamp =
       QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toUtf8() + ' ';
+  const QByteArray label = QByteArrayLiteral("[") + found->label.toUtf8() +
+                           QByteArrayLiteral("] ");
   QByteArray out;
   qsizetype start = 0;
   for (qsizetype index = 0; index < partial.size(); ++index) {
@@ -3493,6 +3523,7 @@ void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
     if (character != '\n' && character != '\r') continue;
     if (index > start) {
       out += stamp;
+      out += label;
       out += QByteArrayView(partial.constData() + start, index - start);
       out += '\n';
       ++found->records;
@@ -3533,13 +3564,13 @@ void MainWindow::reportListingProgress(QProcess* process, const QByteArray& byte
 void MainWindow::openSessionLog(const QString& name) {
   closeSessionLog();
   core::storage::Settings settings;
-  const QString configured =
-      settings.value(QStringLiteral("logging/file")).toString().trimmed();
-  // An empty override means the log follows the loaded profile.
-  d_->logPath =
-      configured.isEmpty() ? core::paths::appLogPath(name) : configured;
+  // One sanitized profile basename drives every filename, including the raw
+  // rsync log opened independently by recordRsyncOutput().
+  d_->logProfile = core::paths::sanitizeProfileName(name);
+  d_->logPath = core::paths::appLogPath(d_->logProfile);
   refreshDiagnosticsSettings();
-  if (!settings.value(QStringLiteral("logging/enabled"), true).toBool()) {
+  if (d_->noLogFileForLaunch ||
+      !settings.value(QStringLiteral("logging/enabled"), true).toBool()) {
     return;
   }
   QFileInfo(d_->logPath).absoluteDir().mkpath(QStringLiteral("."));
@@ -3954,8 +3985,12 @@ void MainWindow::refreshDiagnosticsSettings() {
       settings.value(QStringLiteral("logging/timing"), false).toBool() ||
       d_->debugForLaunch;
   core::setPerfEnabled(diagnostics);
-  core::setPerfLogPath(d_->logPath.toLocal8Bit());
+  core::setPerfLogPath(d_->noLogFileForLaunch ? QByteArray()
+                                             : d_->logPath.toLocal8Bit());
+  // Decoupled from logging/enabled: only --no-log-file turns off raw rsync
+  // output for this launch.
   d_->rawRsyncLogging =
+      !d_->noLogFileForLaunch &&
       settings.value(QStringLiteral("logging/rsync_output"), false).toBool();
 }
 
@@ -4006,7 +4041,7 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-  qDeleteAll(d_->diffStagingDirs);
+  for (const QString& path : d_->diffStagingDirs) QDir(path).removeRecursively();
   d_->diffStagingDirs.clear();
   flushSettings();
   saveWindowState();

@@ -15,8 +15,8 @@ ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 wins over `QT_RSYNC_BUILD_DIR` (default `/tmp/opencode/qt-rsync-build`), and
 every remaining argument is forwarded to CMake. Qt tests use `Qt6::Test`;
 `test.sh` exports `QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets:
-`core` (71 cases), `ui` (123 cases) and `install` (packaging staging check) —
-194 test functions in total, excluding each suite's `initTestCase`. The
+`core` (71 cases), `ui` (124 cases) and `install` (packaging staging check) —
+195 test functions in total, excluding each suite's `initTestCase`. The
 large-tree benchmark is opt-in and **not** registered with CTest.
 
 Single tests / listing functions use the binaries under the build directory:
@@ -34,6 +34,9 @@ subdirectories of a `QTemporaryDir` in `initTestCase` and keep them for the
 life of the test process. Rsync is a fake executable written to a temporary
 directory and put first on `PATH` for the duration of a test. No real user
 settings, profiles, locks or logs are touched, and no real rsync is run.
+Each window also creates its own `qt-rsync.<PID>` temp directory under the
+system temp path and removes it on destruction, so tests leave no spool,
+rules, diff-staging or report files behind.
 This matters:
 the UI suite used to restore, lock and log into the user's current profile,
 and a Mirror profile made `compareRendersFakeRsyncOutput` fail.
@@ -60,7 +63,12 @@ undecidable unchanged rows (`unchangedItemsCannotBeExcluded`,
 (`preserveToggleDecidesWhatACompareKeeps`, `preservedDecisionsKeepTheirUndoSteps`),
 menu shortcut hints (`menuActionsShowTheirShortcuts`) and the strict parse
 contract (`malformedRecordFailsTheComparison`, `recordRulesFollowTheOutputContract`,
-`progressGluedToARecordIsStripped`). The local rsync program override is covered
+`progressGluedToARecordIsStripped`). Log and temp layout is pinned down by
+`tempRootHoldsSpoolRulesDiffAndReports` (numbered spool, `plan.rules`, `diff/`
+and the new report names in the PID directory), the raw-log assertions in
+`journalKeepsCommandsTimingsAndSummaries` (profile-derived `<profile>-rsync.log`
+with `[label]` tags even with the journal disabled) and the report-path
+assertions in `rsyncVerificationMismatchDoesNotBlockSync`. The local rsync program override is covered
 by `rsyncProgramOverrideAppliesToLocalAndRemoteSpecs` (a path with a space stays
 one argv item; the `-e` shell string is untouched) and
 `invalidAbsoluteRsyncProgramIsRefused` (missing, non-executable and `~/` paths),
@@ -87,7 +95,8 @@ edge-case research are kept in the qpy-rsync repository, not duplicated here.
 - Byte-size columns 9/10 are hidden by default in the Qt port (unlike qpy).
 - Settings and widget state are plain INI values; profiles are JSON. There is
   no qpy settings/profile import or migration, no legacy-key handling, and no
-  base64 encoding anywhere. Pre-1.x configurations are not migrated.
+  base64 encoding anywhere. Pre-1.x configurations are not migrated: old log,
+  report and temp filenames are ignored, not upgraded.
 - qpy has neither the overview Visual/Sync modes nor in-dialog Verify: those
   are Qt-only, so there is no qpy case to port for them.
 
@@ -100,9 +109,12 @@ cases are added (`docs/code-map.md` has no case counts).
 Settings → Advanced offers one "Include diagnostics in the session log"
 checkbox (`logging/timing`, off by default): phase timings, rsync/SSH
 commands, process state, exit codes and stdout/stderr samples go to the
-session log at `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` and to stderr.
-`--debug` enables the same diagnostics for one launch; the retired second
-checkbox and its `logging/debug` key are not used.
+session journal at `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` and to
+stderr. `--debug` enables the same diagnostics for one launch; the retired
+second checkbox and its `logging/debug` key are not used. Raw rsync output is
+a separate `logging/rsync_output` setting writing `<profile>-rsync.log`; it is
+independent of `logging/enabled`, and `--no-log-file` disables both logs for
+one launch. Neither `--log-file` nor `logging/file` exists any more.
 
 ## Large-tree benchmark
 

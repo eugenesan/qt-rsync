@@ -29,8 +29,6 @@ class SettingsDialog : public QDialog {
   QCheckBox* verification_ = nullptr;
   QCheckBox* verificationRsync_ = nullptr;
   QCheckBox* sessionLogging_ = nullptr;
-  QLineEdit* logFile_ = nullptr;
-  QPushButton* logBrowse_ = nullptr;
   QTableWidget* tools_ = nullptr;
   QLineEdit* diffCommand_ = nullptr;
   QCheckBox* detectInherited_ = nullptr;

@@ -5,7 +5,6 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
-#include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -244,37 +243,26 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
 
   tabs->addTab(general, QStringLiteral("General"));
 
-  // Logging tab: session log file and its toolbar button.
+  // Logging tab: the persistent session journal and its toolbar button.
   auto* logging = new QWidget(tabs);
   auto* loggingForm = new QFormLayout(logging);
   sessionLogging_ = new QCheckBox(QStringLiteral("Enable logging"), logging);
   sessionLogging_->setChecked(
       settings.value(QStringLiteral("logging/enabled"), true).toBool());
+  sessionLogging_->setToolTip(
+      QStringLiteral(
+          "Writes the journal to <profile>-journal.log in "
+          "$XDG_CACHE_HOME/qt-rsync. Raw rsync output has its own setting in "
+          "Advanced and is not affected by this one."));
   loggingForm->addRow(QString(), sessionLogging_);
-  logFile_ = new QLineEdit(logging);
-  // Empty means "follow the current profile's session log".
-  logFile_->setText(
-      settings.value(QStringLiteral("logging/file"), QString()).toString());
-  loggingForm->addRow(QStringLiteral("Log file"), logFile_);
-  logBrowse_ = new QPushButton(QStringLiteral("Browse..."), logging);
-  loggingForm->addRow(QString(), logBrowse_);
   auto* loggingNote = new QLabel(
       QStringLiteral(
-          "The journal is written to this file. The toolbar button opens it."),
+          "The journal is written to <profile>-journal.log in "
+          "$XDG_CACHE_HOME/qt-rsync; the toolbar button opens it. Raw rsync "
+          "output goes to <profile>-rsync.log when enabled in Advanced."),
       logging);
   loggingNote->setWordWrap(true);
   loggingForm->addRow(QString(), loggingNote);
-  connect(logBrowse_, &QPushButton::clicked, this, [this]() {
-    const QString chosen = QFileDialog::getSaveFileName(
-        this, QStringLiteral("Choose log file"), logFile_->text());
-    if (!chosen.isEmpty()) logFile_->setText(chosen);
-  });
-  connect(sessionLogging_, &QCheckBox::toggled, this, [this](bool enabled) {
-    logFile_->setEnabled(enabled);
-    logBrowse_->setEnabled(enabled);
-  });
-  logFile_->setEnabled(sessionLogging_->isChecked());
-  logBrowse_->setEnabled(sessionLogging_->isChecked());
 
   tabs->addTab(logging, QStringLiteral("Logging"));
 
@@ -475,9 +463,11 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   rawRsync_->setToolTip(
       QStringLiteral(
           "Off by default. Writes every itemized rsync record to the rsync "
-          "log file. On a large tree this can add hundreds of MB per "
-          "comparison and costs measurable time. Application events and "
-          "timing lines are always logged."));
+          "log file (<profile>-rsync.log). On a large tree this can add "
+          "hundreds of MB per comparison and costs measurable time. It works "
+          "even when the session journal is disabled; --no-log-file turns "
+          "both logs off for one launch. Application events and timing lines "
+          "are always written to the session journal."));
   advancedLayout->addWidget(rawRsync_);
   twoPass_ = new QCheckBox(
       QStringLiteral("Use two rsync runs for destination metadata"), advanced);
@@ -515,7 +505,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       QStringLiteral(
           "Off by default. Records phase timings plus rsync/SSH commands, "
           "process state, exit codes and samples of stdout and stderr in the "
-          "session log ($XDG_CACHE_HOME/qt-rsync/app-<profile>.log) and "
+          "session journal ($XDG_CACHE_HOME/qt-rsync/<profile>-journal.log) and "
           "standard error. Use this when reporting a problem: reproduce it, "
           "then attach the session log.\n\n"
           "Volume is low (a few lines per operation), so it is safe to leave "
@@ -586,7 +576,6 @@ void SettingsDialog::save() {
                     verification_->isChecked() && verificationRsync_->isChecked());
   settings.setValue(QStringLiteral("logging/enabled"),
                     sessionLogging_->isChecked());
-  settings.setValue(QStringLiteral("logging/file"), logFile_->text().trimmed());
   QVector<core::ExternalTool> tools;
   QStringList commands;
   for (int row = 0; row < tools_->rowCount(); ++row) {

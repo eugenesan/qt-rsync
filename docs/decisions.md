@@ -45,8 +45,8 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete: **71 core, 123 UI
-(194 test functions, excluding `initTestCase`), plus the `install` CTest
+QtTest is the only test suite; the port is complete: **71 core, 124 UI
+(195 test functions, excluding `initTestCase`), plus the `install` CTest
 target**. CTest has exactly these three targets; the large-tree benchmark is
 opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
 sandbox XDG config/state/cache into a `QTemporaryDir` and use a fake rsync on
@@ -73,7 +73,7 @@ preserved, not the second binary.
 Paths now use `~/.config/qt-rsync/profiles` (`paths::profilesDirectory()`,
 created on first use), `$XDG_CONFIG_HOME/qt-rsync/settingsrc`
 (`paths::configSettingsPath()`), `$XDG_STATE_HOME/qt-rsyncstaterc`
-(`paths::stateHome()`/`paths::statePath()`; default `~/.local/state`) and
+(`paths::stateHome()`/`paths::settingsPath()`; default `~/.local/state`) and
 `$XDG_CACHE_HOME/qt-rsync/...`. `Settings::isConfigKey()` widened the config
 prefixes to `logging/ sound/ verification/ decisions/ advanced/ tools/
 colours/ comparison/backup comparison/filter-directories profile/current_path`;
@@ -202,3 +202,30 @@ an error. `ProcessSpec::error` is reserved for rsync-program validation.
    **Never** use `sshpass`: it exposes passwords in argv and is not supported.
 
 Neither future mode changes the current passwordless-key-only behaviour.
+
+## ADR-015 — Log and temporary file layout
+
+**Decision.** Persistent logs live in `$XDG_CACHE_HOME/qt-rsync` under a
+sanitized profile basename: `<profile>-journal.log` for the session journal
+and `<profile>-rsync.log` for raw rsync output. The journal path is no longer
+configurable (`logging/file` and `--log-file` are removed). `logging/enabled`
+only gates the journal; `logging/rsync_output` independently enables raw rsync
+logging, and `--no-log-file` disables both for one launch. Raw lines are tagged
+with the rsync run label (for example `[dry run]` or `[verification]`).
+
+Every other transient file lives in one flat directory,
+`<QDir::tempPath()>/qt-rsync.<PID>/`, created in the `MainWindow` constructor
+and removed recursively in its destructor. It holds `plan.rules`, one
+`rsync-<n>` stdout spool per rsync run, `diff/<filename>` staging directories
+and verification reports named `<profile>-<purpose>-<timestamp>.txt` with
+purpose `report`, `plan`, `comparison` or `rsync`. Reports are temporary:
+"Show Details..." opens them while the app runs, then they disappear at exit.
+The PID makes the directory unique, so no random `XXXXXX` suffix is used.
+
+**Why.** Scattered `QTemporaryFile`/`QTemporaryDir` instances and an override
+log path made files hard to find and left stray reports in the XDG cache. One
+per-process directory makes lifecycle and ownership explicit, and deriving all
+names from one sanitized profile basename makes the logs and reports easy to
+correlate. Raw rsync output has different volume and lifetime from the
+journal, so it must not depend on the journal switch. Pre-1.x names and keys
+are unstable: they are ignored, not migrated (ADR-006).

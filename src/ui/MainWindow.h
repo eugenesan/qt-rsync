@@ -15,9 +15,9 @@
 #include <memory>
 
 class QLabel;
+class QFile;
 class QLineEdit;
 class QPushButton;
-class QTemporaryFile;
 
 namespace qt_rsync::ui {
 

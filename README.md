@@ -29,8 +29,8 @@ stays inspectable and no file is touched without a preview.
 - verifies the selected decisions in a review dialog — against the comparison
   you reviewed, or with an optional second dry run — and can require that
   verification before writing
-- reports the progress, keeps a journal of every command, and logs the raw
-  rsync output in a session file
+- reports the progress, keeps a journal of every command, and can log the raw
+  rsync output to a separate file
 - opens an item in an external diff tool, or in any external tool you
   configure
 - summarizes folders in a Visual or Sync overview with item counts, sizes and
@@ -132,8 +132,9 @@ runs). **Verify** checks the selected decisions against the comparison you
 reviewed; with **Settings → Advanced → Verify with a second rsync dry run** it
 instead runs a second dry run. Verification shows progress and its Cancel button
 becomes **Stop**; the outcome is Verified, Mismatch, Failed or Cancelled. A
-mismatch writes `verify-<profile>-<timestamp>-report.txt` plus two full lists
-beside the logs, and the dialog's **Show Details...** opens the report. With
+mismatch writes `<profile>-report-<timestamp>.txt` plus two full lists in the
+per-process temporary directory, and the dialog's **Show Details...** opens the
+report while the app runs. With
 **Require verification before synchronizing** on, Synchronize Now stays
 disabled until Verify succeeds; otherwise a mismatch only warns. After you
 confirm, a write-capable `rsync` runs with the plan. **Compare again after
@@ -314,15 +315,15 @@ switches such as `-style Breeze` work.
 | `--backup DIRECTORY` | Populate the backup directory. |
 | `--mode MODE` | `update`, `mirror` or `new-only`; only overrides the profile when given. |
 | `--compare` | Start a comparison once the event loop initializes. |
-| `--log-file PATH` | Override the persistent session log path. |
-| `--no-log-file` | Disable persistent session logging for this launch. |
+| `--no-log-file` | Disable both persistent logs (session journal and raw rsync output) for this launch. |
 | `--rsync-path PATH` | Use PATH as the **local** rsync executable; overrides Settings → Advanced → Rsync program for this launch. |
 | `--debug` | Include diagnostics in the session log for this launch, without changing the setting. |
 | `--version` | Print version and build, then exit. |
 | `--help` | Print usage. |
 
-`--log-file` and `--no-log-file` are mutually exclusive. For example, to fill
-both locations and start a comparison immediately:
+The log paths are derived from the profile name and cannot be overridden from
+the command line. For example, to fill both locations and start a comparison
+immediately:
 
 ```sh
 $QT_RSYNC_BUILD_DIR/bin/qt-rsync --dir-pair /home/alice/data server:/srv/data --compare
@@ -361,14 +362,20 @@ desktop appearance.
 | `<profile>.lock` | PID lock beside a profile; stale locks are taken over automatically |
 | `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced (`overview/sync-mode`, rsync program, inventory preload, two-pass), tools, colours, comparison options, current profile |
 | `$XDG_STATE_HOME/qt-rsyncstaterc` (default `~/.local/state/qt-rsyncstaterc`) | Window geometry, splitter/layout state and other session state |
-| `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` | Session log with commands, decisions and diagnostics |
-| `$XDG_CACHE_HOME/qt-rsync/rsync-<profile>.log` | Raw rsync output, when logging is enabled |
-| `$XDG_CACHE_HOME/qt-rsync/verify-<profile>-<timestamp>-*.txt` | Verification mismatch report, plan and full comparison/rsync lists |
+| `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` | Session journal with commands, decisions and diagnostics (when logging is enabled) |
+| `$XDG_CACHE_HOME/qt-rsync/<profile>-rsync.log` | Raw rsync output (when *Log raw rsync output* is enabled; independent of the journal setting) |
+| `<QDir::tempPath()>/qt-rsync.<PID>/plan.rules` | Decision rules shared by Verify and Synchronize |
+| `<QDir::tempPath()>/qt-rsync.<PID>/rsync-<n>` | One stdout spool file per rsync run |
+| `<QDir::tempPath()>/qt-rsync.<PID>/diff/<filename>` | Remote file staged for the diff tool |
+| `<QDir::tempPath()>/qt-rsync.<PID>/<profile>-<purpose>-<timestamp>.txt` | Verification mismatch report, plan and full comparison/rsync lists (`purpose` is `report`, `plan`, `comparison` or `rsync`) |
 
-All settings and widget state are plain INI scalars, so these files can be
-read and edited by hand; profiles are JSON. There is no base64 encoding, no
-import or migration of qpy-rsync settings or profiles, and no handling of
-legacy keys or formats — pre-1.x configurations are ignored, not upgraded.
+The `qt-rsync.<PID>` directory is created when the window opens and removed
+recursively when it closes; its files are temporary. Profile names are
+sanitized before they are used in any of these filenames. All settings and
+widget state are plain INI scalars, so these files can be read and edited by
+hand; profiles are JSON. There is no base64 encoding, no import or migration
+of qpy-rsync settings or profiles, and no handling of legacy keys, filenames
+or formats — pre-1.x files are ignored, not upgraded.
 
 ## Remote hosts
 
@@ -433,9 +440,11 @@ Qt tests use `Qt6::Test` with the `offscreen` platform, so no X server is
 needed. Settings → Advanced offers one **Include diagnostics in the session
 log** checkbox (`logging/timing`, off by default). It records phase timings
 plus rsync/SSH commands, process state, exit codes and samples of
-stdout/stderr in `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` and standard
+stdout/stderr in `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` and standard
 error; the volume is low. It applies immediately, and `--debug` enables the
-same diagnostics for one launch without changing the setting.
+same diagnostics for one launch without changing the setting. Raw rsync output
+is controlled separately by *Log raw rsync output* in Advanced;
+`--no-log-file` disables both logs for one launch.
 
 The qpy-rsync suite in `/home/user/Develop/src/qpy-rsync/tests/unit` is the
 behavioural oracle. `docs/bootstrap.md` is a hand-off prompt for continuing
@@ -455,7 +464,8 @@ part of CTest.
 - **Verify reports a mismatch:** the status bar and journal list missing and
   unexpected items. With *Require verification* on, Synchronize Now stays
   disabled; otherwise it only warns. Open **Show Details** or the
-  `verify-*.txt` report beside the logs, then re-compare and review.
+  `<profile>-report-*.txt` file in the `qt-rsync.<PID>` temp directory, then
+  re-compare and review.
 - **Remote operation fails or hangs:** check `ssh user@host`, the pre-accepted
   host key, the remote rsync, and that the key works without a passphrase
   (`ssh-add -l`). Interactive password prompts are not supported. Enable
