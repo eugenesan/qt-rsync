@@ -3,15 +3,38 @@
 ## Run
 
 ```sh
+export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 ./test.sh                       # configure, build, ctest (offscreen, no X server)
 ./test.sh -DQT_RSYNC_BUILD_TESTS=OFF
-ctest --test-dir /tmp/opencode/qt-rsync-build --output-on-failure
+ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 ```
 
 `build.sh` only builds; `test.sh` builds and runs `ctest`. With a custom build
-directory set `QT_RSYNC_BUILD_DIR` for both scripts. Qt tests use `Qt6::Test`;
-`test.sh` sets `QT_QPA_PLATFORM=offscreen`. There are three CTest targets:
-`core` (72 cases), `ui` (119 cases) and `install` (packaging staging check).
+directory set `QT_RSYNC_BUILD_DIR` for both scripts (they default to
+`/tmp/opencode/qt-rsync-build`). Qt tests use `Qt6::Test`; `test.sh` exports
+`QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets: `core`
+(70 cases), `ui` (117 cases) and `install` (packaging staging check) — 187
+test functions in total, excluding each suite's `initTestCase`. The large-tree
+benchmark is opt-in and **not** registered with CTest.
+
+Single tests / listing functions use the binaries under the build directory:
+
+```sh
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/core_tests" <FunctionName>
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/ui_tests" <FunctionName>
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/ui_tests" -functions
+```
+
+## Sandboxing
+
+Both suites set `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` to
+subdirectories of a `QTemporaryDir` in `initTestCase` and keep them for the
+life of the test process. Rsync is a fake executable written to a temporary
+directory and put first on `PATH` for the duration of a test. No real user
+settings, profiles, locks or logs are touched, and no real rsync is run.
+This matters:
+the UI suite used to restore, lock and log into the user's current profile,
+and a Mirror profile made `compareRendersFakeRsyncOutput` fail.
 
 ## Oracle strategy
 
@@ -23,9 +46,19 @@ fixture, not identical test structure. Fixtures use neutral names (`alice`,
 on the old behaviour and passes on the fixed one.
 
 Coverage: all core rules (change reconcile, decisions, filters, plan, argv,
-profiles, storage, endpoints, external tools) and the UI (three linked panes,
-overview, search, filters, dialogs, menus, shortcuts, journal, progress,
-staleness, tools) have QtTest cases. Specs and edge-case research are kept in
+profiles, storage, endpoints, external tools, strict parser) and the UI (three
+linked panes, overview Visual/Sync modes, search, filters, dialogs, menus,
+shortcuts, journal, progress, staleness, tools, completion sounds) have QtTest
+cases. Recent additions cover the review dialog's verification gating and
+stop (`reviewDialogRequiresVerificationWhenEnabled`,
+`reviewDialogVerifyIsOptionalAndStoppable`, `verificationFollowsDecisionsAndStaleness`),
+overview modes (`overviewVisualAndSyncModes`, `overviewVisualCountsExcludedRows`),
+undecidable unchanged rows (`unchangedItemsCannotBeExcluded`,
+`foldersHoldingOnlyExcludedItemsAreHidden`), Preserve/Inventory badges
+(`preserveToggleDecidesWhatACompareKeeps`, `preservedDecisionsKeepTheirUndoSteps`),
+menu shortcut hints (`menuActionsShowTheirShortcuts`) and the strict parse
+contract (`malformedRecordFailsTheComparison`, `recordRulesFollowTheOutputContract`,
+`progressGluedToARecordIsStripped`). Specs and edge-case research are kept in
 the qpy-rsync repository, not duplicated here.
 
 ## Deliberate differences / N/A
@@ -34,15 +67,20 @@ the qpy-rsync repository, not duplicated here.
   startup options only (ADR-005). JSON compare output and rsync exit-code
   propagation are therefore N/A.
 - qpy's process-runner contract, SSH askpass plumbing and Qt environment cases
-  are N/A: Qt uses `QProcess` directly.
+  are N/A: Qt uses `QProcess` directly. The askpass/headless *guard* is covered
+  by `askpassEnvironmentRefusesWithoutHelperOrSession`; there is no separate
+  runner layer to test.
 - Narrow saved-header restoration and pixel-exact profile-editor screenshots
   are covered by widget round-trips, not pixel references.
 - Byte-size columns 9/10 are hidden by default in the Qt port (unlike qpy).
 - Settings and widget state are plain INI values; profiles are JSON. There is
   no qpy settings/profile import and no base64 encoding anywhere.
+- qpy has neither the overview Visual/Sync modes nor in-dialog Verify: those
+  are Qt-only, so there is no qpy case to port for them.
 
-Add a QtTest case alongside any future behaviour change; update the case count
-in this file and in `docs/code-map.md` when cases are added.
+Add a QtTest case alongside any future behaviour change; update the case
+counts in `docs/testing.md`, `docs/decisions.md` and `docs/bootstrap.md` when
+cases are added (`docs/code-map.md` has no case counts).
 
 ## Timing diagnostics
 
@@ -57,12 +95,13 @@ folders, a mix of new, updated, metadata-only and deleted items, some
 non-ASCII names, plus the destination listing) through a fake rsync into
 the real `MainWindow`, then times the compare and the interactive
 operations: single and batched decisions, undo/redo, filter toggles,
-sorting, folding, search and the full plan. It is not part of CTest:
+sorting, folding, search and the full plan. It is built only with
+`-DQT_RSYNC_BUILD_BENCH=ON` and is not part of CTest:
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_RSYNC_BUILD_BENCH=ON
-cmake --build build
-QT_QPA_PLATFORM=offscreen ./build/tests/bench_large [items]   # default 500000
+cmake -S . -B "$QT_RSYNC_BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_RSYNC_BUILD_BENCH=ON
+cmake --build "$QT_RSYNC_BUILD_DIR"
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/bench_large" [items]   # default 500000
 QT_RSYNC_BENCH_PERF=1 ...        # also print the ScopedPerf phase timings
 QT_RSYNC_BENCH_CORE_ONLY=1 ...   # parse/reconcile/plan only, no window
 QT_RSYNC_BENCH_GUI_LOAD_MS=30 ...  # keep the GUI thread busy 30 ms of every 60 ms

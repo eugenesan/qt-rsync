@@ -16,8 +16,10 @@ cleanup.
 - Single source of truth: one C++ core decision store / comparison dataset;
   the Qt item models only project it. No Python runtime, no QML, no `.ui`
   files, no second internal state, no Python↔C++ bridge.
-- Version: `0.2.1` (tag `0.2.1`, `CMakeLists.txt`, `debian/changelog`).
-  qpy-rsync is `0.4.1` (tag `0.4.1`, branch `main`).
+- Version: `0.2.1` (tag `0.2.1`, `CMakeLists.txt`, `debian/changelog`), but
+  **HEAD is unreleased**: `CHANGELOG.md` has a large `Unreleased` section for
+  the Nov 28 2026 cycle of optimizations, bug fixes and UI changes.
+  qpy-rsync is `0.4.1` (tag `0.4.1`, branch `main`, at `a77134f`).
 - **Never push** unless the user explicitly approves. All work is committed
   locally on `master`.
 - **Do not repack `.deb` files on every iteration** — package rebuilds only at
@@ -27,42 +29,70 @@ cleanup.
   (no Python/C++ implementation details in the name).
 - Settings/state must be plain human-editable INI values — **no b64 anywhere**.
   No settings/profile import/migration from qpy into Qt. Profiles stay JSON.
-- Recent git state (at the time this prompt was written):
-  - `master` contains release 0.2.1 (`0ee3800`) fast-forwarded by the split
-    prep: `c0bfd79` readability comments, `9663332` minimal docs/code map,
-    then README enhancements and this bootstrap document. Ahead of
-    `origin/master`; clean; **not pushed**.
+- Recent git state (at the time this prompt was written; this documentation
+  commit sits on top of it):
+  - `master` at `3da2ae5` ("view: excluded rows hidden by Show excluded keep
+    no folder rows"), **ahead of `origin/master` by 43 commits**,
+    `git describe --tags --always` = `0.2.1-48-g3da2ae5`, **not pushed**. The
+    committed code and the five maintenance docs are clean; the working tree
+    also holds in-progress edits to `README.md` and `resources/*.png` that are
+    out of scope for this docs pass.
+  - `origin/master` is at `f1631dc`; the 43-cycle work is local only.
+  - `master-cc` and `master-cc-orig` are identical replays, both at `4371422`
+    — same tree as `master`'s tip but different commit IDs (not ancestors).
+  - `master-b4-cc` at `f1631dc` — baseline before the split/README work.
   - `master-b4-split` at `0ee3800` (tag `0.2.1`) — snapshot of master before
     the separation work; `master-split` was fast-forwarded into master and
     deleted.
-  - qpy `main` at `a77134f` (release 0.4.1, tag `0.4.1`), clean.
+  - qpy `main` at `a77134f` (release `0.4.1`, tag `0.4.1`); a deleted
+    `debian/files` was present in that checkout during this docs pass.
   - Release packages built: `/home/user/Develop/src/qt-rsync_0.2.1-0_amd64.deb`
     and `/home/user/Develop/src/qpy-rsync_0.4.1-0_amd64.deb`.
 
 ## 2. Commands
 
 ```sh
-# Build (no Python involved)
-QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build ./build.sh
+export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 
-# Build + full QtTest suite (offscreen, no X server needed)
-QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build ./test.sh
+# Build (no Python involved) and build + full QtTest suite
+./build.sh
+./test.sh                       # configure, build, then ctest (offscreen)
+
+# CTest: exactly core (70), ui (117) and install
+ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 
 # Single test / list functions
-QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests <FunctionName>
-QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests -functions
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/core_tests" <FunctionName>
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/ui_tests" <FunctionName>
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/ui_tests" -functions
+
+# Opt-in large-tree benchmark (NOT in CTest; use a Release build)
+cmake -S . -B "$QT_RSYNC_BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_RSYNC_BUILD_BENCH=ON
+cmake --build "$QT_RSYNC_BUILD_DIR"
+QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/bench_large" [items]
+# env: QT_RSYNC_BENCH_PERF=1, QT_RSYNC_BENCH_CORE_ONLY=1, QT_RSYNC_BENCH_GUI_LOAD_MS=N
 ```
+
+Both scripts default to `/tmp/opencode/qt-rsync-build` when
+`QT_RSYNC_BUILD_DIR` is unset, so always set it explicitly here.
 
 - Toolchain: system Qt 6.10.2, GCC 15.2, CMake ≥3.20, Ninja. C++20, AUTOMOC,
   AUTORCC, AUTOUIC **off**. GUI tests use `QT_QPA_PLATFORM=offscreen`.
+- X11 / KDE notes: no style is forced — `app::run` deliberately leaves the
+  platform style alone, so under KDE the app inherits Breeze and its palette
+  (only the tooltip proxy style is installed). Automated tests run offscreen
+  and need no X server. Interacting with the real GUI needs `DISPLAY=:50` or
+  `DISPLAY=:0` (with `xdotool`); an SSH **askpass** prompt needs a real
+  graphical session endpoint (`DISPLAY` or `WAYLAND_DISPLAY`) as well as a
+  helper such as `ksshaskpass` — without it remote runs are refused.
+  Menu QActions keep their shortcuts so KDE's global menu can display them;
+  window-level `QShortcut`s duplicate the keys for actual delivery.
 - User runs the app from an NFS mount `~/Develop/src-nuc7.remote` mapped to
   local `~/Develop/src`. Stale binaries were once caused by NFS caching; if a
   newly built binary appears old, remount with
   `mount -o remount,nofacache,noac`.
 - qpy reference suite (never run inside Qt work unless asked):
   `cd /home/user/Develop/src/qpy-rsync && QT_QPA_PLATFORM=offscreen PYTHONPATH=src /usr/bin/python3 -m pytest tests/unit -q -p no:cacheprovider`
-- X11 (needed only for interacting with the real GUI): display `:50` or `:0`
-  via `DISPLAY=... xdotool ...`; offscreen is enough for all automated tests.
 
 ## 3. Architecture and code map
 
@@ -90,21 +120,42 @@ QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests -functions
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (59) and `tests/test_ui.cpp` (87) plus `install`.
-  `tests/bench_large.cpp` is an opt-in large-tree benchmark (see testing.md).
+- Tests: `tests/test_core.cpp` (70 cases) and `tests/test_ui.cpp` (117 cases)
+  — 187 test functions excluding `initTestCase` — plus the `install` CTest
+  target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
+  and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
+  large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
+  (see `testing.md`).
 
 ### Key architecture patterns
 
-- ADR-002 single source of truth: `core::Decisions` + `model::DataStore`; views
-  are projections. `ComparisonView::syncDecisionsToStore()` mirrors decisions.
+- ADR-002 single source of truth: `core::Decisions` owns decisions;
+  `model::DataStore` and the Qt item models are projections.
+  `ComparisonView::syncDecisionsToStore()` mirrors the owner into
+  `DataStore::decisions` — that array is derived, never a second owner. Write
+  route: `TableModel::decision_callback` → `ComparisonView::applyDecision` →
+  `core::Decisions` → mirror back. There is no `g_decision_hook`.
 - Qt custom roles: `UserRole` = path, `+20` share, `+21` depth, `+22` collapsed,
   `+23` isDir, `+24` decision.
-- Window-level `QShortcut`s duplicate menu actions because KDE exports menu
-  actions to a global menu; menu QActions intentionally have empty shortcuts.
-- Settings are two INI backends split by `Settings::isConfigKey()` prefix;
-  writes are debounced 1 s via `queueSetting()`/`flushSettings()`.
+- Menu QActions **carry** their shortcuts (so KDE's global menu shows them);
+  window-level `QShortcut`s duplicate the keys because that global menu does
+  not deliver them reliably. `menusAndShortcutsAreWired` and
+  `menuActionsShowTheirShortcuts` pin this down.
+- Settings are two INI backends split by `Settings::isConfigKey()` prefix
+  (`logging/ sound/ verification/ decisions/ advanced/ tools/ colours/
+  comparison/backup comparison/filter-directories profile/current_path` are
+  config; `main-window/*` and `comparison/flat-*` are state at
+  `$XDG_STATE_HOME/qt-rsyncstaterc`); writes are debounced 1 s via
+  `queueSetting()`/`flushSettings()`.
 - Layout modes `normal | focus | wide` reparent the overview between splitters
   and persist per-mode state.
+- The overview has two independent-of-filter modes (Visual/Sync,
+  `overview/sync-mode`): `Visual` classifies via `DataStore::shown`, `Sync`
+  via `DataStore::sync_class()`; there is no "Not synced" tree.
+- Verify is owned by the review dialog (`SyncDialog`, Synchronize/F8); its
+  `verifyRequested`/`stopRequested` drive `MainWindow::verifyPlan`. Unchanged
+  rows are not decidable (`Decisions::selectable`, `DataStore::decidable`),
+  and completion sounds are gated by `sound/enabled` (default on).
 
 ## 4. Remaining parity / tasks needing qpy context
 
@@ -113,8 +164,11 @@ QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests -functions
 - No headless CLI: qpy `cli.py` JSON compare output and rsync exit propagation
   are N/A (ADR-005).
 - No process-runner abstraction or askpass test layer: Qt uses `QProcess`
-  directly (ADR-008). Note: this also means no headless remote guard — see real
-  gap #8 below.
+  directly (ADR-008). The **guard is implemented**: public
+  `core::askpassEnvironment()` sets `ProcessSpec::error` when no helper or
+  graphical session is available, and `MainWindow::refuseToStart()` refuses
+  to launch (see resolved item 8). What is absent is only the test-layer
+  abstraction, not the protection.
 - No qpy settings/profile import, no base64, no `DataStore::load_binary()` QPYN
   dump; no dual Python/native view or `QPY_PYTHON_VIEW` switch.
 - Byte-size columns 9/10 hidden by default in Qt.
@@ -123,10 +177,11 @@ QT_QPA_PLATFORM=offscreen ./build/tests/ui_tests -functions
 - `QPY_RSYNC_PERF_LOG` is qpy-only; Qt writes timings to session log/stderr.
 - Recent profiles ordered by mtime in Qt, by access time in qpy.
 
-### Formerly unported behaviour (all 16 resolved)
+### Formerly unported behaviour (all 17 resolved)
 
-Ported, with QtTest cases, in the three "port ... qpy behaviours" commits
-and the inventory-settings commit. Where Qt deliberately differs from qpy:
+Ported, with QtTest cases, in the three "port ... qpy behaviours" commits,
+the inventory-settings commit and the Nov 2026 UI/optimization cycle.
+Where Qt deliberately differs from qpy:
 
 1. **Backup directory inspection** — `core::inspectBackupDirectory`
    (Profile.cpp); journaled once per distinct message by
@@ -186,31 +241,74 @@ Also ported: the conflict review filter (`DataStore::conflict`,
 `conflicts_only`; `ComparisonView::setConflictsVisible`,
 `acceptDefaultsForConflicts`), shown only with `decisions/detect-inherited`.
 
-### Implemented in Qt but with no Qt test (qpy test is the oracle)
+Nov 28 2026 cycle, also resolved (these are Qt-only where qpy has no
+equivalent, so there is no qpy case to port for them):
 
-- `test_execution_plan.py`: incremental fingerprint equals full rebuild
-  (Qt pins the signature values instead).
-- `test_compare_service.py`: transfer progress kept out of journal, parse
-  timing logged on finish (a crashed run is now covered).
-- `test_filter_editor_delegate.py`: line-number gutter repaints long lines,
-  rule preview defaults to two lines.
-- `test_profile_editor.py`: rsync-option tooltips, backup tab browse/open buttons.
-- `test_settings_dialog.py`: command preview does not grow with long commands.
-- `test_icons.py` (3): themed icon preference has no dedicated Qt test.
-- `test_flat_filtering.py`: search matches cached and following visible rows.
+18. **Verification owned by the review dialog** — `SyncDialog::{Outcome,
+    setVerification, verificationStarted, verificationFinished,
+    verifyRequested, stopRequested}` with `MainWindow::verifyPlan`,
+    `finishVerification` and `writeMismatchReports`. `verification/enabled`
+    gates Synchronize Now; `verification/rsync` adds a second rsync dry run;
+    a running check can be stopped; a mismatch warns but does not block Sync.
+    Keys in use across the ported settings work: `sound/enabled` (new this
+    cycle, default on), `overview/sync-mode` (new this cycle),
+    `verification/enabled`/`verification/rsync`,
+    `advanced/inventory_preload`, `advanced/dest_metadata_two_pass`,
+    `logging/rsync_output` (ADR-009/012).
+19. **Overview Visual/Sync modes** — `OverviewModel::Mode`, one plain tree;
+    `Visual` counts `DataStore::shown` (including excluded rows), `Sync`
+    counts `DataStore::sync_class()` (including what filters hide), with no
+    "Not synced" tree. The `overview-sync-checkbox` is a view mode, not a
+    filter (ADR-010).
+20. **Completion sounds** — `MainWindow::playCompletionSound`/
+    `playCompletionSoundNow` for Verify and Inventory, once per operation.
+21. **Preserve/Inventory indicators** — `Icons::checkedIcon`/`badgedIcon`;
+    a green check shows the switch is on, a blue badge shows the current
+    comparison carries preserved decisions or an inventory. Preserve keeps
+    undo/redo steps across a re-compare (ADR-012).
+22. **Unchanged rows not decidable / hidden empty folders** — see item 17;
+    `DataStore::changed_below` and excluding folders whose only changes are
+    hidden completed this cycle (ADR-011).
+23. **Menus show shortcuts again** — QActions carry keys; window
+    `QShortcut`s duplicate them for KDE's global menu. F8 is Synchronize,
+    F9 opens the profiles menu (ADR-009).
+24. **Strict parser and other optimizations** — records glued to a progress
+    update are kept, compare builds only the plan summary, decisions resolve
+    through `Decisions::KeyIndex` in one pass, the view takes column storage
+    by move, the overview recounts in place, and rsync stdout is spooled to a
+    file; see `CHANGELOG.md` Unreleased for the measurements.
 
-### qpy test modules with no Qt test at all
+### Genuine remaining coverage gaps (qpy test is the oracle)
 
-N/A by design: `test_cli.py`, `test_process_runner_contract.py`,
-`test_process_environment.py`, `test_perf_log.py`, `test_hybrid_parity.py`,
-`test_native_hybrid.py`, `test_sync_smoke_runner.py`, `test_sync_test_scripts.py`.
+- `test_execution_plan.py`: **incremental fingerprint equals full rebuild** —
+  Qt pins the signature values (`planSignaturesAreStable`,
+  `quickPlanSummaryMatchesFullPlan`) instead of asserting the equivalence.
+- `test_icons.py` (3): **themed-icon preference** has no pixel test; icon
+  behaviour is checked through roles, badges and valid-image checks only.
+- `test_filter_editor_delegate.py`: **line-number gutter repaint on long lines**
+  has no dedicated Qt case (rule preview and validation do).
+- `test_profile_editor.py`: **pixel-exact profile screenshots** are deliberately
+  replaced by widget round-trips (`dialogRoundTripsCoverPortedFields`), so no
+  pixel reference exists.
 
-Real coverage gaps: `test_compare_service.py`, `test_inventory_service.py`,
-`test_sync_service.py`,
+Former gaps now covered: transfer progress kept out of the journal and parse
+timing (including a crashed run) are covered by journal/staleness/crash UI
+cases; rule preview defaults and validation by `filterEditorValidatesAndListsRules`;
+backup browse/open warnings by `missingLocalDirectoriesAreRefused`; command
+preview growth by `commandPreviewIsTemporaryJournalEntry`; cached/following
+search rows indirectly by `escapeClearsSearchAndSearchSelectionReplaces` and
+`pathFiltersAndGlobsMatchVisibleRows`. Service-level modules
+(`test_compare_service.py`, `test_inventory_service.py`, `test_sync_service.py`,
 `test_action_colours.py`, `test_plain_settings.py`, `test_profile_store.py`,
 `test_convert_profiles.py`, `test_filter_settings.py`, `test_backup_settings.py`,
-`test_models.py`, `test_workflow_state.py` (the latter group is covered
-indirectly by storage/core cases, not dedicated round-trips).
+`test_models.py`, `test_workflow_state.py`) now have core/UI cases or dedicated
+round-trips; see `docs/testing.md`.
+
+### qpy test modules with no Qt test at all (N/A by design)
+
+`test_cli.py`, `test_process_runner_contract.py`, `test_process_environment.py`,
+`test_perf_log.py`, `test_hybrid_parity.py`, `test_native_hybrid.py`,
+`test_sync_smoke_runner.py`, `test_sync_test_scripts.py`.
 
 ### qpy technical details available only in the qpy checkout
 
@@ -236,10 +334,14 @@ indirectly by storage/core cases, not dedicated round-trips).
 
 - `docs/code-map.md` — file/class/function lookup guide (new).
 - `docs/decisions.md` — ADR-001/002/003/005/008 in force; ADR-004/006/007 are
-  one-line "resolved" notes; ADR-006 records qt-rsync-native XDG paths with no
-  qpy import and no base64; ADR-008 records direct QProcess + fake-rsync tests.
-- `docs/testing.md` — commands, oracle strategy, current 191-case status,
-  deliberate N/A differences, timing diagnostics, remote smoke safety.
+  "resolved" notes; ADR-006 records XDG paths (including
+  `$XDG_STATE_HOME/qt-rsyncstaterc`) with no qpy import and no base64;
+  ADR-008 records direct QProcess + fake-rsync tests, the askpass guard and the
+  opt-in benchmark. ADR-009..013 cover in-dialog verification, overview
+  Visual/Sync, undecidable unchanged rows, completion sounds and sandboxing.
+- `docs/testing.md` — commands, oracle strategy, current 187-case status
+  (70 core, 117 UI) plus `install`, sandboxing, deliberate N/A differences,
+  timing diagnostics, benchmark and remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
   qpy-rsync" section, and a documentation table pointing to qpy-rsync's
@@ -272,13 +374,26 @@ is in the commit that performed the cleanup.
   import/migration. `--dir-pair`, `--backup`, `--mode`, `--compare`,
   `--log-file`, `--no-log-file`, `--version`, `--help` are the CLI.
 - Filter checkboxes are view-only; they never change the plan or rsync command.
+  The overview Sync-view toggle is a **view mode**, not a filter.
+- Unchanged files are not decidable: no checkbox, and every write route is
+  refused by `applyDecision`; only Delete on Destination still applies. An
+  unchanged folder with a changed row below is decidable.
+- Verify belongs to the F8 review dialog, not a toolbar button; F9 opens the
+  profiles menu. `verification/enabled` gates Synchronize Now,
+  `verification/rsync` adds a second dry run.
+- `sound/enabled` defaults to on; Preserve/Inventory show their on state with
+  a green check and their effect with a blue badge, never a pressed look.
+- The large-tree benchmark is opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and stays
+  out of CTest; use a Release build. Menus show their shortcuts again.
 - Ctrl+1 inverts "only excluded"; Ctrl+S/D/N/W focus panes; Ctrl+[/] focus the
   location edits; Alt/Ctrl+1..9 are application-wide filter shortcuts;
   Ctrl+G/Ctrl+Shift+G step search results.
 - Build/test with the commands in §2; commit locally after every change; update
-  CHANGELOG, debian/changelog and the qpy case count in testing.md when needed.
+  `CHANGELOG.md`, `debian/changelog` and the case counts in `docs/testing.md`,
+  `docs/decisions.md` and this file when cases change.
 - Never push; never repack .deb files except at release milestones.
-- Code-map and testing.md are the only docs that maintainers need day to day.
+- Code-map and testing.md are the only docs that maintainers need day to day;
+  this file is the self-contained hand-off.
 
 ## 7. Where to look in qpy-rsync when porting behaviour
 
@@ -291,7 +406,13 @@ qpy checkout: `/home/user/Develop/src/qpy-rsync` (branch `main`, at `a77134f`, t
 - `src/qpy_rsync/gui/flat_change_model.py` — Python view model (the C++
   `DataStore.h` corresponds to the native-hybrid model, not this one).
 - `src/qpy_rsync/gui/action_filters.py` — filter checkboxes and inversion.
-- `src/qpy_rsync/gui/overview.py`, `stats bar` — overview semantics.
+- `src/qpy_rsync/gui/overview.py`, `stats bar` — overview semantics. qpy has
+  no Visual/Sync mode switch; those two modes are Qt-only.
+- `src/qpy_rsync/services/sounds.py` — completion-sound semantics behind
+  `MainWindow::playCompletionSound` and `sound/enabled`.
+- `src/qpy_rsync/gui/sync_confirmation.py` — review-dialog note text
+  (`verified` vs `selected`); qpy has no in-dialog Verify, so the gating and
+  stoppable Verify in `SyncDialog` are Qt-only.
 - `src/qpy_rsync/backend/{rsync_command.py,rsync_parser.py,rsync_filters.py,
   decision_filters.py,execution_plan.py}` — core rule equivalents of
   `src/core/{Command,Parser,Filter,Plan}.cpp`.
@@ -306,8 +427,9 @@ qpy checkout: `/home/user/Develop/src/qpy-rsync` (branch `main`, at `a77134f`, t
 
 - Before editing, confirm both trees are clean with `git status --short`.
 - After any source change: build, run `./test.sh`, commit locally with a clear
-  message, update `CHANGELOG.md` / `debian/changelog` / `docs/testing.md`
-  counts when behaviour or test counts change.
+  message, update `CHANGELOG.md` / `debian/changelog` and the case counts in
+  `docs/testing.md`, `docs/decisions.md` and this file when behaviour or test
+  counts change.
 - Do not push; do not repack Debian packages unless the user asks.
 - When a behaviour is missing, inspect qpy first (`/home/user/Develop/src/qpy-rsync/src/qpy_rsync/...`),
   then implement the Qt equivalent and add a QtTest case named for the

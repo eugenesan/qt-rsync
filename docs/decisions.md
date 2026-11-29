@@ -29,7 +29,11 @@ projections; they never keep a parallel decision table.
 Python/native boundary: two decision stores, two selection states, diff
 mirroring, generation guards and parity tests. A pure C++ port removes the
 boundary entirely. The native `decision_log` becomes ordinary Qt signals
-connected to the one store.
+connected to the one store. `DataStore::decisions` is a **derived mirror**
+used for row rendering, refreshed by `ComparisonView::syncDecisionsToStore()`
+from `core::Decisions`; it is not an owner and must never be edited directly
+as a source of truth. The live write route is `TableModel::decision_callback`
+→ `ComparisonView::applyDecision` → `core::Decisions` → mirror back.
 
 ## ADR-003 — Build: CMake + Ninja, C++20, Qt 6
 
@@ -41,8 +45,12 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete (53 core, 76 UI, plus the
-`install` target). The qpy-rsync pytest suite remains the behavioural oracle —
+QtTest is the only test suite; the port is complete: **70 core, 117 UI
+(187 test functions, excluding `initTestCase`), plus the `install` CTest
+target**. CTest has exactly these three targets; the large-tree benchmark is
+opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
+sandbox XDG config/state/cache into a `QTemporaryDir` and use a fake rsync on
+`PATH` (ADR-013). The qpy-rsync pytest suite remains the behavioural oracle —
 see `testing.md`. The old phase plan is gone; new behaviour gets a case beside
 it.
 
@@ -58,10 +66,17 @@ preserved, not the second binary.
 
 ## ADR-006 — qt-rsync-native paths, no qpy import (resolved)
 
-Paths now use `~/.config/qt-rsync/profiles`, `~/.config/qt-rsync/settingsrc`
-and `$XDG_CACHE_HOME/qt-rsync/...`. There is deliberately **no** import or
-migration of qpy settings or profiles, and no base64-encoded values: settings
-and widget state are plain INI scalars, while profiles stay JSON.
+Paths now use `~/.config/qt-rsync/profiles` (`paths::profilesDirectory()`,
+created on first use), `$XDG_CONFIG_HOME/qt-rsync/settingsrc`
+(`paths::configSettingsPath()`), `$XDG_STATE_HOME/qt-rsyncstaterc`
+(`paths::stateHome()`/`paths::statePath()`; default `~/.local/state`) and
+`$XDG_CACHE_HOME/qt-rsync/...`. `Settings::isConfigKey()` widened the config
+prefixes to `logging/ sound/ verification/ decisions/ advanced/ tools/
+colours/ comparison/backup comparison/filter-directories profile/current_path`;
+everything else (`main-window/*`, `comparison/flat-*`) is window state. There
+is deliberately **no** import or migration of qpy settings or profiles, and no
+base64-encoded values: settings and widget state are plain INI scalars, while
+profiles stay JSON.
 
 ## ADR-007 — Native experiment lifted, bindings dropped (resolved)
 
@@ -77,4 +92,79 @@ backends, no plugin registry, no dependency injection framework.
 
 **Why.** The abstraction in qpy-rsync existed to support tests and a
 hypothetical alternative engine; it added indirection without changing
-behaviour. Tests use a fake rsync **executable** on `PATH` instead.
+behaviour. Tests use a fake rsync **executable** on `PATH` instead, and the
+opt-in large-tree benchmark (`tests/bench_large.cpp`,
+`-DQT_RSYNC_BUILD_BENCH=ON`) drives the real `MainWindow` against that fake
+rsync rather than a mock backend. Remote runs are guarded without a runner
+layer: the public `core::askpassEnvironment()` sets `ProcessSpec::error` when
+no askpass helper or graphical session is present, and
+`MainWindow::refuseToStart()` refuses to launch — Compare, Inventory, Verify
+and Sync all honour it.
+
+## ADR-009 — Verify lives in the review dialog
+
+**Decision.** Synchronize (F8) opens a wide `SyncDialog` that owns Verify,
+Synchronize Now and Cancel; its `Outcome` is `Verified | Mismatch | Failed |
+Cancelled`. `verifyRequested`/`stopRequested` call into `MainWindow::verifyPlan`,
+which reports through `verificationStarted`/`verificationFinished`. The toolbar
+Verify button is gone (F9 opens the profiles menu). `verification/enabled`
+(now "Require verification before synchronizing") gates Synchronize Now;
+`verification/rsync` additionally runs a second rsync dry run. A mismatch
+warns and writes reports but does not block an explicit Sync.
+
+**Why.** Verification belongs to the decision the user is about to execute,
+not to a separate toolbar mode. It keeps the reviewed comparison, the command
+and the rules visible together; a stoppable check avoids a modal dead end.
+qpy has no in-dialog Verify, so this is a Qt-only behaviour.
+
+## ADR-010 — Overview has Visual and Sync modes, not a synced/not-synced split
+
+**Decision.** The checkbox beside Apply filters to directories
+(`ActionFilterBar`'s `overview-sync-checkbox`, persisted as
+`overview/sync-mode`) switches one plain folder tree between `Visual` (what
+the comparison shows, from `DataStore::shown`) and `Sync` (what Synchronize
+will do, from `DataStore::sync_class()`). There is no separate "Not synced"
+tree. The toggle is **not** a filter and never changes the plan.
+
+**Why.** Keeping one tree preserves expansion/selection and lets
+`OverviewModel::update_counts()` recount in place; a second tree required a
+full rebuild and duplicate selection state. qpy has no such mode switch.
+
+## ADR-011 — Unchanged rows are not decidable
+
+**Decision.** `core::Decisions::selectable`/`isSelectable` and
+`DataStore::decidable`/`changed_below` make unchanged rows carry no decision
+checkbox. Every write route — checkbox (`TableModel::decision_callback`),
+Space, context menu, overview and model edits — funnels through
+`ComparisonView::applyDecision`, which refuses include/exclude on those rows;
+Delete on Destination and Exclude via Filter still apply. An unchanged folder
+is decidable only while a changed row sits below it.
+
+**Why.** Excluding an unchanged item produced a plan and counts that did not
+match what the list showed. qpy's Python view already blocked all unchanged
+folders; Qt keeps a folder with changes below excludable, which matches user
+intent without hiding real changes.
+
+## ADR-012 — Completion sounds are a user preference
+
+**Decision.** `MainWindow::playCompletionSound`/`playCompletionSoundNow` play
+success, warning (verification mismatch) or error at the end of Verify and
+Inventory; an inventory that finishes together with its comparison plays only
+once. `sound/enabled` defaults to **on** in Settings and in the code.
+
+**Why.** The two long-running runs need an end signal even when the window is
+not focused; default-on keeps parity with qpy's feed-back while still being
+switchable.
+
+## ADR-013 — XDG-sandboxed tests, opt-in benchmark
+
+**Decision.** Both QtTest suites redirect `XDG_CONFIG_HOME`, `XDG_STATE_HOME`
+and `XDG_CACHE_HOME` into a `QTemporaryDir` and prepend a fake rsync to `PATH`;
+the large-tree benchmark requires `-DQT_RSYNC_BUILD_BENCH=ON` and stays out of
+CTest. Offscreen tests need no X server; real Askpass prompts need `DISPLAY`
+(or `WAYLAND_DISPLAY`).
+
+**Why.** Earlier UI cases read and wrote the user's live profile, lock and
+log, so results depended on local settings and could corrupt them. Sandboxing
+makes the suite deterministic and safe. The benchmark allocates hundreds of
+thousands of rows, so it must never run as part of a normal `ctest`.
