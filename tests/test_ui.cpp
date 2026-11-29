@@ -114,6 +114,19 @@ class FakeRsync {
   QByteArray oldPath_;
 };
 
+// Restores an environment variable even when a QVERIFY returns early.
+class EnvGuard {
+ public:
+  explicit EnvGuard(const char* name) : name_(name), old_(qgetenv(name)) {}
+  ~EnvGuard() { qputenv(name_, old_); }
+  EnvGuard(const EnvGuard&) = delete;
+  EnvGuard& operator=(const EnvGuard&) = delete;
+
+ private:
+  const char* name_;
+  QByteArray old_;
+};
+
 QAbstractButton* buttonWithText(QWidget& window, const QString& text) {
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == text) return button;
@@ -226,6 +239,7 @@ class UiTest : public QObject {
   void layoutShortcutCyclesModes();
   void startupOptionsParseAllOptions();
   void startupOptionsValidateModeAndComparePair();
+  void rsyncProgramSettingAndCliSelectTheLocalRsync();
   void menusAndShortcutsAreWired();
   void compareProgressShowsItemsFound();
   void journalEntriesHaveTimestamps();
@@ -2593,7 +2607,8 @@ void UiTest::startupOptionsParseAllOptions() {
        QStringLiteral("--backup"), QStringLiteral("/backup/"),
        QStringLiteral("--mode"), QStringLiteral("new-only"),
        QStringLiteral("--compare"), QStringLiteral("--log-file"),
-       QStringLiteral("/tmp/run.log"), QStringLiteral("-style"),
+       QStringLiteral("/tmp/run.log"), QStringLiteral("--rsync-path"),
+       QStringLiteral("/opt/rsync-3"), QStringLiteral("-style"),
        QStringLiteral("Fusion")}, &error);
   QVERIFY(error.isEmpty());
   QCOMPARE(options.source, QStringLiteral("/src/"));
@@ -2602,6 +2617,7 @@ void UiTest::startupOptionsParseAllOptions() {
   QCOMPARE(options.mode, QStringLiteral("new-only"));
   QVERIFY(options.compare);
   QCOMPARE(options.logFile, QStringLiteral("/tmp/run.log"));
+  QCOMPARE(options.rsyncPath, QStringLiteral("/opt/rsync-3"));
   QVERIFY(!options.noLogFile);
   const QStringList expectedQt{QStringLiteral("-style"), QStringLiteral("Fusion")};
   QCOMPARE(options.qtArguments, expectedQt);
@@ -2610,6 +2626,13 @@ void UiTest::startupOptionsParseAllOptions() {
       {QStringLiteral("qt-rsync"), QStringLiteral("--no-log-file")}, &error);
   QVERIFY(error.isEmpty());
   QVERIFY(disabled.noLogFile);
+
+  // --option=value is an application option too, not a swallowed Qt switch.
+  const auto equals = app::StartupOptions::parse(
+      {QStringLiteral("qt-rsync"),
+       QStringLiteral("--rsync-path=/opt/rsync-4")}, &error);
+  QVERIFY(error.isEmpty());
+  QCOMPARE(equals.rsyncPath, QStringLiteral("/opt/rsync-4"));
 }
 
 void UiTest::startupOptionsValidateModeAndComparePair() {
@@ -2624,6 +2647,84 @@ void UiTest::startupOptionsValidateModeAndComparePair() {
        QStringLiteral("--mode"), QStringLiteral("two-way")}, &error);
   QVERIFY(error.contains(QStringLiteral("Invalid mode")));
   QCOMPARE(invalid.mode, QStringLiteral("update"));
+}
+
+void UiTest::rsyncProgramSettingAndCliSelectTheLocalRsync() {
+  QTemporaryDir settingsDir;
+  QVERIFY(settingsDir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", settingsDir.path().toUtf8());
+  qputenv("XDG_STATE_HOME", settingsDir.path().toUtf8());
+
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const auto makeFake = [](const QString& path, const QString& trace) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+    file.write("#!/bin/sh\n"
+               "printf '%s\\n' \"$0\" >> '" + trace.toLocal8Bit() + "'\n"
+               "for a in \"$@\"; do [ \"$a\" = --list-only ] && exit 0; done\n"
+               "printf '%s\\n' "
+               "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n");
+    file.close();
+    return file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                               QFileDevice::ExeOwner);
+  };
+
+  // Settings -> Advanced selects the local executable.
+  const QString fromSetting = dir.path() + QStringLiteral("/fake rsync");
+  const QString settingTrace = dir.path() + QStringLiteral("/setting-trace");
+  QVERIFY(makeFake(fromSetting, settingTrace));
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("advanced/rsync_program"), fromSetting);
+    settings.sync();
+  }
+  ui::MainWindow window;
+  window.applyStartupOptions(app::StartupOptions{});
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  auto* compare = buttonWithText(window, QStringLiteral("Compare"));
+  QVERIFY(compare != nullptr);
+  auto* journal = window.findChild<QPlainTextEdit*>();
+  QVERIFY(journal != nullptr);
+  QHoverEvent enter(QEvent::HoverEnter, QPointF(5, 5), QPointF(5, 5), QPointF());
+  QApplication::sendEvent(compare, &enter);
+  QVERIFY(journal->toPlainText().contains(fromSetting));
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QVERIFY(status != nullptr);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QVERIFY(readFile(settingTrace).contains(fromSetting));
+
+  // --rsync-path overrides the setting for this launch.
+  const QString fromCli = dir.path() + QStringLiteral("/cli-fake-rsync");
+  const QString cliTrace = dir.path() + QStringLiteral("/cli-trace");
+  QVERIFY(makeFake(fromCli, cliTrace));
+  QString error;
+  const auto options = app::StartupOptions::parse(
+      {QStringLiteral("qt-rsync"), QStringLiteral("--dir-pair"), gSrc, gDst,
+       QStringLiteral("--rsync-path"), fromCli}, &error);
+  QVERIFY(error.isEmpty());
+  QCOMPARE(options.rsyncPath, fromCli);
+  ui::MainWindow cliWindow;
+  cliWindow.applyStartupOptions(options);
+  auto* cliCompare = buttonWithText(cliWindow, QStringLiteral("Compare"));
+  QVERIFY(cliCompare != nullptr);
+  auto* cliJournal = cliWindow.findChild<QPlainTextEdit*>();
+  QVERIFY(cliJournal != nullptr);
+  QApplication::sendEvent(cliCompare, &enter);
+  QVERIFY(cliJournal->toPlainText().contains(fromCli));
+  QVERIFY(!cliJournal->toPlainText().contains(fromSetting));
+  cliCompare->click();
+  auto* cliStatus = cliWindow.findChild<QLineEdit*>("status-label");
+  QVERIFY(cliStatus != nullptr);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      cliStatus->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QVERIFY(readFile(cliTrace).contains(fromCli));
+  QVERIFY(!readFile(settingTrace).contains(fromCli));
 }
 
 void UiTest::menusAndShortcutsAreWired() {

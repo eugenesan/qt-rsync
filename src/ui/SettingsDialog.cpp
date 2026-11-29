@@ -419,6 +419,23 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
   // Advanced tab: diagnostics and metadata options (all off by default).
   auto* advanced = new QWidget(tabs);
   auto* advancedLayout = new QVBoxLayout(advanced);
+  const QString rsyncProgramTip = QStringLiteral(
+      "The LOCAL rsync executable. A bare name is found on PATH; an absolute "
+      "path (or one starting with \"~/\") must name an executable file. "
+      "This is not rsync's own remote --rsync-path option. The --rsync-path "
+      "startup option overrides this value for one launch.");
+  auto* rsyncProgramLabel = new QLabel(
+      QStringLiteral("Rsync program (local executable):"), advanced);
+  rsyncProgramLabel->setToolTip(rsyncProgramTip);
+  advancedLayout->addWidget(rsyncProgramLabel);
+  rsyncProgram_ = new QLineEdit(advanced);
+  rsyncProgram_->setObjectName(QStringLiteral("rsync-program-edit"));
+  rsyncProgram_->setPlaceholderText(QStringLiteral("rsync"));
+  rsyncProgram_->setText(
+      settings.value(QStringLiteral("advanced/rsync_program"),
+                     QStringLiteral("rsync")).toString());
+  rsyncProgram_->setToolTip(rsyncProgramTip);
+  advancedLayout->addWidget(rsyncProgram_);
   verification_ = new QCheckBox(
       QStringLiteral("Require verification before synchronizing"), advanced);
   verification_->setChecked(
@@ -561,6 +578,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
             rawRsync_->setChecked(false);
             twoPass_->setChecked(false);
             inventoryPreload_->setChecked(false);
+            rsyncProgram_->setText(QStringLiteral("rsync"));
             timing_->setChecked(false);
             debug_->setChecked(false);
             for (int row = 0; row < defaultColours.size(); ++row) {
@@ -612,6 +630,9 @@ void SettingsDialog::save() {
   settings.setValue(QStringLiteral("logging/rsync_output"), rawRsync_->isChecked());
   settings.setValue(QStringLiteral("advanced/dest_metadata_two_pass"), twoPass_->isChecked());
   settings.setValue(QStringLiteral("advanced/inventory_preload"), inventoryPreload_->isChecked());
+  const QString program = rsyncProgram_->text().trimmed();
+  settings.setValue(QStringLiteral("advanced/rsync_program"),
+                    program.isEmpty() ? QStringLiteral("rsync") : program);
   settings.sync();
 }
 

@@ -39,6 +39,7 @@ class SettingsDialog : public QDialog {
   QCheckBox* rawRsync_ = nullptr;
   QCheckBox* twoPass_ = nullptr;
   QCheckBox* inventoryPreload_ = nullptr;
+  QLineEdit* rsyncProgram_ = nullptr;
   QTableWidget* colours_ = nullptr;
 };
 

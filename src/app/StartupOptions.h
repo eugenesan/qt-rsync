@@ -17,6 +17,9 @@ struct StartupOptions {
   bool compare = false;
   bool noLogFile = false;
   QString logFile;
+  // Selects the LOCAL rsync executable. This is not rsync's own remote
+  // --rsync-path option (which names rsync on the remote host).
+  QString rsyncPath;
   bool version = false;
   bool help = false;
   QStringList qtArguments;

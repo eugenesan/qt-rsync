@@ -32,18 +32,30 @@ QHash<QString, QString> askpassEnvironment(const QProcessEnvironment& host,
 
 // Compare and verify always use --dry-run. Only buildSyncSpec is write-capable
 // and it is still gated by the confirmation dialog in the UI layer.
+// rsyncProgram selects the LOCAL executable: a bare name is resolved on PATH,
+// an explicit path (including a leading "~/" or a relative path with a "/")
+// is validated and used verbatim as one argv item. Remote runs still use
+// setsid --wait; only the rsync token after --wait changes. An invalid
+// explicit path is reported in ProcessSpec::error, never replaced by "rsync".
 ProcessSpec buildCompareSpec(const SyncProfile& profile,
-                             const QString& filterFile = {});
+                             const QString& filterFile = {},
+                             const QString& rsyncProgram = QStringLiteral("rsync"));
 ProcessSpec buildVerifySpec(const SyncProfile& profile,
-                            const QString& filterFile = {});
+                            const QString& filterFile = {},
+                            const QString& rsyncProgram = QStringLiteral("rsync"));
 ProcessSpec buildSyncSpec(const SyncProfile& profile,
-                          const QString& filterFile = {});
-ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpoint);
+                          const QString& filterFile = {},
+                          const QString& rsyncProgram = QStringLiteral("rsync"));
+ProcessSpec buildInventorySpec(
+    const SyncProfile& profile, const Endpoint& endpoint,
+    const QString& rsyncProgram = QStringLiteral("rsync"));
 // Fetch one file from either endpoint into a local staging path for diffing.
 ProcessSpec buildFetchSpec(const SyncProfile& profile, const Endpoint& endpoint,
-                           const QString& remotePath, const QString& localPath);
+                           const QString& remotePath, const QString& localPath,
+                           const QString& rsyncProgram = QStringLiteral("rsync"));
 QStringList buildSyncArgv(const SyncProfile& profile,
-                          const QString& filterFile = {});
+                          const QString& filterFile = {},
+                          const QString& rsyncProgram = QStringLiteral("rsync"));
 QString explainRsyncExit(int code);
 
 }  // namespace qt_rsync::core

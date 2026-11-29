@@ -27,11 +27,11 @@ class SyncDialog : public QDialog {
  public:
   enum class Outcome { Verified, Mismatch, Failed, Cancelled };
 
-  explicit SyncDialog(const core::SyncProfile& profile,
-                      const core::ExecutionPlan& plan,
-                      const QString& filterFilePath,
-                      QWidget* parent = nullptr, bool verified = false,
-                      bool secondDryRun = false);
+  explicit SyncDialog(
+      const core::SyncProfile& profile, const core::ExecutionPlan& plan,
+      const QString& filterFilePath, QWidget* parent = nullptr,
+      bool verified = false, bool secondDryRun = false,
+      const QString& rsyncProgram = QStringLiteral("rsync"));
 
   // required: Synchronize Now waits for a successful Verify (the dialog then
   // shows and defaults to Verify). verifyCommand: the rsync command Verify

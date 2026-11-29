@@ -45,8 +45,8 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete: **70 core, 118 UI
-(188 test functions, excluding `initTestCase`), plus the `install` CTest
+QtTest is the only test suite; the port is complete: **72 core, 119 UI
+(191 test functions, excluding `initTestCase`), plus the `install` CTest
 target**. CTest has exactly these three targets; the large-tree benchmark is
 opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
 sandbox XDG config/state/cache into a `QTemporaryDir` and use a fake rsync on
@@ -58,7 +58,10 @@ it.
 
 **Decision.** No separate CLI program. Parse the qpy-rsync GUI launcher options
 with `QCommandLineParser` in `src/app/StartupOptions.cpp`; `--version` prints
-and exits.
+and exits. `--rsync-path PATH` is a Qt-local override of the
+`advanced/rsync_program` setting (CLI wins); it selects the program on *this*
+host and is deliberately not rsync's own remote `--rsync-path` option. Every
+new option must be added to the parser's `known` list or Qt swallows it.
 
 **Why.** The headless `qpy_rsync/cli.py` was a second entry point with its own
 semantics; qt-rsync deliberately has one entry point. The **options** are

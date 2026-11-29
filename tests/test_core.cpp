@@ -11,6 +11,9 @@
 #include "core/Paths.h"
 #include "model/DataStore.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -28,6 +31,16 @@ Change makeChange(const QString& path, Action action,
   change.kind = kind;
   change.size = size;
   return change;
+}
+
+QString makeExecutable(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return {};
+  file.write("#!/bin/sh\nexit 0\n");
+  file.close();
+  file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                      QFileDevice::ExeOwner);
+  return path;
 }
 
 }  // namespace
@@ -97,6 +110,8 @@ class CoreTest : public QObject {
   void mirrorAndFuzzyChangeDeleteTiming();
   void nestedBackupAddsProtectionRules();
   void sshEndpointsUseSetsidAndRemoteShell();
+  void rsyncProgramOverrideAppliesToLocalAndRemoteSpecs();
+  void invalidAbsoluteRsyncProgramIsRefused();
 
   // rsync output parser
   void parseItemizedRecords();
@@ -882,6 +897,80 @@ void CoreTest::sshEndpointsUseSetsidAndRemoteShell() {
   QVERIFY(shell >= 0);
   QCOMPARE(args.at(shell + 1), QStringLiteral("env DISPLAY=:50 ssh"));
   QCOMPARE(args.last(), QStringLiteral("example:/home/user/dst"));
+}
+
+void CoreTest::rsyncProgramOverrideAppliesToLocalAndRemoteSpecs() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  // A path with a space must be one argv item, never a shell command.
+  const QString program =
+      makeExecutable(dir.path() + QStringLiteral("/my rsync"));
+  QVERIFY(!program.isEmpty());
+  QVERIFY(QFileInfo(program).isExecutable());
+
+  const auto local = buildCompareSpec(testProfile(), {}, program);
+  QCOMPARE(local.program, program);
+  QCOMPARE(local.arguments.first(), QStringLiteral("--dry-run"));
+  QVERIFY(local.error.isEmpty());
+  // A bare name still resolves on PATH, as the fake-rsync tests require.
+  QCOMPARE(buildSyncSpec(testProfile()).program, QStringLiteral("rsync"));
+
+  SyncProfile remote = testProfile();
+  remote.destination.kind = EndpointKind::Ssh;
+  remote.destination.host = QStringLiteral("example");
+  remote.destination.path = QStringLiteral("/home/user/dst");
+  const auto sync = buildSyncSpec(remote, {}, program);
+  QCOMPARE(sync.program, QStringLiteral("setsid"));
+  QCOMPARE(sync.arguments.at(0), QStringLiteral("--wait"));
+  QCOMPARE(sync.arguments.at(1), program);
+  const int shell = sync.arguments.indexOf(QStringLiteral("-e"));
+  QVERIFY(shell >= 0);
+  // Only the token after --wait changes; the -e shell string is untouched.
+  QVERIFY(!sync.arguments.at(shell + 1).contains(program));
+  const auto fetch =
+      buildFetchSpec(remote, remote.destination, QStringLiteral("a.txt"),
+                     QStringLiteral("/tmp/stage/a.txt"), program);
+  QCOMPARE(fetch.arguments.at(1), program);
+  const QStringList argv = buildSyncArgv(remote, {}, program);
+  QCOMPARE(argv.at(0), QStringLiteral("setsid"));
+  QCOMPARE(argv.at(2), program);
+}
+
+void CoreTest::invalidAbsoluteRsyncProgramIsRefused() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString missing = dir.path() + QStringLiteral("/absent-rsync");
+  const auto local = buildCompareSpec(testProfile(), {}, missing);
+  // An invalid explicit path is never replaced by the default "rsync".
+  QCOMPARE(local.program, missing);
+  QVERIFY(!local.error.isEmpty());
+  QVERIFY(local.error.contains(missing));
+
+  SyncProfile remote = testProfile();
+  remote.destination.kind = EndpointKind::Ssh;
+  remote.destination.host = QStringLiteral("example");
+  remote.destination.path = QStringLiteral("/home/user/dst");
+  const auto remoteSpec = buildSyncSpec(remote, {}, missing);
+  QCOMPARE(remoteSpec.program, QStringLiteral("setsid"));
+  QCOMPARE(remoteSpec.arguments.at(1), missing);
+  QVERIFY(!remoteSpec.error.isEmpty());
+
+  const QString notExecutable = dir.path() + QStringLiteral("/not-executable");
+  QFile file(notExecutable);
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.write("not an executable\n");
+  file.close();
+  const auto inventory = buildInventorySpec(
+      testProfile(), testProfile().destination, notExecutable);
+  QVERIFY(!inventory.error.isEmpty());
+  QVERIFY(inventory.error.contains(notExecutable));
+
+  // "~/" expands to the home directory and is validated like any path.
+  const QString relative = QStringLiteral("~/qt-rsync-missing-rsync-program");
+  const auto expanded = buildSyncSpec(testProfile(), {}, relative);
+  QCOMPARE(expanded.program,
+           QDir::homePath() + QStringLiteral("/qt-rsync-missing-rsync-program"));
+  QVERIFY(!expanded.error.isEmpty());
 }
 
 void CoreTest::parseItemizedRecords() {

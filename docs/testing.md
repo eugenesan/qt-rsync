@@ -5,17 +5,19 @@
 ```sh
 export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 ./test.sh                       # configure, build, ctest (offscreen, no X server)
+./test.sh --build-dir /tmp/qt-rsync-check   # the argument wins over the env var
 ./test.sh -DQT_RSYNC_BUILD_TESTS=OFF
 ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 ```
 
-`build.sh` only builds; `test.sh` builds and runs `ctest`. With a custom build
-directory set `QT_RSYNC_BUILD_DIR` for both scripts (they default to
-`/tmp/opencode/qt-rsync-build`). Qt tests use `Qt6::Test`; `test.sh` exports
-`QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets: `core`
-(70 cases), `ui` (118 cases) and `install` (packaging staging check) — 188
-test functions in total, excluding each suite's `initTestCase`. The large-tree
-benchmark is opt-in and **not** registered with CTest.
+`build.sh` only builds; `test.sh` builds and runs `ctest`. Both accept
+`--build-dir PATH` (also `--build-dir=PATH` or a bare first path); the argument
+wins over `QT_RSYNC_BUILD_DIR` (default `/tmp/opencode/qt-rsync-build`), and
+every remaining argument is forwarded to CMake. Qt tests use `Qt6::Test`;
+`test.sh` exports `QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets:
+`core` (72 cases), `ui` (119 cases) and `install` (packaging staging check) —
+191 test functions in total, excluding each suite's `initTestCase`. The
+large-tree benchmark is opt-in and **not** registered with CTest.
 
 Single tests / listing functions use the binaries under the build directory:
 
@@ -58,8 +60,13 @@ undecidable unchanged rows (`unchangedItemsCannotBeExcluded`,
 (`preserveToggleDecidesWhatACompareKeeps`, `preservedDecisionsKeepTheirUndoSteps`),
 menu shortcut hints (`menuActionsShowTheirShortcuts`) and the strict parse
 contract (`malformedRecordFailsTheComparison`, `recordRulesFollowTheOutputContract`,
-`progressGluedToARecordIsStripped`). Specs and edge-case research are kept in
-the qpy-rsync repository, not duplicated here.
+`progressGluedToARecordIsStripped`). The local rsync program override is covered
+by `rsyncProgramOverrideAppliesToLocalAndRemoteSpecs` (a path with a space stays
+one argv item; the `-e` shell string is untouched) and
+`invalidAbsoluteRsyncProgramIsRefused` (missing, non-executable and `~/` paths),
+plus the UI case `rsyncProgramSettingAndCliSelectTheLocalRsync` (setting, CLI
+precedence, hover preview and a real fake-rsync compare). Specs and edge-case
+research are kept in the qpy-rsync repository, not duplicated here.
 
 ## Deliberate differences / N/A
 

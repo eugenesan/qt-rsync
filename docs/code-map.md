@@ -8,10 +8,10 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 
 | Task | Start here |
 |---|---|
-| Add/parse an rsync startup option | `src/app/StartupOptions.cpp` (`StartupOptions`, `setupParser`) |
+| Add/parse an rsync startup option | `src/app/StartupOptions.cpp` (`StartupOptions`, `setupParser`; known list includes every option, including `--rsync-path`) |
 | Change tooltip behaviour or app identity | `src/app/Application.cpp` (`installTooltipStyle`, `run`) |
 | Change what one itemized rsync line means | `src/core/Parser.cpp` (`parseRecord`, `parseOutput`, `parseInventory`) |
-| Change compare/verify/sync/fetch command line | `src/core/Command.cpp` (`buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildFetchSpec`) |
+| Change compare/verify/sync/fetch command line | `src/core/Command.cpp` (`buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildFetchSpec`; trailing `rsyncProgram` argument) |
 | Change SSH, askpass or `setsid` handling | `src/core/Command.h/.cpp` (`askpassEnvironment` is public; `processEnvironment`, `processSpec`, `remoteShellArgument`) |
 | Change filter rule parsing or generated rules | `src/core/Filter.cpp` (`parseAdvancedRule`, `filterArguments`, `phrasesFor`, `patternMatches`) |
 | Change endpoint syntax, sync mode or validation messages | `src/core/Profile.h/.cpp` (`parseEndpoint`, `validateProfile`, `SyncProfile::fingerprint`, `BackupDirectoryStatus`, `inspectBackupDirectory`) |
@@ -59,7 +59,10 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
   and 0 ms fall-asleep grace.
 - `struct StartupOptions` / `StartupOptions::parse()` — splits Qt platform/style
   switches from app switches, validates `--mode` and the `--compare` pair,
-  exposes `qtArguments` for pass-through.
+  exposes `qtArguments` for pass-through. `rsyncPath` (`--rsync-path PATH`)
+  selects the local rsync executable and overrides `advanced/rsync_program` in
+  `MainWindow::applyStartupOptions()`; the option must also appear in the
+  parser's `known` list or Qt swallows it.
 
 ### 2. Core (`src/core/`)
 
@@ -68,7 +71,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | `Change.h/.cpp` | `enum class Action/Kind`, `struct Change` (path, action, kind, itemized code, sizes, times, link target, reason), `isDeletion()`, `isDestinationOnly()`. Data-only; `.cpp` is intentionally empty. |
 | `Decision.h/.cpp` | `enum class Decision {Inherit, Include, Exclude, Delete}`, `DecisionSummary`, `class Decisions` — the single source of truth (ADR-002). `reconcile`, `effective`, `effectivePath`, `excludedPaths`, `summary`, `explicitDecision`, `inherited`, `defaultFor`, `selectable`/`isSelectable`, `conflicted`/`resolveConflict`, `KeyIndex` lookup, snapshots. Perf-motivated algorithms (`KeyIndex`, ancestor index in `reconcile`) have comments; do not remove them. |
 | `Parser.h/.cpp` | `parseRecord` (`|qpy-rsync|` itemized line, with optional `error` out-param), `parseInventory`, `parseOutput` (view-based, interns codes/times), `ParseResult::error`/`errorLine` (strict contract: "line N: reason"), `parseListingLine` (`--list-only` line tokenizer), `parseSyncProgress`, `looksLikeItemizedRecord` (cheap live-count check, including a `QByteArrayView` overload for raw bytes), `isRsyncSummaryLine`. |
-| `Command.h/.cpp` | `ProcessSpec::argv()`, `buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildInventorySpec`, `buildFetchSpec`, `explainRsyncExit`; helpers `outFormat`, `commonArguments`, `processEnvironment` (SSH_ASKPASS, display forwarding), public `askpassEnvironment` (sets `ProcessSpec::error` when no helper or graphical session is available), `remoteShellArgument`, `syncArguments`. Remote rsync runs under `setsid --wait` (ADR-008). |
+| `Command.h/.cpp` | `ProcessSpec::argv()`, `buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildInventorySpec`, `buildFetchSpec`, `buildSyncArgv`, `explainRsyncExit`; helpers `outFormat`, `commonArguments`, `processEnvironment` (SSH_ASKPASS, display forwarding), public `askpassEnvironment` (sets `ProcessSpec::error` when no helper or graphical session is available), `remoteShellArgument`, `syncArguments`, `resolveRsyncProgram` (expands `~/`, validates explicit paths, sets `ProcessSpec::error`). Every builder takes a trailing `rsyncProgram` (default `rsync`); core never reads `QSettings`. Remote rsync runs under `setsid --wait` with the program as the single argv token after it (ADR-008). |
 | `Filter.h/.cpp` | `FilterRule`, `FilterPhrase`, `parseAdvancedRule`, `validateRule`, `filterTextToRules`, `filterArguments`, `filterFileLines`, `phrasesFor`/`deletePhrasesFor`, `patternMatches` (`segment-wise glob incl. `**`), `cleanQtNoise`. |
 | `Profile.h/.cpp` | `Endpoint`, `SyncProfile` (`fingerprint` excludes identity fields), `normalizePosixPath`, `destinationBackupDirectory`, `backupProtectionArguments`, `parseEndpoint`, `validateProfile` (returns coded messages the UI matches on, e.g. `endpoints.two_remote`). |
 | `Plan.h/.cpp` | `buildExecutionPlan`, `PlanItem`, `buildPlanSummary` (compare builds only the summary), `planVerificationLists`, `comparePlanToChanges`, `checkPlanFreshness`, `decisionFilterLines`/`decisionFilterText`, `planItemsFingerprint` (table-driven CRC-32, incremental hashing). |
@@ -212,7 +215,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  70 core and 118 UI cases (188) plus the `install` CTest target.
+  72 core and 119 UI cases (191) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.

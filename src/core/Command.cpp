@@ -83,15 +83,43 @@ QString remoteShellArgument() {
   return QStringLiteral("env DISPLAY=") + display + QStringLiteral(" ssh");
 }
 
-ProcessSpec processSpec(const SyncProfile& profile, QStringList arguments) {
+QString resolveRsyncProgram(const QString& configured, QString* error) {
+  QString program = configured.trimmed();
+  if (program.isEmpty()) return QStringLiteral("rsync");
+  if (program.startsWith(QLatin1String("~/"))) {
+    program = QDir::homePath() + program.mid(1);
+  }
+  // A bare name keeps QProcess' PATH lookup (the fake-rsync tests and the
+  // default rely on it). Anything with a separator is an explicit path: use
+  // that exact path as one argv item, and refuse it when it is not a file
+  // we can execute. There is no silent fallback to "rsync".
+  if (program.contains(QLatin1Char('/'))) {
+    const QFileInfo info(program);
+    program = info.absoluteFilePath();
+    if (!info.isFile() || !info.isExecutable()) {
+      if (error != nullptr) {
+        *error = QStringLiteral(
+                     "Invalid rsync program \"%1\": not an executable file. "
+                     "Check --rsync-path or Settings > Advanced > Rsync program.")
+                     .arg(program);
+      }
+    }
+  }
+  return program;
+}
+
+ProcessSpec processSpec(const SyncProfile& profile, QStringList arguments,
+                        const QString& rsyncProgram) {
   ProcessSpec spec;
   spec.environment = processEnvironment(profile, &spec.error);
+  // Validate after the environment check: it clears error on entry, and an
+  // explicitly configured program is the more specific reason to refuse.
+  const QString program = resolveRsyncProgram(rsyncProgram, &spec.error);
   if (hasRemoteEndpoint(profile)) {
     spec.program = QStringLiteral("setsid");
-    spec.arguments << QStringLiteral("--wait") << QStringLiteral("rsync")
-                   << arguments;
+    spec.arguments << QStringLiteral("--wait") << program << arguments;
   } else {
-    spec.program = QStringLiteral("rsync");
+    spec.program = program;
     spec.arguments = arguments;
   }
   return spec;
@@ -173,7 +201,8 @@ QHash<QString, QString> askpassEnvironment(const QProcessEnvironment& host,
 }
 
 ProcessSpec buildFetchSpec(const SyncProfile& profile, const Endpoint& endpoint,
-                           const QString& remotePath, const QString& localPath) {
+                           const QString& remotePath, const QString& localPath,
+                           const QString& rsyncProgram) {
   QStringList args{QStringLiteral("--archive"), QStringLiteral("--no-compress")};
   if (hasRemoteEndpoint(profile)) {
     args << QStringLiteral("-e") << remoteShellArgument();
@@ -184,7 +213,7 @@ ProcessSpec buildFetchSpec(const SyncProfile& profile, const Endpoint& endpoint,
   while (relative.startsWith('/')) relative.remove(0, 1);
   args << QStringLiteral("--") << operand + QLatin1Char('/') + relative
        << localPath;
-  return processSpec(profile, args);
+  return processSpec(profile, args, rsyncProgram);
 }
 
 QStringList ProcessSpec::argv() const {
@@ -193,7 +222,8 @@ QStringList ProcessSpec::argv() const {
   return result;
 }
 
-ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFile) {
+ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFile,
+                             const QString& rsyncProgram) {
   QStringList args{QStringLiteral("--dry-run"),
                    QStringLiteral("--itemize-changes"),
                    QStringLiteral("--info=progress2"),
@@ -207,18 +237,21 @@ ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFi
   if (!profile.transfer.mirrorEnabled()) args << QStringLiteral("--delete-during");
   args << QStringLiteral("--") << profile.source.rsyncOperand()
        << profile.destination.rsyncOperand();
-  return processSpec(profile, args);
+  return processSpec(profile, args, rsyncProgram);
 }
 
-ProcessSpec buildVerifySpec(const SyncProfile& profile, const QString& filterFile) {
-  return buildCompareSpec(profile, filterFile);
+ProcessSpec buildVerifySpec(const SyncProfile& profile, const QString& filterFile,
+                            const QString& rsyncProgram) {
+  return buildCompareSpec(profile, filterFile, rsyncProgram);
 }
 
-ProcessSpec buildSyncSpec(const SyncProfile& profile, const QString& filterFile) {
-  return processSpec(profile, syncArguments(profile, filterFile));
+ProcessSpec buildSyncSpec(const SyncProfile& profile, const QString& filterFile,
+                          const QString& rsyncProgram) {
+  return processSpec(profile, syncArguments(profile, filterFile), rsyncProgram);
 }
 
-ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpoint) {
+ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpoint,
+                               const QString& rsyncProgram) {
   QString operand = endpoint.rsyncOperand();
   if (!operand.endsWith('/')) operand += '/';
   QStringList args{QStringLiteral("-r"), QStringLiteral("--list-only")};
@@ -227,11 +260,12 @@ ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpo
   }
   args << filterArguments(profile.filters);
   args << QStringLiteral("--") << operand;
-  return processSpec(profile, args);
+  return processSpec(profile, args, rsyncProgram);
 }
 
-QStringList buildSyncArgv(const SyncProfile& profile, const QString& filterFile) {
-  return processSpec(profile, syncArguments(profile, filterFile)).argv();
+QStringList buildSyncArgv(const SyncProfile& profile, const QString& filterFile,
+                          const QString& rsyncProgram) {
+  return processSpec(profile, syncArguments(profile, filterFile), rsyncProgram).argv();
 }
 
 QString explainRsyncExit(int code) {

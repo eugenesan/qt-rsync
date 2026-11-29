@@ -424,6 +424,9 @@ class MainWindow::Private {
   bool startupAborted = false;
   bool tempProfile = false;
   bool soundEnabled = true;
+  // Local rsync executable: loaded once from Settings, overridden by
+  // --rsync-path in applyStartupOptions(). Passed to every command builder.
+  QString rsyncProgram = QStringLiteral("rsync");
   QString profilePath;
   std::unique_ptr<core::storage::FileLock> profileLock;
   QToolButton* profileButton = nullptr;
@@ -462,6 +465,12 @@ MainWindow::MainWindow(QWidget* parent)
     core::storage::Settings settings;
     d_->soundEnabled =
         settings.value(QStringLiteral("sound/enabled"), true).toBool();
+    d_->rsyncProgram =
+        settings.value(QStringLiteral("advanced/rsync_program"),
+                       QStringLiteral("rsync")).toString();
+    if (d_->rsyncProgram.trimmed().isEmpty()) {
+      d_->rsyncProgram = QStringLiteral("rsync");
+    }
   }
 
   auto* root = new QWidget(this);
@@ -1675,6 +1684,9 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
   // without --backup cleared the profile's backup directory (and a later
   // Save wrote the empty value back).
   if (!options.backup.isEmpty()) d_->profile.backup.directory = options.backup;
+  // CLI wins over the setting read in the constructor; an empty value means
+  // the option was not given.
+  if (!options.rsyncPath.isEmpty()) d_->rsyncProgram = options.rsyncPath;
   // "update" is the default value, so it overrides only when given; any
   // other mode was given explicitly.
   if (options.modeSet || options.mode != QLatin1String("update")) {
@@ -1857,7 +1869,9 @@ void MainWindow::clearCommandPreview() {
 void MainWindow::showCommandPreview() {
   if (!d_->previewRequested || d_->operationActive) return;
   core::ProcessSpec spec = d_->compareSpec;
-  if (spec.program.isEmpty()) spec = core::buildCompareSpec(d_->profile);
+  if (spec.program.isEmpty()) {
+    spec = core::buildCompareSpec(d_->profile, {}, d_->rsyncProgram);
+  }
   if (spec.program.isEmpty()) return;
   clearCommandPreview();
   QTextDocument* document = d_->journal->document();
@@ -2004,7 +2018,8 @@ void MainWindow::startCompare() {
     warnMissingLocalDirectories(missing, QStringLiteral("Comparison"));
     return;
   }
-  const core::ProcessSpec spec = core::buildCompareSpec(d_->profile);
+  const core::ProcessSpec spec =
+      core::buildCompareSpec(d_->profile, {}, d_->rsyncProgram);
   if (refuseToStart(spec)) return;
   d_->pendingComparedKey = comparisonKey();
   d_->destinationListingCache.clear();
@@ -2221,12 +2236,13 @@ void MainWindow::startDestinationInventory() {
   // The post-compare listing fills destination sizes and dates only. It must
   // not be mistaken for the source inventory, and it must not add unchanged
   // rows until the user asks for them.
+  const core::ProcessSpec spec = core::buildInventorySpec(
+      d_->profile, d_->profile.destination, d_->rsyncProgram);
+  if (refuseToStart(spec)) return;
   d_->destinationInventoryForUnchanged = false;
   d_->discardDestinationListing = false;
   d_->metadataTimedOut = false;
   d_->metadataWatchdog->start();
-  const core::ProcessSpec spec =
-      core::buildInventorySpec(d_->profile, d_->profile.destination);
   d_->listingBytes.remove(d_->destinationInventoryProcess);
   d_->listingLines.remove(d_->destinationInventoryProcess);
   d_->metadataSecondPass = false;
@@ -2260,7 +2276,7 @@ void MainWindow::startInventory() {
   d_->inventoryChanges.clear();
   d_->destinationInventoryForUnchanged = false;
   const core::ProcessSpec spec =
-      core::buildInventorySpec(d_->profile, d_->profile.source);
+      core::buildInventorySpec(d_->profile, d_->profile.source, d_->rsyncProgram);
   if (refuseToStart(spec)) return;
   d_->listingBytes.remove(d_->inventoryProcess);
   d_->listingLines.remove(d_->inventoryProcess);
@@ -2373,8 +2389,8 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   }
   // No cached destination listing is available (for example the metadata
   // listing failed); complete the inventory with a destination listing.
-  const core::ProcessSpec spec =
-      core::buildInventorySpec(d_->profile, d_->profile.destination);
+  const core::ProcessSpec spec = core::buildInventorySpec(
+      d_->profile, d_->profile.destination, d_->rsyncProgram);
   if (refuseToStart(spec)) {
     d_->progress->hide();
     setOperationControls(false);
@@ -2511,17 +2527,22 @@ void MainWindow::onDestinationInventoryFinished(int, QProcess::ExitStatus) {
     if (!d_->metadataMissing.isEmpty()) {
       core::SyncProfile unfiltered = d_->profile;
       unfiltered.filters.clear();
-      const core::ProcessSpec spec =
-          core::buildInventorySpec(unfiltered, unfiltered.destination);
-      d_->metadataSecondPass = true;
-      d_->metadataWatchdog->start();
-      d_->listingBytes.remove(d_->destinationInventoryProcess);
-      d_->listingLines.remove(d_->destinationInventoryProcess);
-      beginRsyncRun(d_->destinationInventoryProcess,
-                    QStringLiteral("unfiltered destination listing"), spec);
-      setProcessEnvironment(spec, d_->destinationInventoryProcess);
-      startRsyncProcess(d_->destinationInventoryProcess, spec);
-      return;
+      const core::ProcessSpec spec = core::buildInventorySpec(
+          unfiltered, unfiltered.destination, d_->rsyncProgram);
+      if (refuseToStart(spec)) {
+        // The second pass cannot run: finish with the filtered listing.
+        d_->metadataMissing.clear();
+      } else {
+        d_->metadataSecondPass = true;
+        d_->metadataWatchdog->start();
+        d_->listingBytes.remove(d_->destinationInventoryProcess);
+        d_->listingLines.remove(d_->destinationInventoryProcess);
+        beginRsyncRun(d_->destinationInventoryProcess,
+                      QStringLiteral("unfiltered destination listing"), spec);
+        setProcessEnvironment(spec, d_->destinationInventoryProcess);
+        startRsyncProcess(d_->destinationInventoryProcess, spec);
+        return;
+      }
     }
   }
   finishComparison();
@@ -2628,7 +2649,9 @@ QString MainWindow::comparisonKey() const {
   // Update and Mirror run the same preview command (deletions are always
   // listed) but read its deletions differently, so the method is part of it.
   return QString::number(static_cast<int>(profile.transfer.mode)) + QChar('\x1f') +
-         core::buildCompareSpec(profile).argv().join(QChar('\x1f'));
+         core::buildCompareSpec(profile, {}, d_->rsyncProgram)
+             .argv()
+             .join(QChar('\x1f'));
 }
 
 void MainWindow::refreshStaleness(const QString& reason, const QString& restoredMessage) {
@@ -2758,8 +2781,8 @@ void MainWindow::verifyPlan() {
     d_->filterFile->write(core::decisionFilterText(d_->plan).toUtf8());
     d_->filterFile->flush();
   }
-  const core::ProcessSpec spec =
-      core::buildVerifySpec(d_->profile, d_->filterFile->fileName());
+  const core::ProcessSpec spec = core::buildVerifySpec(
+      d_->profile, d_->filterFile->fileName(), d_->rsyncProgram);
   if (refuseToStart(spec)) {
     notifyVerification(SyncDialog::Outcome::Failed, d_->status->text(), true);
     return;
@@ -2808,13 +2831,13 @@ void MainWindow::synchronize() {
   d_->filterFile->write(core::decisionFilterText(d_->plan).toUtf8());
   d_->filterFile->flush();
 
-  const core::ProcessSpec spec =
-      core::buildSyncSpec(d_->profile, d_->filterFile->fileName());
+  const core::ProcessSpec spec = core::buildSyncSpec(
+      d_->profile, d_->filterFile->fileName(), d_->rsyncProgram);
   if (refuseToStart(spec)) return;
   updateBackupStatus();
 
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
-                    d_->verified, d_->verifiedByDryRun);
+                    d_->verified, d_->verifiedByDryRun, d_->rsyncProgram);
   // Verify lives here. With verification enabled in Settings it is
   // required: Synchronize Now waits for a successful Verify.
   {
@@ -2824,10 +2847,13 @@ void MainWindow::synchronize() {
     const bool rsyncCheck =
         settings.value(QStringLiteral("verification/rsync"), false).toBool();
     dialog.setVerification(
-        required, rsyncCheck ? core::buildVerifySpec(d_->profile, d_->filterFile->fileName())
-                                   .argv()
-                                   .join(QLatin1Char(' '))
-                             : QString());
+        required,
+        rsyncCheck
+            ? core::buildVerifySpec(d_->profile, d_->filterFile->fileName(),
+                                    d_->rsyncProgram)
+                  .argv()
+                  .join(QLatin1Char(' '))
+            : QString());
   }
   connect(&dialog, &SyncDialog::verifyRequested, this, &MainWindow::verifyPlan);
   connect(&dialog, &SyncDialog::stopRequested, this, &MainWindow::cancelOperation);
@@ -3231,7 +3257,7 @@ void MainWindow::openDiff(const QString& path) {
     const core::Endpoint& remote =
         sourceRemote ? d_->profile.source : d_->profile.destination;
     const core::ProcessSpec spec =
-        core::buildFetchSpec(d_->profile, remote, path, target);
+        core::buildFetchSpec(d_->profile, remote, path, target, d_->rsyncProgram);
     if (!spec.error.isEmpty()) {
       QApplication::restoreOverrideCursor();
       d_->progress->hide();

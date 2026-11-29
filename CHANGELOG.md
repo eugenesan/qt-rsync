@@ -5,6 +5,28 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27 and 0.3.0 on
 2026-11-28.
 
+## Unreleased
+
+- `build.sh` and `test.sh` accept `--build-dir PATH` (`--build-dir=PATH` or a
+  bare first path also works). The argument overrides `QT_RSYNC_BUILD_DIR`;
+  every remaining argument is still forwarded to CMake.
+- New `--rsync-path PATH` startup option and **Settings → Advanced → Rsync
+  program** (`advanced/rsync_program`, default `rsync`) select the **local**
+  rsync executable. The CLI wins over the setting for one launch. A leading
+  `~/` is expanded and an explicit path must name an executable file, otherwise
+  the operation is refused with the reason in the status bar; bare names keep
+  the usual `PATH` lookup. This is not rsync's own remote `--rsync-path`:
+  remote operations still run under `setsid --wait`, with the selected program
+  as one argv token after `--wait` and never inside the `-e` shell string. The
+  hover preview, review dialog (including Verify) and diff fetch all use and
+  display the selected program.
+- Added the missing `refuseToStart()` guards to the post-compare destination
+  inventory and the second-pass destination listing.
+- Test counts: 72 core and 119 UI cases (191), up from 70/118. New cases cover
+  local/remote program overrides and paths with spaces, invalid and `~/` paths,
+  CLI parsing (including `--rsync-path=PATH`) and a fake-rsync UI compare
+  selected by both the setting and the CLI.
+
 ## 0.3.0 — 2026-11-28
 
 A large parity, performance and UI cycle: the review dialog owns verification,

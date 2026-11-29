@@ -21,6 +21,11 @@ void StartupOptions::setupParser(QCommandLineParser& p) {
        QStringLiteral("PATH")},
       {QStringLiteral("no-log-file"),
        QStringLiteral("disable persistent session logging for this launch")},
+      {QStringLiteral("rsync-path"),
+       QStringLiteral("use PATH as the local rsync executable (overrides "
+                      "Settings > Advanced > Rsync program; not rsync's "
+                      "remote --rsync-path option)"),
+       QStringLiteral("PATH")},
   });
 }
 
@@ -34,8 +39,9 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   const QStringList known{QStringLiteral("--dir-pair"), QStringLiteral("-d"),
                           QStringLiteral("--backup"), QStringLiteral("--mode"),
                           QStringLiteral("--compare"), QStringLiteral("--log-file"),
-                          QStringLiteral("--no-log-file"), QStringLiteral("--version"),
-                          QStringLiteral("-v"), QStringLiteral("--help"),
+                          QStringLiteral("--no-log-file"), QStringLiteral("--rsync-path"),
+                          QStringLiteral("--version"), QStringLiteral("-v"),
+                          QStringLiteral("--help"),
                           QStringLiteral("-h")};
   QStringList appArguments;
   QStringList qtArgs;
@@ -43,7 +49,10 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   // exactly as QCoreApplication::arguments() provides it.
   for (int index = 0; index < arguments.size(); ++index) {
     const QString arg = arguments.at(index);
-    if (arg.startsWith('-') && !known.contains(arg)) {
+    // QCommandLineParser also accepts --option=value; keep those forms here
+    // instead of forwarding them to Qt as unknown switches.
+    if (arg.startsWith('-') && !known.contains(arg) &&
+        !arg.startsWith(QStringLiteral("--rsync-path="))) {
       qtArgs.append(arg);
       if (index + 1 < arguments.size() &&
           !arguments.at(index + 1).startsWith('-')) {
@@ -74,6 +83,7 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   result.compare = p.isSet(QStringLiteral("compare"));
   result.logFile = p.value(QStringLiteral("log-file"));
   result.noLogFile = p.isSet(QStringLiteral("no-log-file"));
+  result.rsyncPath = p.value(QStringLiteral("rsync-path"));
   result.version = p.isSet(QStringLiteral("version"));
   result.help = p.isSet(QStringLiteral("help"));
   if (result.mode != QStringLiteral("update") &&

@@ -41,8 +41,10 @@ export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 # Build (no Python involved) and build + full QtTest suite
 ./build.sh
 ./test.sh                       # configure, build, then ctest (offscreen)
+./build.sh --build-dir /tmp/qt-rsync-check   # argument wins over the env var
+./test.sh --build-dir /tmp/qt-rsync-check
 
-# CTest: exactly core (70), ui (118) and install
+# CTest: exactly core (72), ui (119) and install
 ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 
 # Single test / list functions
@@ -58,7 +60,9 @@ QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/bench_large" [items]
 ```
 
 Both scripts default to `/tmp/opencode/qt-rsync-build` when
-`QT_RSYNC_BUILD_DIR` is unset, so always set it explicitly here.
+`QT_RSYNC_BUILD_DIR` is unset, so always set it explicitly here. `--build-dir
+PATH` (also `--build-dir=PATH` or a bare first path) overrides that variable;
+all other arguments go to CMake.
 
 - Toolchain: system Qt 6.10.2, GCC 15.2, CMake ≥3.20, Ninja. C++20, AUTOMOC,
   AUTORCC, AUTOUIC **off**. GUI tests use `QT_QPA_PLATFORM=offscreen`.
@@ -104,8 +108,8 @@ Both scripts default to `/tmp/opencode/qt-rsync-build` when
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (70 cases) and `tests/test_ui.cpp` (118 cases)
-  — 188 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (72 cases) and `tests/test_ui.cpp` (119 cases)
+  — 191 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -323,8 +327,8 @@ round-trips; see `docs/testing.md`.
   ADR-008 records direct QProcess + fake-rsync tests, the askpass guard and the
   opt-in benchmark. ADR-009..013 cover in-dialog verification, overview
   Visual/Sync, undecidable unchanged rows, completion sounds and sandboxing.
-- `docs/testing.md` — commands, oracle strategy, current 188-case status
-  (70 core, 118 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 191-case status
+  (72 core, 119 UI) plus `install`, sandboxing, deliberate N/A differences,
   timing diagnostics, benchmark and remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
@@ -356,7 +360,11 @@ for each removal are summarised above.
   assert identical outcomes for the same fixture, use neutral names.
 - Profiles are JSON; settings/state are plain INI scalars — no b64, no qpy
   import/migration. `--dir-pair`, `--backup`, `--mode`, `--compare`,
-  `--log-file`, `--no-log-file`, `--version`, `--help` are the CLI.
+  `--log-file`, `--no-log-file`, `--rsync-path`, `--version`, `--help` are the
+  CLI. `--rsync-path` and `advanced/rsync_program` select the **local**
+  executable (CLI wins); core command builders take it as a trailing argument
+  and never read `QSettings`, and remote runs replace only the argv token after
+  `setsid --wait`.
 - Filter checkboxes are view-only; they never change the plan or rsync command.
   The overview Sync-view toggle is a **view mode**, not a filter.
 - Unchanged files are not decidable: no checkbox, and every write route is

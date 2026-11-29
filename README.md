@@ -316,6 +316,7 @@ switches such as `-style Breeze` work.
 | `--compare` | Start a comparison once the event loop initializes. |
 | `--log-file PATH` | Override the persistent session log path. |
 | `--no-log-file` | Disable persistent session logging for this launch. |
+| `--rsync-path PATH` | Use PATH as the **local** rsync executable; overrides Settings → Advanced → Rsync program for this launch. |
 | `--version` | Print version and build, then exit. |
 | `--help` | Print usage. |
 
@@ -325,6 +326,20 @@ both locations and start a comparison immediately:
 ```sh
 $QT_RSYNC_BUILD_DIR/bin/qt-rsync --dir-pair /home/alice/data server:/srv/data --compare
 ```
+
+**Settings → Advanced → Rsync program** selects the rsync executable on *this*
+host (default `rsync`). A bare name is found on `PATH`; an absolute path or one
+starting with `~/` must name an executable file, otherwise the operation is
+refused with the reason in the status bar. `--rsync-path` wins over the setting
+for one launch. Do not confuse this with rsync's own remote `--rsync-path`
+option, which names rsync on the remote host: this setting changes the local
+program for both local and remote operations (remote runs still use
+`setsid --wait`), and the review dialog's command preview shows the program
+that will run.
+
+`build.sh` and `test.sh` accept `--build-dir PATH` (or a bare first path) to
+override the `QT_RSYNC_BUILD_DIR` environment variable; remaining arguments
+are passed to CMake.
 
 ## Debian package
 
@@ -343,7 +358,7 @@ recommended.
 |---|---|
 | `~/.config/qt-rsync/profiles/` | JSON profiles (`*.json`) |
 | `<profile>.lock` | PID lock beside a profile; stale locks are taken over automatically |
-| `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced (`overview/sync-mode`, inventory preload, two-pass), tools, colours, comparison options, current profile |
+| `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced (`overview/sync-mode`, rsync program, inventory preload, two-pass), tools, colours, comparison options, current profile |
 | `$XDG_STATE_HOME/qt-rsyncstaterc` (default `~/.local/state/qt-rsyncstaterc`) | Window geometry, splitter/layout state and other session state |
 | `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` | Session log with commands, decisions and diagnostics |
 | `$XDG_CACHE_HOME/qt-rsync/rsync-<profile>.log` | Raw rsync output, when logging is enabled |
