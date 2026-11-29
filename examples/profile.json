@@ -1,13 +1,45 @@
 {
-  "backup": {"directory": null, "mode": "none"},
+  "backup": {
+    "directory": "",
+    "protect_nested": true
+  },
   "conflict_policy": "override",
   "description": "Example local profile",
-  "destination": {"host": null, "kind": "local", "path": "/tmp/qpy-rsync-destination/", "user": null},
-  "filters": [{"enabled": true, "rule": "- *.tmp"}],
+  "destination": {
+    "kind": "local",
+    "path": "/tmp/qt-rsync-destination/"
+  },
+  "filter_lines": [
+    "- *.tmp"
+  ],
+  "inventory_after_compare": false,
   "name": "example-local",
-  "preservation": {"acls": false, "archive": true, "hard_links": false, "numeric_ids": false, "xattrs": false},
+  "preservation": {
+    "acls": false,
+    "archive": true,
+    "hard_links": false,
+    "numeric_ids": false,
+    "xattrs": false
+  },
   "profile_id": "00000000-0000-0000-0000-000000000001",
-  "schema_version": 1,
-  "source": {"host": null, "kind": "local", "path": "/tmp/qpy-rsync-source/", "user": null},
-  "transfer": {"compress": false, "copy_links": false, "delete": false, "delete_timing": "during", "fuzzy": false, "ignore_times": false, "inplace": false, "one_file_system": false, "relative": false, "sparse": false, "whole_file": false}
+  "schema_version": 3,
+  "source": {
+    "kind": "local",
+    "path": "/tmp/qt-rsync-source/"
+  },
+  "transfer": {
+    "checksum": false,
+    "compress": false,
+    "copy_links": false,
+    "delete_timing": "during",
+    "fuzzy": false,
+    "ignore_times": false,
+    "inplace": false,
+    "one_file_system": false,
+    "partial_dir": "",
+    "relative": false,
+    "sparse": false,
+    "sync_mode": "update",
+    "whole_file": false
+  }
 }

@@ -28,6 +28,9 @@ and /tmp cleanup.
   (no Python/C++ implementation details in the name).
 - Settings/state must be plain human-editable INI values — **no b64 anywhere**.
   No settings/profile import/migration from qpy into Qt. Profiles stay JSON.
+- **Pre-1.x releases are unstable: no settings/profile migration or legacy
+  compatibility is provided. Legacy keys/formats are ignored; do not add shims
+  for them.**
 - State at hand-off: all work is local and unpushed. Exact revisions,
   branch names and ahead/behind counts are a snapshot in the appendix; re-check
   them with `git` before relying on them. Debian packages are built only at
@@ -44,7 +47,7 @@ export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 ./build.sh --build-dir /tmp/qt-rsync-check   # argument wins over the env var
 ./test.sh --build-dir /tmp/qt-rsync-check
 
-# CTest: exactly core (72), ui (120) and install
+# CTest: exactly core (71), ui (121) and install
 ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 
 # Single test / list functions
@@ -62,7 +65,9 @@ QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/bench_large" [items]
 Both scripts default to `/tmp/opencode/qt-rsync-build` when
 `QT_RSYNC_BUILD_DIR` is unset, so always set it explicitly here. `--build-dir
 PATH` (also `--build-dir=PATH` or a bare first path) overrides that variable;
-all other arguments go to CMake.
+all other arguments go to CMake. For the manual SSH-auth regression (no agent,
+no askpass helper on PATH) see `docs/testing.md` → "Testing SSH authentication
+without agent/askpass".
 
 - Toolchain: system Qt 6.10.2, GCC 15.2, CMake ≥3.20, Ninja. C++20, AUTOMOC,
   AUTORCC, AUTOUIC **off**. GUI tests use `QT_QPA_PLATFORM=offscreen`.
@@ -70,9 +75,9 @@ all other arguments go to CMake.
   platform style alone, so under KDE the app inherits Breeze and its palette
   (only the tooltip proxy style is installed). Automated tests run offscreen
   and need no X server. Interacting with the real GUI needs `DISPLAY=:50` or
-  `DISPLAY=:0` (with `xdotool`); an SSH **askpass** prompt needs a real
-  graphical session endpoint (`DISPLAY` or `WAYLAND_DISPLAY`) as well as a
-  helper such as `ksshaskpass` — without it remote runs are refused.
+  `DISPLAY=:0` (with `xdotool`). Remote runs work headlessly with a passwordless
+  key or ssh-agent; no askpass helper or display is required, and interactive
+  password prompting is not implemented (ADR-014).
   Menu QActions keep their shortcuts so KDE's global menu can display them;
   window-level `QShortcut`s duplicate the keys for actual delivery.
 - User runs the app from an NFS mount `~/Develop/src-nuc7.remote` mapped to
@@ -108,7 +113,7 @@ all other arguments go to CMake.
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (72 cases) and `tests/test_ui.cpp` (120 cases)
+- Tests: `tests/test_core.cpp` (71 cases) and `tests/test_ui.cpp` (121 cases)
   — 192 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
@@ -151,12 +156,10 @@ all other arguments go to CMake.
 
 - No headless CLI: qpy `cli.py` JSON compare output and rsync exit propagation
   are N/A (ADR-005).
-- No process-runner abstraction or askpass test layer: Qt uses `QProcess`
-  directly (ADR-008). The **guard is implemented**: public
-  `core::askpassEnvironment()` sets `ProcessSpec::error` when no helper or
-  graphical session is available, and `MainWindow::refuseToStart()` refuses
-  to launch (see resolved item 8). What is absent is only the test-layer
-  abstraction, not the protection.
+- No process-runner abstraction or askpass helper search: Qt uses `QProcess`
+  directly (ADR-008/014). `core::askpassEnvironment()` passes through a valid
+  user-supplied `SSH_ASKPASS` and session variables but never refuses a remote
+  run. `MainWindow::refuseToStart()` remains only for an invalid rsync program.
 - No qpy settings/profile import, no base64, no `DataStore::load_binary()` QPYN
   dump; no dual Python/native view or `QPY_PYTHON_VIEW` switch.
 - Byte-size columns 9/10 hidden by default in Qt.
@@ -195,9 +198,10 @@ Where Qt deliberately differs from qpy:
 7. **Sync confirmation details** — `SyncDialog(…, verified, secondDryRun)`;
    the note distinguishes a second dry run from a check against the
    reviewed comparison (qpy always said "second dry run").
-8. **Askpass/headless guards** — `core::askpassEnvironment`,
-   `ProcessSpec::error`, `MainWindow::refuseToStart`. As in qpy, a remote
-   endpoint without an askpass helper is refused even if SSH keys would work.
+8. **SSH environment, no headless guard** — `core::askpassEnvironment`,
+   `MainWindow::refuseToStart`. Passwordless keys/ssh-agent work headlessly;
+   no askpass helper is searched for and no display is required (ADR-014).
+   Only an invalid rsync program sets `ProcessSpec::error`.
 9. **Metadata watchdog** — `metadata-watchdog` QTimer, 60 s *without output*
    (qpy: 60 s total).
 10. **Missing local directory checks** — `missingLocalDirectories`,
@@ -323,12 +327,13 @@ round-trips; see `docs/testing.md`.
 - `docs/code-map.md` — file/class/function lookup guide (new).
 - `docs/decisions.md` — ADR-001/002/003/005/008 in force; ADR-004/006/007 are
   "resolved" notes; ADR-006 records XDG paths (including
-  `$XDG_STATE_HOME/qt-rsyncstaterc`) with no qpy import and no base64;
-  ADR-008 records direct QProcess + fake-rsync tests, the askpass guard and the
-  opt-in benchmark. ADR-009..013 cover in-dialog verification, overview
-  Visual/Sync, undecidable unchanged rows, completion sounds and sandboxing.
+  `$XDG_STATE_HOME/qt-rsyncstaterc`) with no qpy import, no legacy shims and no
+  base64; ADR-008 records direct QProcess + fake-rsync tests and the opt-in
+  benchmark. ADR-009..013 cover in-dialog verification, overview Visual/Sync,
+  undecidable unchanged rows, completion sounds and sandboxing. ADR-014 records
+  the passwordless-key-only SSH model and future askpass/terminal options.
 - `docs/testing.md` — commands, oracle strategy, current 192-case status
-  (72 core, 120 UI) plus `install`, sandboxing, deliberate N/A differences,
+  (71 core, 121 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark and remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
@@ -359,15 +364,21 @@ for each removal are summarised above.
 - qpy is the behavioural oracle; port one representative case per C++ rule,
   assert identical outcomes for the same fixture, use neutral names.
 - Profiles are JSON; settings/state are plain INI scalars — no b64, no qpy
-  import/migration. `--dir-pair`, `--backup`, `--mode`, `--compare`,
-  `--log-file`, `--no-log-file`, `--rsync-path`, `--debug`, `--version`,
-  `--help` are the CLI. `--debug` enables the one diagnostics setting for one
-  launch without writing settings; the retired second checkbox and its
+  import/migration and no legacy shims. An unsupported `schema_version` or
+  unparseable JSON only journals a line in `MainWindow::applyLoadedProfile`;
+  no field is converted, auto-saved or otherwise changed. `--dir-pair`,
+  `--backup`, `--mode`, `--compare`, `--log-file`, `--no-log-file`,
+  `--rsync-path`, `--debug`, `--version`, `--help` are the CLI. `--debug`
+  enables the one diagnostics setting for one launch without writing settings; the retired second checkbox and its
   `logging/debug` key are not used. `--rsync-path` and
   `advanced/rsync_program` select the **local** executable (CLI wins); core
   command builders take it as a trailing argument
   and never read `QSettings`, and remote runs replace only the argv token after
   `setsid --wait`.
+- Remote runs require passwordless keys or an ssh-agent with pre-accepted host
+  keys; no askpass helper is searched for, interactive passwords and encrypted
+  keys are unsupported, and terminal mode is not implemented — never use
+  `sshpass` (ADR-014).
 - Filter checkboxes are view-only; they never change the plan or rsync command.
   The overview Sync-view toggle is a **view mode**, not a filter.
 - Unchanged files are not decidable: no checkbox, and every write route is

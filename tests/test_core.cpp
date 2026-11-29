@@ -60,7 +60,6 @@ class CoreTest : public QObject {
   void endpointEdgeCases();
   void profileValidationMessages();
   void fetchSpecAndToolPersistence();
-  void obsoleteEncodedSettingsAreRemoved();
   void recentProfilesUseModificationTime();
   // Decisions (ported from qpy-rsync tests/unit/test_changes.py)
   void changeProperties();
@@ -118,7 +117,6 @@ class CoreTest : public QObject {
 
   // Storage (profiles, settings split, locks)
   void profileJsonRoundTrip();
-  void legacyProfileFieldsMigrate();
   void settingsAreSplitByPrefix();
   void pidLocksDetectLiveOwnersAndTakeOverStaleOnes();
   void sshEndpointTextIsParsed();
@@ -127,11 +125,12 @@ class CoreTest : public QObject {
   // Existing smoke checks
   void endpointOperandKeepsSshSyntax();
 
-  // Ported from qpy: diff tool, strict parse, askpass, profiles folder
+  // Ported from qpy: diff tool, strict parse, SSH environment, profiles folder
   void diffToolFollowsGitConfigThenInstalledTools();
   void malformedRecordsAreErrors();
   void recordRulesFollowTheOutputContract();
-  void askpassEnvironmentRefusesWithoutHelperOrSession();
+  void askpassEnvironmentPassesThroughConfiguredHelper();
+  void sshEnvironmentForwardsSessionWithoutAskpass();
   void profilesDirectoryIsCreated();
   void progressGluedToARecordIsStripped();
   void backupDirectoryIsInspectedBeforeSync();
@@ -664,7 +663,7 @@ void CoreTest::profileFingerprintIgnoresIdentity() {
   SyncProfile second = testProfile();
   second.id = QStringLiteral("second");
   QCOMPARE(first.fingerprint(), second.fingerprint());
-  second.transfer.legacyDelete = true;
+  second.transfer.fuzzy = true;
   QVERIFY(first.fingerprint() != second.fingerprint());
 }
 
@@ -1017,21 +1016,6 @@ void CoreTest::profileJsonRoundTrip() {
   QCOMPARE(loaded.fingerprint(), profile.fingerprint());
 }
 
-void CoreTest::legacyProfileFieldsMigrate() {
-  QTemporaryDir dir;
-  const QString payload = QStringLiteral(R"({
-    "name": "legacy",
-    "source": {"kind": "local", "path": "/src/"},
-    "destination": {"kind": "local", "path": "/dst/"},
-    "transfer": {"delete": true, "delete_timing": "after"},
-    "backup": {"mode": "none", "directory": "/backup"}
-  })");
-  const SyncProfile profile = storage::profileFromJson(payload);
-  QCOMPARE(profile.transfer.mode, SyncMode::Mirror);
-  QCOMPARE(profile.transfer.deleteTiming, DeleteTiming::After);
-  QVERIFY(profile.backup.directory.isEmpty());
-}
-
 void CoreTest::settingsAreSplitByPrefix() {
   QTemporaryDir dir;
   qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
@@ -1380,23 +1364,6 @@ void CoreTest::fetchSpecAndToolPersistence() {
   QVERIFY(!settings.allKeys().join(' ').contains(QStringLiteral("b64:")));
 }
 
-void CoreTest::obsoleteEncodedSettingsAreRemoved() {
-  storage::Settings settings;
-  settings.setValue(QStringLiteral("tools/external"),
-                    QStringLiteral("b64:W10="));
-  settings.setValue(QStringLiteral("colours/actions"),
-                    QStringLiteral("b64:e30="));
-  settings.setValue(QStringLiteral("main-window/state"),
-                    QStringLiteral("AAAA/w=="));
-  settings.sync();
-  storage::removeObsoleteEncodedSettings();
-  const QStringList keys = storage::Settings().allKeys();
-  QVERIFY(!keys.contains(QStringLiteral("tools/external")));
-  QVERIFY(!keys.contains(QStringLiteral("colours/actions")));
-  QVERIFY(!keys.contains(QStringLiteral("main-window/state")));
-  QVERIFY(!keys.join(' ').contains(QStringLiteral("b64:")));
-}
-
 void CoreTest::recentProfilesUseModificationTime() {
   const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
   QTemporaryDir dir;
@@ -1559,17 +1526,17 @@ void CoreTest::recordRulesFollowTheOutputContract() {
   QVERIFY(error.isEmpty());
 }
 
-void CoreTest::askpassEnvironmentRefusesWithoutHelperOrSession() {
+void CoreTest::askpassEnvironmentPassesThroughConfiguredHelper() {
   QTemporaryDir dir;
   QVERIFY(dir.isValid());
   const auto helper = [&dir](const QString& name) {
     const QString path = dir.path() + QLatin1Char('/') + name;
-    // An unwritable helper would show up as "not found" in the checks.
     QFile file(path);
     if (file.open(QIODevice::WriteOnly)) {
-      file.write("#!/bin/sh\n");
+      file.write("#!/bin/sh\nexit 0\n");
       file.close();
-      file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+      file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                          QFileDevice::ExeOwner);
     }
     return path;
   };
@@ -1581,51 +1548,86 @@ void CoreTest::askpassEnvironmentRefusesWithoutHelperOrSession() {
     return result;
   };
   const QString explicitHelper = helper(QStringLiteral("my-askpass"));
-  QString error;
-  // An executable SSH_ASKPASS is used; QT_QPA_PLATFORM is never forwarded.
-  auto result = askpassEnvironment(
+  QString error = QStringLiteral("stale error");
+  // A valid SSH_ASKPASS is passed through verbatim; session variables are
+  // forwarded, but QT_QPA_PLATFORM and SSH_ASKPASS_REQUIRE are not.
+  const auto result = askpassEnvironment(
       environment({{QStringLiteral("SSH_ASKPASS"), explicitHelper},
-                   {QStringLiteral("PATH"), QString()},
                    {QStringLiteral("DISPLAY"), QStringLiteral(":0")},
                    {QStringLiteral("XAUTHORITY"), QStringLiteral("/run/user/1000/xauth")},
+                   {QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-0")},
+                   {QStringLiteral("XDG_RUNTIME_DIR"), QStringLiteral("/run/user/1000")},
+                   {QStringLiteral("DBUS_SESSION_BUS_ADDRESS"),
+                    QStringLiteral("unix:path=/run/user/1000/bus")},
+                   {QStringLiteral("DESKTOP_STARTUP_ID"), QStringLiteral("qt-rsync;1")},
                    {QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("xcb")}}),
       &error);
   QVERIFY(error.isEmpty());
   QCOMPARE(result.value(QStringLiteral("SSH_ASKPASS")), explicitHelper);
-  QCOMPARE(result.value(QStringLiteral("SSH_ASKPASS_REQUIRE")), QStringLiteral("force"));
   QCOMPARE(result.value(QStringLiteral("DISPLAY")), QStringLiteral(":0"));
-  QCOMPARE(result.value(QStringLiteral("XAUTHORITY")), QStringLiteral("/run/user/1000/xauth"));
+  QCOMPARE(result.value(QStringLiteral("XAUTHORITY")),
+           QStringLiteral("/run/user/1000/xauth"));
+  QCOMPARE(result.value(QStringLiteral("WAYLAND_DISPLAY")),
+           QStringLiteral("wayland-0"));
+  QCOMPARE(result.value(QStringLiteral("XDG_RUNTIME_DIR")),
+           QStringLiteral("/run/user/1000"));
+  QCOMPARE(result.value(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")),
+           QStringLiteral("unix:path=/run/user/1000/bus"));
+  QCOMPARE(result.value(QStringLiteral("DESKTOP_STARTUP_ID")),
+           QStringLiteral("qt-rsync;1"));
+  QVERIFY(!result.contains(QStringLiteral("SSH_ASKPASS_REQUIRE")));
   QVERIFY(!result.contains(QStringLiteral("QT_QPA_PLATFORM")));
-  // A non-executable SSH_ASKPASS falls back to a helper on PATH (Wayland).
+
+  // An invalid SSH_ASKPASS is ignored without an error and without searching
+  // PATH for a well-known helper (one is present here on purpose).
   helper(QStringLiteral("ksshaskpass"));
+  error = QStringLiteral("stale error");
+  const auto noHelper = askpassEnvironment(
+      environment({{QStringLiteral("SSH_ASKPASS"),
+                    dir.path() + QStringLiteral("/missing")},
+                   {QStringLiteral("PATH"), dir.path()}}),
+      &error);
+  QVERIFY(error.isEmpty());
+  QVERIFY(!noHelper.contains(QStringLiteral("SSH_ASKPASS")));
+}
+
+void CoreTest::sshEnvironmentForwardsSessionWithoutAskpass() {
+  const auto environment = [](const QHash<QString, QString>& values) {
+    QProcessEnvironment result;
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+      result.insert(it.key(), it.value());
+    }
+    return result;
+  };
+  // No helper, no PATH and no display: still no error, just an empty env.
+  QString error = QStringLiteral("stale error");
+  auto result = askpassEnvironment(environment({}), &error);
+  QVERIFY(result.isEmpty());
+  QVERIFY(error.isEmpty());
+
+  // A headless session is forwarded even when no helper exists.
+  error = QStringLiteral("stale error");
   result = askpassEnvironment(
-      environment({{QStringLiteral("SSH_ASKPASS"), dir.path() + QStringLiteral("/none")},
-                   {QStringLiteral("PATH"), dir.path()},
-                   {QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-0")},
+      environment({{QStringLiteral("DISPLAY"), QStringLiteral(":50")},
                    {QStringLiteral("XDG_RUNTIME_DIR"), QStringLiteral("/run/user/1000")}}),
       &error);
   QVERIFY(error.isEmpty());
-  QCOMPARE(result.value(QStringLiteral("SSH_ASKPASS")),
-           dir.path() + QStringLiteral("/ksshaskpass"));
-  QCOMPARE(result.value(QStringLiteral("WAYLAND_DISPLAY")), QStringLiteral("wayland-0"));
-  // No helper at all: say what to install.
-  result = askpassEnvironment(environment({{QStringLiteral("PATH"), QString()},
-                                           {QStringLiteral("DISPLAY"), QStringLiteral(":0")}}),
-                              &error);
-  QVERIFY(result.isEmpty());
-  QVERIFY(error.contains(QStringLiteral("ksshaskpass")));
-  // A helper but no graphical session: refuse before rsync starts.
-  result = askpassEnvironment(
-      environment({{QStringLiteral("SSH_ASKPASS"), explicitHelper},
-                   {QStringLiteral("PATH"), QString()}}),
-      &error);
-  QVERIFY(result.isEmpty());
-  QVERIFY(error.contains(QStringLiteral("WAYLAND_DISPLAY")));
-  // A local profile needs none of this, so its specs carry no error.
+  QCOMPARE(result.size(), 2);
+  QCOMPARE(result.value(QStringLiteral("DISPLAY")), QStringLiteral(":50"));
+  QCOMPARE(result.value(QStringLiteral("XDG_RUNTIME_DIR")),
+           QStringLiteral("/run/user/1000"));
+
+  // Neither local nor remote specs refuse to start an rsync run.
   SyncProfile local;
   local.source = parseEndpoint(QStringLiteral("/a/"));
   local.destination = parseEndpoint(QStringLiteral("/b/"));
   QVERIFY(buildCompareSpec(local).error.isEmpty());
+  SyncProfile remote = local;
+  remote.destination.kind = EndpointKind::Ssh;
+  remote.destination.host = QStringLiteral("example.test");
+  remote.destination.path = QStringLiteral("/dst");
+  QVERIFY(buildCompareSpec(remote).error.isEmpty());
+  QVERIFY(buildSyncSpec(remote).error.isEmpty());
 }
 
 void CoreTest::profilesDirectoryIsCreated() {

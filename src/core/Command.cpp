@@ -3,7 +3,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcessEnvironment>
-#include <QStandardPaths>
 
 namespace qt_rsync::core {
 namespace {
@@ -112,8 +111,8 @@ ProcessSpec processSpec(const SyncProfile& profile, QStringList arguments,
                         const QString& rsyncProgram) {
   ProcessSpec spec;
   spec.environment = processEnvironment(profile, &spec.error);
-  // Validate after the environment check: it clears error on entry, and an
-  // explicitly configured program is the more specific reason to refuse.
+  // The SSH environment never refuses a run; only an explicitly configured
+  // rsync program can set the error.
   const QString program = resolveRsyncProgram(rsyncProgram, &spec.error);
   if (hasRemoteEndpoint(profile)) {
     spec.program = QStringLiteral("setsid");
@@ -143,41 +142,23 @@ QStringList syncArguments(const SyncProfile& profile, const QString& filterFile)
 
 QHash<QString, QString> askpassEnvironment(const QProcessEnvironment& host,
                                            QString* error) {
+  // Key-only authentication (or an ssh-agent) works headlessly: neither a
+  // helper nor a graphical session is required to start an rsync run.
   if (error) error->clear();
-  QString askpass;
+  QHash<QString, QString> environment;
   QString configured = host.value(QStringLiteral("SSH_ASKPASS")).trimmed();
   if (configured.startsWith(QLatin1String("~/"))) {
     configured = QDir::homePath() + configured.mid(1);
   }
   if (!configured.isEmpty()) {
     const QFileInfo info(configured);
-    if (info.isFile() && info.isExecutable()) askpass = info.filePath();
-  }
-  if (askpass.isEmpty()) {
-    const QStringList paths =
-        host.value(QStringLiteral("PATH")).split(QLatin1Char(':'), Qt::SkipEmptyParts);
-    for (const char* candidate : {"ksshaskpass", "ssh-askpass",
-                                  "ssh-askpass-gnome", "gnome-ssh-askpass"}) {
-      if (paths.isEmpty()) break;
-      const QString path =
-          QStandardPaths::findExecutable(QLatin1String(candidate), paths);
-      if (!path.isEmpty()) {
-        askpass = path;
-        break;
-      }
+    // Only a user-provided, executable helper is passed through. We never
+    // search PATH and never set SSH_ASKPASS_REQUIRE=force, which would make
+    // ssh prompt for unrelated keys as well.
+    if (info.isFile() && info.isExecutable()) {
+      environment.insert(QStringLiteral("SSH_ASKPASS"), info.filePath());
     }
   }
-  if (askpass.isEmpty()) {
-    if (error) {
-      *error = QStringLiteral(
-          "No SSH askpass helper was found. On KDE Plasma install ksshaskpass, "
-          "or set SSH_ASKPASS to an executable askpass program.");
-    }
-    return {};
-  }
-  QHash<QString, QString> environment;
-  environment.insert(QStringLiteral("SSH_ASKPASS"), askpass);
-  environment.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("force"));
   for (const char* name : {"DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY",
                            "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
                            "DESKTOP_STARTUP_ID"}) {
@@ -185,18 +166,8 @@ QHash<QString, QString> askpassEnvironment(const QProcessEnvironment& host,
     const QString value = host.value(key).trimmed();
     if (!value.isEmpty()) environment.insert(key, value);
   }
-  if (!environment.contains(QStringLiteral("DISPLAY")) &&
-      !environment.contains(QStringLiteral("WAYLAND_DISPLAY"))) {
-    if (error) {
-      *error = QStringLiteral(
-          "SSH askpass is installed, but no graphical session endpoint was "
-          "found (neither WAYLAND_DISPLAY nor DISPLAY is set). Launch qt-rsync "
-          "from the desktop session or configure SSH key authentication.");
-    }
-    return {};
-  }
-  // QT_QPA_PLATFORM is deliberately not forwarded: the system askpass
-  // helper picks its own platform plugin.
+  // QT_QPA_PLATFORM is deliberately not forwarded: it selects this app's Qt
+  // platform plugin, not ssh's or rsync's.
   return environment;
 }
 

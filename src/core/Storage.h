@@ -26,10 +26,8 @@ class FileLock {
 qint64 readLockPid(const QString& path);
 bool pidAlive(qint64 pid);
 
-// Stable preferences live in config; transient state in state. The split is
-// inherited from qpy-rsync and keyed on the same prefixes.
+// Stable preferences live in config; transient state in state.
 QStringList actionColourKeys();
-void removeObsoleteEncodedSettings();
 QString encodeIntList(const QList<int>& values);
 QList<int> decodeIntList(const QString& text);
 
@@ -55,9 +53,11 @@ class Settings {
 };
 
 QString profileToJson(const SyncProfile& profile);
-SyncProfile profileFromJson(const QString& payload);
+// An optional diagnostic reports an unsupported schema version or a parse
+// failure; it never changes the returned profile.
+SyncProfile profileFromJson(const QString& payload, QString* diagnostic = nullptr);
 void saveProfile(const QString& path, const SyncProfile& profile);
-SyncProfile loadProfile(const QString& path);
+SyncProfile loadProfile(const QString& path, QString* diagnostic = nullptr);
 QStringList listProfiles();
 QString currentProfilePath();
 void setCurrentProfilePath(const QString& path);

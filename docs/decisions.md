@@ -45,7 +45,7 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete: **72 core, 120 UI
+QtTest is the only test suite; the port is complete: **71 core, 121 UI
 (192 test functions, excluding `initTestCase`), plus the `install` CTest
 target**. CTest has exactly these three targets; the large-tree benchmark is
 opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
@@ -78,9 +78,10 @@ created on first use), `$XDG_CONFIG_HOME/qt-rsync/settingsrc`
 prefixes to `logging/ sound/ verification/ decisions/ advanced/ tools/
 colours/ comparison/backup comparison/filter-directories profile/current_path`;
 everything else (`main-window/*`, `comparison/flat-*`) is window state. There
-is deliberately **no** import or migration of qpy settings or profiles, and no
-base64-encoded values: settings and widget state are plain INI scalars, while
-profiles stay JSON.
+is deliberately **no** import or migration of qpy settings or profiles, no
+legacy-key or old-format shims, and no base64-encoded values: settings and
+widget state are plain INI scalars, while profiles stay JSON. Pre-1.x releases
+are unstable, so their settings/profiles are ignored rather than upgraded.
 
 ## ADR-007 — Native experiment lifted, bindings dropped (resolved)
 
@@ -99,11 +100,9 @@ hypothetical alternative engine; it added indirection without changing
 behaviour. Tests use a fake rsync **executable** on `PATH` instead, and the
 opt-in large-tree benchmark (`tests/bench_large.cpp`,
 `-DQT_RSYNC_BUILD_BENCH=ON`) drives the real `MainWindow` against that fake
-rsync rather than a mock backend. Remote runs are guarded without a runner
-layer: the public `core::askpassEnvironment()` sets `ProcessSpec::error` when
-no askpass helper or graphical session is present, and
-`MainWindow::refuseToStart()` refuses to launch — Compare, Inventory, Verify
-and Sync all honour it.
+rsync rather than a mock backend. `MainWindow::refuseToStart()` still refuses a
+spec with an error, but only an invalid rsync program sets one (see ADR-014);
+remote runs need no guard, askpass search or runner layer.
 
 ## ADR-009 — Verify lives in the review dialog
 
@@ -165,10 +164,41 @@ switchable.
 **Decision.** Both QtTest suites redirect `XDG_CONFIG_HOME`, `XDG_STATE_HOME`
 and `XDG_CACHE_HOME` into a `QTemporaryDir` and prepend a fake rsync to `PATH`;
 the large-tree benchmark requires `-DQT_RSYNC_BUILD_BENCH=ON` and stays out of
-CTest. Offscreen tests need no X server; real Askpass prompts need `DISPLAY`
-(or `WAYLAND_DISPLAY`).
+CTest. Offscreen tests need no X server; remote runs are tested with fake rsync
+and need neither a helper nor a display (ADR-014).
 
 **Why.** Earlier UI cases read and wrote the user's live profile, lock and
 log, so results depended on local settings and could corrupt them. Sandboxing
 makes the suite deterministic and safe. The benchmark allocates hundreds of
 thousands of rows, so it must never run as part of a normal `ctest`.
+
+## ADR-014 — SSH authentication model (current and future)
+
+**Current model.** Remote endpoints are plain `rsync -e ssh` runs. The user
+must have a **passwordless key or a running ssh-agent**, must have pre-accepted
+the host key, and the host must run sshd with a usable remote rsync. Encrypted
+keys and interactive password prompts are **not supported**; a terminal-
+interactive mode is **not implemented**. Direct evidence: with a passwordless
+key, `SSH_AUTH_SOCK` unset and no askpass helper on `PATH`, plain
+`rsync --dry-run -e 'env DISPLAY=:50 ssh' local/ localhost:/dst/` succeeds.
+`core::askpassEnvironment()` therefore only passes through a valid
+user-supplied `SSH_ASKPASS` and forwards non-empty session variables; it never
+searches for a helper, never sets `SSH_ASKPASS_REQUIRE=force` (that would force
+prompts for unrelated keys), never forwards `QT_QPA_PLATFORM`, and never sets
+an error. `ProcessSpec::error` is reserved for rsync-program validation.
+
+**Future options (not implemented).**
+
+1. **In-app askpass mode.** Re-exec the same binary with a hidden flag or an
+   internal environment marker so it acts as the askpass helper, rather than
+   depending on an external graphical helper. The marker must not leak into
+   unrelated ssh invocations.
+2. **Terminal-interactive mode.** Launch a local PTY through a terminal
+   emulator (`xterm -e helper`) whose helper `dup2`s stdout/stderr into the
+   rsync spool files and writes the process exit code to a small status file
+   that Qt polls, so progress and completion remain observable. `setsid` must
+   be omitted for this mode or the terminal loses control of the PTY; `ssh -tt`
+   is wrong because it allocates a *remote* TTY and corrupts rsync's protocol.
+   **Never** use `sshpass`: it exposes passwords in argv and is not supported.
+
+Neither future mode changes the current passwordless-key-only behaviour.

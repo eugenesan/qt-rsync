@@ -4,8 +4,7 @@
 
 namespace qt_rsync::core::paths {
 
-// XDG layout retained from qpy-rsync so settings, profiles and logs can be
-// migrated or inspected with the same tools.
+// XDG layout for qt-rsync settings, profiles and logs.
 QString configHome();
 QString stateHome();
 QString cacheHome();

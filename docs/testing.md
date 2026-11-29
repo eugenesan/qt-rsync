@@ -15,7 +15,7 @@ ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 wins over `QT_RSYNC_BUILD_DIR` (default `/tmp/opencode/qt-rsync-build`), and
 every remaining argument is forwarded to CMake. Qt tests use `Qt6::Test`;
 `test.sh` exports `QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets:
-`core` (72 cases), `ui` (120 cases) and `install` (packaging staging check) —
+`core` (71 cases), `ui` (121 cases) and `install` (packaging staging check) —
 192 test functions in total, excluding each suite's `initTestCase`. The
 large-tree benchmark is opt-in and **not** registered with CTest.
 
@@ -65,23 +65,29 @@ by `rsyncProgramOverrideAppliesToLocalAndRemoteSpecs` (a path with a space stays
 one argv item; the `-e` shell string is untouched) and
 `invalidAbsoluteRsyncProgramIsRefused` (missing, non-executable and `~/` paths),
 plus the UI case `rsyncProgramSettingAndCliSelectTheLocalRsync` (setting, CLI
-precedence, hover preview and a real fake-rsync compare). Specs and edge-case
-research are kept in the qpy-rsync repository, not duplicated here.
+precedence, hover preview and a real fake-rsync compare). Legacy profiles are
+diagnostic-only: `legacyProfileSchemaIsJournaledWithoutMigration` checks that a
+non-current `schema_version` and unparseable JSON each journal one line while
+current fields load unchanged and the file is not rewritten. Specs and
+edge-case research are kept in the qpy-rsync repository, not duplicated here.
 
 ## Deliberate differences / N/A
 
 - The qpy headless CLI has no equivalent: qt-rsync is one GUI process with
   startup options only (ADR-005). JSON compare output and rsync exit-code
   propagation are therefore N/A.
-- qpy's process-runner contract, SSH askpass plumbing and Qt environment cases
-  are N/A: Qt uses `QProcess` directly. The askpass/headless *guard* is covered
-  by `askpassEnvironmentRefusesWithoutHelperOrSession`; there is no separate
+- qpy's process-runner contract and askpass discovery are N/A: Qt uses
+  `QProcess` directly and never searches for a helper or refuses a remote run
+  for a missing display (ADR-014). `askpassEnvironmentPassesThroughConfiguredHelper`
+  and `sshEnvironmentForwardsSessionWithoutAskpass` cover pass-through, session
+  forwarding and an empty environment without an error; there is no separate
   runner layer to test.
 - Narrow saved-header restoration and pixel-exact profile-editor screenshots
   are covered by widget round-trips, not pixel references.
 - Byte-size columns 9/10 are hidden by default in the Qt port (unlike qpy).
 - Settings and widget state are plain INI values; profiles are JSON. There is
-  no qpy settings/profile import and no base64 encoding anywhere.
+  no qpy settings/profile import or migration, no legacy-key handling, and no
+  base64 encoding anywhere. Pre-1.x configurations are not migrated.
 - qpy has neither the overview Visual/Sync modes nor in-dialog Verify: those
   are Qt-only, so there is no qpy case to port for them.
 
@@ -128,3 +134,43 @@ Use a Release build; compare numbers on the same machine only.
 A remote compare is a dry run and safe on real trees. **Synchronize is
 write-capable**: only use it on disposable trees. For real-tree smoke scenarios
 see `qpy-rsync/tools/SYNC-SMOKE-TESTS.md`.
+
+## Testing SSH authentication without agent/askpass
+
+Manual regression for the removed askpass guard (ADR-014): a key-only Compare
+must still start and finish. Prerequisites: a passwordless key installed on
+the server, a pre-accepted host key, a reachable sshd and a remote rsync.
+Encrypted keys, interactive passwords and terminal-interactive mode are
+unsupported.
+
+1. Launch without an agent or askpass variables:
+
+   ```sh
+   env -u SSH_AUTH_SOCK -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE ... \
+     ./build/bin/qt-rsync --dir-pair /local/path localhost:/remote/path --compare
+   ```
+
+2. Simulate **no askpass helper on PATH** by building a directory with only
+   symlinks to the programs the app needs (`rsync`, `setsid`, `ssh`, `sh`,
+   `env`, etc.) and deliberately no `ksshaskpass`/`ssh-askpass`, then launch
+   with that PATH:
+
+   ```sh
+   mkdir -p /tmp/noaskpass-bin
+   for tool in rsync setsid ssh sh env; do
+     ln -sf "$(command -v "$tool")" "/tmp/noaskpass-bin/$tool"
+   done
+   env -u SSH_AUTH_SOCK -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE \
+     PATH=/tmp/noaskpass-bin ./build/bin/qt-rsync \
+     --dir-pair /local/path localhost:/remote/path --compare
+   ```
+
+   The Compare should complete; it must not refuse to start for a missing
+   helper or display.
+
+3. Verify the same conditions from the CLI first:
+
+   ```sh
+   env -u SSH_AUTH_SOCK -u SSH_ASKPASS PATH=<noaskpass-bin> \
+     rsync --dry-run --itemize-changes -e ssh /local/ localhost:/remote/
+   ```

@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <functional>
 
-#include "core/Paths.h"
 #include "core/Storage.h"
 
 namespace qt_rsync::ui {
@@ -154,8 +153,7 @@ void SettingsDialog::showSection(const QString& section) {
   if (index < tabs_->count()) tabs_->setCurrentIndex(index);
 }
 
-SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
-    : QDialog(parent) {
+SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   setWindowTitle(QStringLiteral("Settings"));
   resize(720, 600);
   core::storage::Settings settings;
@@ -254,12 +252,9 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
       settings.value(QStringLiteral("logging/enabled"), true).toBool());
   loggingForm->addRow(QString(), sessionLogging_);
   logFile_ = new QLineEdit(logging);
+  // Empty means "follow the current profile's session log".
   logFile_->setText(
-      settings.value(QStringLiteral("logging/file"),
-                     defaultLogPath.isEmpty()
-                         ? core::paths::appLogPath(QStringLiteral("default"))
-                         : defaultLogPath)
-          .toString());
+      settings.value(QStringLiteral("logging/file"), QString()).toString());
   loggingForm->addRow(QStringLiteral("Log file"), logFile_);
   logBrowse_ = new QPushButton(QStringLiteral("Browse..."), logging);
   loggingForm->addRow(QString(), logBrowse_);

@@ -85,7 +85,8 @@ class MainWindow : public QMainWindow {
                              const QString& format);
   QString takeListingText(QProcess* process);
   void syncProfileControls();
-  void applyLoadedProfile(const core::SyncProfile& profile);
+  void applyLoadedProfile(const core::SyncProfile& profile,
+                          const QString& diagnostic = QString());
   bool openTemporaryProfileCopy(const QString& original, QString name);
   void editProfileSection(const QString& section);
   // Plays the completion sound unless the comparison just played its own.

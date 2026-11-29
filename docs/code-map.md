@@ -12,7 +12,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | Change tooltip behaviour or app identity | `src/app/Application.cpp` (`installTooltipStyle`, `run`) |
 | Change what one itemized rsync line means | `src/core/Parser.cpp` (`parseRecord`, `parseOutput`, `parseInventory`) |
 | Change compare/verify/sync/fetch command line | `src/core/Command.cpp` (`buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildFetchSpec`; trailing `rsyncProgram` argument) |
-| Change SSH, askpass or `setsid` handling | `src/core/Command.h/.cpp` (`askpassEnvironment` is public; `processEnvironment`, `processSpec`, `remoteShellArgument`) |
+| Change SSH environment or `setsid` handling | `src/core/Command.h/.cpp` (`askpassEnvironment` passes through a valid `SSH_ASKPASS` and session variables; `processEnvironment`, `processSpec`, `remoteShellArgument`) |
 | Change filter rule parsing or generated rules | `src/core/Filter.cpp` (`parseAdvancedRule`, `filterArguments`, `phrasesFor`, `patternMatches`) |
 | Change endpoint syntax, sync mode or validation messages | `src/core/Profile.h/.cpp` (`parseEndpoint`, `validateProfile`, `SyncProfile::fingerprint`, `BackupDirectoryStatus`, `inspectBackupDirectory`) |
 | Change decision semantics / reconcile | `src/core/Decision.h/.cpp` (`Decisions::reconcile`, `effective`, `set`, `resetSubtree`, `selectable`, `isSelectable`, conflict API) |
@@ -52,9 +52,8 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 - `main()` is a five-line trampoline into `app::run`.
 - `app::run(argc, argv)` — creates `QApplication`, sets org/app name and version
   (`QT_RSYNC_VERSION` + embedded source revision), installs the window icon, parses
-  startup options, removes obsolete encoded settings, shows `MainWindow`, enters
-  `exec()`. It deliberately does not force the Fusion style (comment in
-  `Application.cpp`).
+  startup options, shows `MainWindow`, and enters `exec()`. It deliberately does
+  not force the Fusion style (comment in `Application.cpp`).
 - `app::installTooltipStyle()` — `QProxyStyle` forcing a 250 ms tooltip wake-up
   and 0 ms fall-asleep grace.
 - `struct StartupOptions` / `StartupOptions::parse()` — splits Qt platform/style
@@ -72,11 +71,11 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | `Change.h/.cpp` | `enum class Action/Kind`, `struct Change` (path, action, kind, itemized code, sizes, times, link target, reason), `isDeletion()`, `isDestinationOnly()`. Data-only; `.cpp` is intentionally empty. |
 | `Decision.h/.cpp` | `enum class Decision {Inherit, Include, Exclude, Delete}`, `DecisionSummary`, `class Decisions` — the single source of truth (ADR-002). `reconcile`, `effective`, `effectivePath`, `excludedPaths`, `summary`, `explicitDecision`, `inherited`, `defaultFor`, `selectable`/`isSelectable`, `conflicted`/`resolveConflict`, `KeyIndex` lookup, snapshots. Perf-motivated algorithms (`KeyIndex`, ancestor index in `reconcile`) have comments; do not remove them. |
 | `Parser.h/.cpp` | `parseRecord` (`|qpy-rsync|` itemized line, with optional `error` out-param), `parseInventory`, `parseOutput` (view-based, interns codes/times), `ParseResult::error`/`errorLine` (strict contract: "line N: reason"), `parseListingLine` (`--list-only` line tokenizer), `parseSyncProgress`, `looksLikeItemizedRecord` (cheap live-count check, including a `QByteArrayView` overload for raw bytes), `isRsyncSummaryLine`. |
-| `Command.h/.cpp` | `ProcessSpec::argv()`, `buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildInventorySpec`, `buildFetchSpec`, `buildSyncArgv`, `explainRsyncExit`; helpers `outFormat`, `commonArguments`, `processEnvironment` (SSH_ASKPASS, display forwarding), public `askpassEnvironment` (sets `ProcessSpec::error` when no helper or graphical session is available), `remoteShellArgument`, `syncArguments`, `resolveRsyncProgram` (expands `~/`, validates explicit paths, sets `ProcessSpec::error`). Every builder takes a trailing `rsyncProgram` (default `rsync`); core never reads `QSettings`. Remote rsync runs under `setsid --wait` with the program as the single argv token after it (ADR-008). |
+| `Command.h/.cpp` | `ProcessSpec::argv()`, `buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildInventorySpec`, `buildFetchSpec`, `buildSyncArgv`, `explainRsyncExit`; helpers `outFormat`, `commonArguments`, `processEnvironment` (remote-only session environment), public `askpassEnvironment` (passes through a valid user-supplied `SSH_ASKPASS` and non-empty session variables; no helper search, no `SSH_ASKPASS_REQUIRE`, no forwarding of `QT_QPA_PLATFORM`, never sets an error), `remoteShellArgument`, `syncArguments`, `resolveRsyncProgram` (expands `~/`, validates explicit paths, sets `ProcessSpec::error`). Every builder takes a trailing `rsyncProgram` (default `rsync`); core never reads `QSettings`. Remote rsync runs under `setsid --wait` with the program as the single argv token after it (ADR-008/014). |
 | `Filter.h/.cpp` | `FilterRule`, `FilterPhrase`, `parseAdvancedRule`, `validateRule`, `filterTextToRules`, `filterArguments`, `filterFileLines`, `phrasesFor`/`deletePhrasesFor`, `patternMatches` (`segment-wise glob incl. `**`), `cleanQtNoise`. |
 | `Profile.h/.cpp` | `Endpoint`, `SyncProfile` (`fingerprint` excludes identity fields), `normalizePosixPath`, `destinationBackupDirectory`, `backupProtectionArguments`, `parseEndpoint`, `validateProfile` (returns coded messages the UI matches on, e.g. `endpoints.two_remote`). |
 | `Plan.h/.cpp` | `buildExecutionPlan`, `PlanItem`, `buildPlanSummary` (compare builds only the summary), `planVerificationLists`, `comparePlanToChanges`, `checkPlanFreshness`, `decisionFilterLines`/`decisionFilterText`, `planItemsFingerprint` (table-driven CRC-32, incremental hashing). |
-| `Storage.h/.cpp` | `FileLock` (PID file, stale takeover), `Settings` (two INI backends via `isConfigKey()` prefixes — config: `logging/ sound/ verification/ decisions/ advanced/ tools/ colours/ comparison/backup comparison/filter-directories profile/current_path`, state: `main-window/*`, `comparison/flat-*` etc.; `statePath()`), `profileToJson/profileFromJson` (JSON profiles, legacy migrations), `saveProfile/loadProfile/listProfiles` (newest mtime first, max 10), `removeObsoleteEncodedSettings`, `encodeIntList/decodeIntList` (geometry/splitters). **No b64, no qpy import.** |
+| `Storage.h/.cpp` | `FileLock` (PID file, stale takeover), `Settings` (two INI backends via `isConfigKey()` prefixes — config: `logging/ sound/ verification/ decisions/ advanced/ tools/ colours/ comparison/backup comparison/filter-directories profile/current_path`, state: `main-window/*`, `comparison/flat-*` etc.; `statePath()`), `profileToJson/profileFromJson` (current JSON profile format only; optional out-param reports a non-current `schema_version` or a parse failure without converting anything), `saveProfile/loadProfile/listProfiles` (newest mtime first, max 10), `encodeIntList/decodeIntList` (geometry/splitters). **No b64, no qpy import, no legacy/migration shims.** |
 | `ExternalTools.h/.cpp` | `loadExternalTools/saveExternalTools` (`tools/external/count`, `tools/external/N/...`), `placeholderValues`, `expandPlaceholders`, `unknownPlaceholders`, `buildToolCommand` (quote-aware), `resolveDiffTool` (Git config then installed tools), `itemContext`. |
 | `Paths.h/.cpp` | XDG helpers: `stateHome` (`$XDG_STATE_HOME`, default `~/.local/state`), `configSettingsPath` (`$XDG_CONFIG_HOME/qt-rsync/settingsrc`), `statePath`/`settingsPath` (`$XDG_STATE_HOME/qt-rsyncstaterc`), `profilesDirectory`, `cacheHome`/`logDirectory`. |
 | `Perf.h` | `ScopedPerf` RAII probe, `perfFlag`, opt-in via Settings → Advanced → "Include diagnostics in the session log" (`logging/timing`) or `--debug` for one launch. Phases named `ui.setChanges.*`, `ui.decision.*`, `addDirs.*`, `overview.build.*`, `compare.*`. |
@@ -140,9 +139,12 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   times. `startInventory`/`completeUnchangedItems` handle unchanged items;
   `refreshStaleness` and `updateStateIcons` keep the verified/stale state and
   toolbar marks (Preserve/Inventory green check + blue badge) in sync.
-  A spec with `ProcessSpec::error` (remote without askpass helper or graphical
-  session — see `core::askpassEnvironment`) is refused by `refuseToStart`;
-  Compare and Inventory first check `missingLocalDirectories`. Verify is owned
+  `applyLoadedProfile` journals at most one load diagnostic for an unsupported
+  schema version or unparseable JSON; loaded values are never converted or
+  re-saved.
+  A spec with `ProcessSpec::error` (an invalid rsync program) is refused by
+  `refuseToStart`; remote runs need no helper (ADR-014). Compare and Inventory
+  first check `missingLocalDirectories`. Verify is owned
   by the review dialog: `verifyPlan` builds the spec, `finishVerification`
   consumes `planVerificationLists`/`comparePlanToChanges`, and
   `writeMismatchReports` writes the side-by-side report and sorted lists.
@@ -216,7 +218,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  72 core and 120 UI cases (192) plus the `install` CTest target.
+  71 core and 121 UI cases (192) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.

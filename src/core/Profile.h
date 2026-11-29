@@ -31,7 +31,6 @@ struct PreservationOptions {
 
 struct TransferOptions {
   SyncMode mode = SyncMode::Update;
-  bool legacyDelete = false;
   DeleteTiming deleteTiming = DeleteTiming::During;
   bool fuzzy = false;
   bool copyLinks = false;

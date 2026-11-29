@@ -40,9 +40,7 @@ QString modeName(SyncMode mode) {
 
 SyncMode modeFrom(const QString& value) {
   if (value == QLatin1String("mirror")) return SyncMode::Mirror;
-  if (value == QLatin1String("new-only") || value == QLatin1String("new_only")) {
-    return SyncMode::NewOnly;
-  }
+  if (value == QLatin1String("new-only")) return SyncMode::NewOnly;
   return SyncMode::Update;
 }
 
@@ -153,20 +151,6 @@ void FileLock::release() {
   owned_ = false;
 }
 
-void removeObsoleteEncodedSettings() {
-  Settings settings;
-  for (const QString& key : {QStringLiteral("tools/external"),
-                             QStringLiteral("colours/actions"),
-                             QStringLiteral("main-window/state"),
-                             QStringLiteral("comparison/flat-splitter"),
-                             QStringLiteral("comparison/flat-source-header"),
-                             QStringLiteral("comparison/flat-destination-header"),
-                             QStringLiteral("command-preview/splitter")}) {
-    settings.remove(key);
-  }
-  settings.sync();
-}
-
 QStringList actionColourKeys() {
   return {QStringLiteral("create"), QStringLiteral("update_content"),
           QStringLiteral("update_metadata"), QStringLiteral("delete"),
@@ -271,7 +255,6 @@ QString profileToJson(const SyncProfile& profile) {
   transfer.insert(QStringLiteral("sync_mode"), modeName(profile.transfer.mode));
   transfer.insert(QStringLiteral("delete_timing"),
                   timingName(profile.transfer.deleteTiming));
-  transfer.insert(QStringLiteral("delete"), false);
   transfer.insert(QStringLiteral("fuzzy"), profile.transfer.fuzzy);
   transfer.insert(QStringLiteral("copy_links"), profile.transfer.copyLinks);
   transfer.insert(QStringLiteral("whole_file"), profile.transfer.wholeFile);
@@ -302,20 +285,33 @@ QString profileToJson(const SyncProfile& profile) {
   return QString::fromUtf8(document.toJson(QJsonDocument::Indented));
 }
 
-SyncProfile profileFromJson(const QString& payload) {
+SyncProfile profileFromJson(const QString& payload, QString* diagnostic) {
+  if (diagnostic != nullptr) diagnostic->clear();
   QJsonParseError error;
   const QJsonDocument document =
       QJsonDocument::fromJson(payload.toUtf8(), &error);
   SyncProfile profile;
   if (error.error != QJsonParseError::NoError || !document.isObject()) {
+    if (diagnostic != nullptr) {
+      *diagnostic = QStringLiteral(
+          "Could not parse the profile; using current defaults. "
+          "Use Save As to write a valid profile.");
+    }
     return profile;
   }
   const QJsonObject root = document.object();
   profile.name = root.value(QStringLiteral("name")).toString();
   profile.description = root.value(QStringLiteral("description")).toString();
   profile.id = root.value(QStringLiteral("profile_id")).toString();
-  // Profiles written before schema_version was stored are treated as v3.
+  // Current profile format: schema version 3.
   profile.schemaVersion = root.value(QStringLiteral("schema_version")).toInt(3);
+  if (diagnostic != nullptr && profile.schemaVersion != 3) {
+    *diagnostic = QStringLiteral(
+                      "Profile uses schema version %1; unsupported fields "
+                      "were ignored. Use Save or Save As to write the current "
+                      "format.")
+                      .arg(profile.schemaVersion);
+  }
   profile.conflict = conflictFrom(
       root.value(QStringLiteral("conflict_policy")).toString());
   profile.source = endpointFrom(root.value(QStringLiteral("source")).toObject());
@@ -333,12 +329,9 @@ SyncProfile profileFromJson(const QString& payload) {
   profile.preservation.numericIds =
       preservation.value(QStringLiteral("numeric_ids")).toBool();
 
-  // Legacy: a boolean delete flag predates sync_mode; map it to Mirror.
   const QJsonObject transfer = root.value(QStringLiteral("transfer")).toObject();
-  const bool legacyDelete = transfer.value(QStringLiteral("delete")).toBool();
-  profile.transfer.mode = legacyDelete
-                              ? SyncMode::Mirror
-                              : modeFrom(transfer.value(QStringLiteral("sync_mode")).toString());
+  profile.transfer.mode =
+      modeFrom(transfer.value(QStringLiteral("sync_mode")).toString());
   profile.transfer.deleteTiming =
       timingFrom(transfer.value(QStringLiteral("delete_timing")).toString());
   profile.transfer.fuzzy = transfer.value(QStringLiteral("fuzzy")).toBool();
@@ -358,12 +351,6 @@ SyncProfile profileFromJson(const QString& payload) {
 
   const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
   profile.backup.directory = backup.value(QStringLiteral("directory")).toString();
-
-  // Legacy: "none" backup mode is stored as an empty directory.
-  if (backup.contains(QStringLiteral("mode")) &&
-      backup.value(QStringLiteral("mode")).toString() == QLatin1String("none")) {
-    profile.backup.directory.clear();
-  }
   profile.backup.protectNested =
       backup.value(QStringLiteral("protect_nested")).toBool(true);
 
@@ -386,18 +373,26 @@ void saveProfile(const QString& path, const SyncProfile& profile) {
   file.commit();
 }
 
-SyncProfile loadProfile(const QString& path) {
+SyncProfile loadProfile(const QString& path, QString* diagnostic) {
+  if (diagnostic != nullptr) diagnostic->clear();
   QFile file(path);
-  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
-  return profileFromJson(QString::fromUtf8(file.readAll()));
+  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (diagnostic != nullptr) {
+      *diagnostic = QStringLiteral(
+          "Could not parse the profile; using current defaults. "
+          "Use Save As to write a valid profile.");
+    }
+    return {};
+  }
+  return profileFromJson(QString::fromUtf8(file.readAll()), diagnostic);
 }
 
 QStringList listProfiles() {
   QDir directory(paths::profilesDirectory());
   QFileInfoList files = directory.entryInfoList({QStringLiteral("*.json")},
                                                 QDir::Files);
-  // The profile menu is a "recent profiles" list: newest first, by name for
-  // ties. The old b64 recent-profile keys are gone, so mtime is the source.
+  // The profile menu is a "recent profiles" list: newest first by mtime, by
+  // name for ties.
   std::sort(files.begin(), files.end(), [](const QFileInfo& left,
                                            const QFileInfo& right) {
     if (left.lastModified() != right.lastModified()) {

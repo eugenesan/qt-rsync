@@ -689,9 +689,7 @@ MainWindow::MainWindow(QWidget* parent)
   const auto openLocation = [this](bool logging) {
     if (logging) {
       if (d_->logPath.isEmpty()) {
-        SettingsDialog dialog(
-            this, core::paths::appLogPath(
-                      QFileInfo(d_->profilePath).completeBaseName()));
+        SettingsDialog dialog(this);
         dialog.showSection(QStringLiteral("logging"));
         if (dialog.exec() == QDialog::Accepted) updateOpenButtonStates();
         return;
@@ -726,9 +724,7 @@ MainWindow::MainWindow(QWidget* parent)
   };
   const auto configureLocation = [this](bool logging) {
     if (logging) {
-      SettingsDialog dialog(
-          this, core::paths::appLogPath(
-                    QFileInfo(d_->profilePath).completeBaseName()));
+      SettingsDialog dialog(this);
       dialog.showSection(QStringLiteral("logging"));
       if (dialog.exec() == QDialog::Accepted) {
         core::storage::Settings settings;
@@ -856,9 +852,7 @@ MainWindow::MainWindow(QWidget* parent)
   addTool(d_->settingsButton, QStringLiteral("Settings"),
           QStringLiteral("settings"), QStringLiteral("Settings\n\nShortcut: Ctrl+,"));
   connect(d_->settingsButton, &QAbstractButton::clicked, this, [this]() {
-    SettingsDialog dialog(
-          this, core::paths::appLogPath(
-                    QFileInfo(d_->profilePath).completeBaseName()));
+    SettingsDialog dialog(this);
     if (dialog.exec() == QDialog::Accepted) {
       core::storage::Settings settings;
       d_->soundEnabled =
@@ -1938,8 +1932,7 @@ void MainWindow::setProgressStatus(const QString& text) {
 }
 
 bool MainWindow::refuseToStart(const core::ProcessSpec& spec) {
-  // A remote run without an askpass helper or a graphical session would
-  // leave ssh with no way to ask for a password; say why instead.
+  // Only an invalid rsync program sets an error; remote runs need no helper.
   if (spec.error.isEmpty()) return false;
   setStatus(QStringLiteral("Cannot start rsync: %1").arg(spec.error));
   return true;
@@ -3542,14 +3535,9 @@ void MainWindow::openSessionLog(const QString& name) {
   core::storage::Settings settings;
   const QString configured =
       settings.value(QStringLiteral("logging/file")).toString().trimmed();
-  // Older settings stored the Settings dialog's "default" placeholder as a
-  // real path; that made every profile write to app-default.log. Ignore it
-  // so the log follows the loaded profile again.
-  const bool legacyDefault =
-      QFileInfo(configured).fileName() == QLatin1String("app-default.log");
-  d_->logPath = configured.isEmpty() || legacyDefault
-                    ? core::paths::appLogPath(name)
-                    : configured;
+  // An empty override means the log follows the loaded profile.
+  d_->logPath =
+      configured.isEmpty() ? core::paths::appLogPath(name) : configured;
   refreshDiagnosticsSettings();
   if (!settings.value(QStringLiteral("logging/enabled"), true).toBool()) {
     return;
@@ -3608,9 +3596,12 @@ void MainWindow::setProfilePath(const QString& path) {
   updateStateIcons();
 }
 
-void MainWindow::applyLoadedProfile(const core::SyncProfile& profile) {
+void MainWindow::applyLoadedProfile(const core::SyncProfile& profile,
+                                    const QString& diagnostic) {
   // One place shows a loaded profile, like qpy's _apply_profile: locations,
-  // toolbar controls and the unmodified-profile baseline.
+  // toolbar controls and the unmodified-profile baseline. A load diagnostic
+  // is journaled once; the profile itself is neither converted nor re-saved.
+  if (!diagnostic.isEmpty()) appendJournalLine(diagnostic);
   d_->profile = profile;
   d_->suppressLocationStale = true;
   d_->source->setText(d_->profile.source.rsyncOperand());
@@ -3629,14 +3620,15 @@ void MainWindow::applyLoadedProfile(const core::SyncProfile& profile) {
 }
 
 void MainWindow::loadProfileFile(const QString& path) {
-  applyLoadedProfile(core::storage::loadProfile(path));
+  QString diagnostic;
+  const core::SyncProfile profile = core::storage::loadProfile(path, &diagnostic);
+  applyLoadedProfile(profile, diagnostic);
   setProfilePath(path);
   setStatus(QStringLiteral("Profile loaded: %1").arg(QFileInfo(path).fileName()));
 }
 
 bool MainWindow::openTemporaryProfileCopy(const QString& original, QString name) {
-  // Used by both locked-profile prompts (startup and Load...). The Load...
-  // copy used to keep the previous profile's locations, toolbar and log.
+  // Used by both locked-profile prompts (startup and Load...).
   if (name.isEmpty()) name = QFileInfo(original).completeBaseName() + QStringLiteral("~tmp");
   if (!name.endsWith(QLatin1String(".json"))) name += QLatin1String(".json");
   const QString path = core::paths::profilesDirectory() + '/' + name;
@@ -3645,11 +3637,13 @@ bool MainWindow::openTemporaryProfileCopy(const QString& original, QString name)
     setStatus(QStringLiteral("Temporary profile name is locked."));
     return false;
   }
-  const core::SyncProfile profile = core::storage::loadProfile(original);
+  QString diagnostic;
+  const core::SyncProfile profile =
+      core::storage::loadProfile(original, &diagnostic);
   core::storage::saveProfile(path, profile);
   d_->profileLock = std::move(tempLock);
   d_->tempProfile = true;
-  applyLoadedProfile(profile);
+  applyLoadedProfile(profile, diagnostic);
   d_->profilePath = path;
   d_->profileButton->setText(QFileInfo(path).completeBaseName() +
                              QStringLiteral(" (temporary)"));

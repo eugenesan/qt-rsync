@@ -14,8 +14,7 @@ namespace qt_rsync::ui {
 class SettingsDialog : public QDialog {
   Q_OBJECT
  public:
-  explicit SettingsDialog(QWidget* parent = nullptr,
-                          const QString& defaultLogPath = QString());
+  explicit SettingsDialog(QWidget* parent = nullptr);
   // Selects the tab of a settings section: "general", "logging", "tools" or
   // "advanced"; anything else selects the first tab.
   void showSection(const QString& section);

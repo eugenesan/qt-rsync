@@ -7,6 +7,27 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- All settings/profile legacy and migration support is removed. Startup no
+  longer deletes live `tools/external` or `colours/actions` sub-keys; profile
+  parsing no longer maps `delete`, `backup.mode` or `new_only`, and
+  `examples/profile.json` now uses the current v3 schema. Pre-1.x releases are
+  unstable: legacy keys and formats are ignored, and no compatibility shims
+  are provided. The session log path is empty by default, meaning "follow the
+  current profile".
+- Loading a profile with a non-current `schema_version`, or with unparseable
+  JSON, now journals one line when the profile is applied: "Profile uses schema
+  version N; unsupported fields were ignored. Use Save or Save As to write the
+  current format." or "Could not parse the profile; using current defaults. Use
+  Save As to write a valid profile." Nothing is converted, auto-saved or
+  changed in the loaded values.
+- Remote runs are no longer refused when no askpass helper or graphical
+  session is present: a passwordless key (or ssh-agent) works headlessly. A
+  valid user-provided `SSH_ASKPASS` is passed through, non-empty session
+  variables are forwarded, but no helper is searched for and
+  `SSH_ASKPASS_REQUIRE=force` is never set. `ProcessSpec::error` is now used
+  only for an invalid rsync program; `MainWindow::refuseToStart()` stays for
+  that case. See ADR-014. Interactive passwords and encrypted keys remain
+  unsupported; terminal-interactive mode is not implemented.
 - Diagnostics now have one knob: Settings → Advanced → "Include diagnostics
   in the session log" (`logging/timing`, off by default) records phase
   timings, rsync/SSH commands, process state, exit codes and stdout/stderr
@@ -14,7 +35,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   diagnostics" checkbox is gone and `logging/debug` is no longer read or
   written; an old value in a settings file is ignored. The new `--debug`
   startup option enables the same diagnostics for one launch without
-  changing the setting. Test counts are now 72 core and 120 UI cases (192);
+  changing the setting. Test counts are now 71 core and 121 UI cases (192);
   `debugFlagEnablesDiagnosticsForLaunch` covers the CLI override.
 - `build.sh` and `test.sh` accept `--build-dir PATH` (`--build-dir=PATH` or a
   bare first path also works). The argument overrides `QT_RSYNC_BUILD_DIR`;

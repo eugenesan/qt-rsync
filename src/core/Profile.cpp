@@ -50,7 +50,7 @@ QString Endpoint::rsyncOperand() const {
 }
 
 bool TransferOptions::mirrorEnabled() const {
-  return mode == SyncMode::Mirror || legacyDelete;
+  return mode == SyncMode::Mirror;
 }
 
 Endpoint parseEndpoint(const QString& text) {
@@ -219,7 +219,6 @@ QString SyncProfile::fingerprint() const {
   parts << source.rsyncOperand() << destination.rsyncOperand();
   parts << QString::number(static_cast<int>(transfer.mode));
   parts << QString::number(static_cast<int>(transfer.deleteTiming));
-  parts << QString::number(transfer.legacyDelete ? 1 : 0);
   parts << QString::number(transfer.fuzzy ? 1 : 0);
   parts << QString::number(transfer.copyLinks ? 1 : 0);
   parts << QString::number(transfer.wholeFile ? 1 : 0);

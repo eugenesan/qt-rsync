@@ -13,20 +13,19 @@ struct ProcessSpec {
   QString program;
   QStringList arguments;
   QHash<QString, QString> environment;
-  // Set when the process must not start: a remote endpoint without an SSH
-  // askpass helper or without a graphical session for it. Starting anyway
-  // leaves ssh with no way to ask for a password.
+  // Set only when the configured rsync program is invalid; the SSH
+  // environment never refuses a run.
   QString error;
 
   [[nodiscard]] QStringList argv() const;
 };
 
-// The environment a graphical SSH askpass helper needs, taken from `host`:
-// an executable SSH_ASKPASS, else the first of ksshaskpass, ssh-askpass,
-// ssh-askpass-gnome and gnome-ssh-askpass on host's PATH; plus the session
-// variables. QT_QPA_PLATFORM is never forwarded. Without a helper or
-// without DISPLAY/WAYLAND_DISPLAY the result is empty and `error` says what
-// to do.
+// Session environment for a remote rsync, taken from `host`: a valid
+// user-provided SSH_ASKPASS is passed through, plus any non-empty DISPLAY,
+// XAUTHORITY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS and
+// DESKTOP_STARTUP_ID. No helper search, no SSH_ASKPASS_REQUIRE=force and no
+// QT_QPA_PLATFORM forwarding. `error` is always cleared; no missing helper or
+// display is an error.
 QHash<QString, QString> askpassEnvironment(const QProcessEnvironment& host,
                                            QString* error);
 

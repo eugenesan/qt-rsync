@@ -1,3 +1,15 @@
+qt-rsync (0.3.0+unreleased-0) resolute; urgency=medium
+
+  * Unreleased: all legacy/qpy compatibility shims are removed — pre-1.x
+    settings and profiles are not migrated, legacy keys/formats are ignored,
+    and startup no longer deletes live settings sub-keys; unsupported profile
+    schemas or parse failures are only journaled. Remote runs no longer need
+    an askpass helper or display: passwordless keys or an ssh-agent work
+    headlessly and a valid user-supplied SSH_ASKPASS is passed through without
+    forcing prompts.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Sun, 29 Nov 2026 12:00:00 -0700
+
 qt-rsync (0.3.0-0) resolute; urgency=medium
 
   * 0.3.0: major parity, performance and UI release. Verification moved into

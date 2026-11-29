@@ -252,9 +252,9 @@ audio files are bundled with qt-rsync.
 - Qt 6.5 or newer (Core, GUI, Widgets)
 - CMake 3.20 or newer, Ninja and a C++20 compiler
 - rsync 3.x
-- OpenSSH for the remote endpoints
+- OpenSSH for remote endpoints, with a passwordless key or a running ssh-agent
+  (interactive password prompting is not implemented)
 - `setsid` from util-linux for remote operations
-- an askpass helper (`ksshaskpass`) for the password prompts of a remote host
 - optionally, KDE Breeze for the matching desktop appearance
 
 ## Running under X11 with KDE
@@ -275,9 +275,9 @@ DISPLAY=:50 QT_QPA_PLATFORM=xcb QT_QPA_PLATFORMTHEME=kde XDG_CURRENT_DESKTOP=KDE
   without them Qt may fall back to a light Fusion look.
 - Qt switches such as `-style Breeze` and `-platform xcb` are accepted and
   passed through to Qt.
-- Tests set `QT_QPA_PLATFORM=offscreen` and need no X server. Remote askpass
-  prompts do need `DISPLAY` or `WAYLAND_DISPLAY`, and remote endpoints are
-  refused without one.
+- Tests set `QT_QPA_PLATFORM=offscreen` and need no X server. Remote runs work
+  headlessly with key-only authentication; no display or askpass helper is
+  needed.
 
 The screenshots in this README were captured with Breeze on X11.
 
@@ -350,8 +350,8 @@ sudo apt install ../qt-rsync_0.3.0-0_amd64.deb
 ```
 
 The package installs `/usr/bin/qt-rsync`, the desktop entry and the scalable
-icon. It depends on Qt 6 and rsync; KDE Breeze and `ksshaskpass` are
-recommended.
+icon. It depends on Qt 6 and rsync; KDE Breeze is recommended for the matching
+desktop appearance.
 
 ## Files and locations
 
@@ -366,25 +366,26 @@ recommended.
 | `$XDG_CACHE_HOME/qt-rsync/verify-<profile>-<timestamp>-*.txt` | Verification mismatch report, plan and full comparison/rsync lists |
 
 All settings and widget state are plain INI scalars, so these files can be
-read and edited by hand; profiles are JSON. There is no base64 encoding and no
-import or migration of qpy-rsync settings or profiles.
+read and edited by hand; profiles are JSON. There is no base64 encoding, no
+import or migration of qpy-rsync settings or profiles, and no handling of
+legacy keys or formats — pre-1.x configurations are ignored, not upgraded.
 
 ## Remote hosts
 
 Remote endpoints use OpenSSH exactly as `rsync` does; the app stores no remote
-credentials. Before a remote comparison:
+credentials. A remote run needs:
 
-1. Verify the connection with `ssh user@host`.
-2. Review and accept the host key through OpenSSH's normal prompt.
-3. Prefer a key loaded into `ssh-agent`; aliases from `~/.ssh/config` work.
-4. Install `ksshaskpass` when graphical password or key-passphrase prompting
-   is needed, and keep an X display available for the prompt.
+- a reachable sshd on the host and a working `rsync` there;
+- a passwordless key or a key loaded into `ssh-agent` — encrypted keys and
+  interactive password prompts are **not supported**;
+- the host key pre-accepted through OpenSSH's normal prompt (run
+  `ssh user@host` once beforehand); aliases from `~/.ssh/config` work;
+- `setsid` from util-linux for the local remote-run wrapper.
 
-Remote rsync runs through `setsid --wait`, which needs `util-linux`. A remote
-endpoint is refused before rsync starts when no askpass helper can be found or
-neither `DISPLAY` nor `WAYLAND_DISPLAY` is set, even if an SSH key would work.
-If a remote operation hangs, the askpass helper or the display is the first
-thing to check.
+Runs work headlessly: no X display and no askpass helper are needed, no helper
+is searched for, and interactive passwords are never requested. A
+terminal-interactive mode is **not implemented**. Remote rsync runs through
+`setsid --wait`, which needs `util-linux`.
 
 ## Layout
 
@@ -455,9 +456,11 @@ part of CTest.
   unexpected items. With *Require verification* on, Synchronize Now stays
   disabled; otherwise it only warns. Open **Show Details** or the
   `verify-*.txt` report beside the logs, then re-compare and review.
-- **Remote operation hangs before rsync starts:** check the SSH connection,
-  the askpass helper and the display. Enable **Include diagnostics in the
-  session log** (or pass `--debug`) to see the command and process state.
+- **Remote operation fails or hangs:** check `ssh user@host`, the pre-accepted
+  host key, the remote rsync, and that the key works without a passphrase
+  (`ssh-add -l`). Interactive password prompts are not supported. Enable
+  **Include diagnostics in the session log** (or pass `--debug`) to see the
+  command and process state.
 - **A rebuilt binary behaves like an older one:** when building over NFS, the
   mount can cache stale executables. Remount with
   `mount -o remount,nofacache,noac`.

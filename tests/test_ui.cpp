@@ -13,6 +13,7 @@
 #include "ui/ActionFilterBar.h"
 #include <QContextMenuEvent>
 #include <QDateTime>
+#include <QDir>
 #include <QHoverEvent>
 #include <QLabel>
 #include <QAbstractButton>
@@ -195,6 +196,7 @@ class UiTest : public QObject {
   void settingsDialogPersistsDiagnostics();
   void verifyAndSyncKeepComparisonStale();
   void restoresCachedProfileOnStartup();
+  void legacyProfileSchemaIsJournaledWithoutMigration();
   void lockedProfileCanQuitWithoutChanges();
   void arrowKeysFoldAndExpandFolders();
   void sshProfileKeepsItsEndpointKind();
@@ -551,10 +553,13 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QCOMPARE(dialog.findChildren<QTabWidget*>().size(), 1);
   QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 9);
   bool logEditFound = false;
-  for (QLineEdit* edit : dialog.findChildren<QLineEdit*>()) {
-    if (edit->text().endsWith(QStringLiteral("app-default.log"))) {
-      logEditFound = true;
-    }
+  for (QLabel* label : dialog.findChildren<QLabel*>()) {
+    if (label->text() != QLatin1String("Log file")) continue;
+    auto* edit = qobject_cast<QLineEdit*>(label->buddy());
+    QVERIFY(edit != nullptr);
+    // An empty path means the session log follows the loaded profile.
+    QCOMPARE(edit->text(), QString());
+    logEditFound = true;
   }
   QVERIFY(logEditFound);
   bool toolsTableFound = false;
@@ -664,6 +669,63 @@ void UiTest::restoresCachedProfileOnStartup() {
   QCOMPARE(edits.at(0)->text(), gSrc);
   QCOMPARE(edits.at(1)->text(), gDst);
   QCOMPARE(core::storage::currentProfilePath(), path);
+}
+
+void UiTest::legacyProfileSchemaIsJournaledWithoutMigration() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+  qputenv("XDG_STATE_HOME", dir.path().toUtf8());
+  QVERIFY(QDir().mkpath(core::paths::profilesDirectory()));
+  const QString path =
+      core::paths::profilesDirectory() + QStringLiteral("/legacy.json");
+  const QByteArray payload =
+      "{\n"
+      "  \"name\": \"legacy\",\n"
+      "  \"schema_version\": 1,\n"
+      "  \"source\": {\"kind\": \"local\", \"path\": \"/tmp/legacy-src\"},\n"
+      "  \"destination\": {\"kind\": \"local\", \"path\": \"/tmp/legacy-dst\"},\n"
+      "  \"transfer\": {\"sync_mode\": \"new-only\", \"delete\": true},\n"
+      "  \"backup\": {\"directory\": \"/tmp/legacy-backup\", \"mode\": \"none\"},\n"
+      "  \"filters\": [{\"enabled\": true, \"rule\": \"- *.tmp\"}],\n"
+      "  \"filter_lines\": [\"+ keep.txt\"]\n"
+      "}\n";
+  QFile file(path);
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write(payload);
+  file.close();
+  core::storage::setCurrentProfilePath(path);
+
+  ui::MainWindow window;
+  QVERIFY(!window.startupAborted());
+  const QString schemaLine = QStringLiteral(
+      "Profile uses schema version 1; unsupported fields were ignored. "
+      "Use Save or Save As to write the current format.");
+  const QString startupJournal = journalText(window);
+  QVERIFY2(startupJournal.contains(schemaLine), qPrintable(startupJournal));
+  QCOMPARE(startupJournal.count(schemaLine), 1);
+
+  // Only current fields were applied: no delete/backup.mode/filters conversion.
+  const core::SyncProfile loaded = core::storage::loadProfile(path);
+  QCOMPARE(loaded.transfer.mode, core::SyncMode::NewOnly);
+  QCOMPARE(loaded.backup.directory, QStringLiteral("/tmp/legacy-backup"));
+  QCOMPARE(loaded.filterText, QStringLiteral("+ keep.txt"));
+  QCOMPARE(readFile(path), QString::fromUtf8(payload));  // no auto-save
+
+  // A malformed profile reports one parse line when loaded explicitly.
+  const QString badPath =
+      core::paths::profilesDirectory() + QStringLiteral("/broken.json");
+  QFile broken(badPath);
+  QVERIFY(broken.open(QIODevice::WriteOnly | QIODevice::Text));
+  broken.write("{not json");
+  broken.close();
+  QMetaObject::invokeMethod(&window, "loadProfileFile", Q_ARG(QString, badPath));
+  const QString parseLine = QStringLiteral(
+      "Could not parse the profile; using current defaults. "
+      "Use Save As to write a valid profile.");
+  const QString journal = journalText(window);
+  QVERIFY2(journal.contains(parseLine), qPrintable(journal));
+  QCOMPARE(journal.count(parseLine), 1);
 }
 
 void UiTest::lockedProfileCanQuitWithoutChanges() {
