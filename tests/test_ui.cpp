@@ -64,6 +64,7 @@
 #include "core/Parser.h"
 #include "core/Storage.h"
 #include "core/Paths.h"
+#include "core/Perf.h"
 
 using namespace qt_rsync;
 
@@ -240,6 +241,7 @@ class UiTest : public QObject {
   void startupOptionsParseAllOptions();
   void startupOptionsValidateModeAndComparePair();
   void rsyncProgramSettingAndCliSelectTheLocalRsync();
+  void debugFlagEnablesDiagnosticsForLaunch();
   void menusAndShortcutsAreWired();
   void compareProgressShowsItemsFound();
   void journalEntriesHaveTimestamps();
@@ -547,7 +549,7 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   qputenv("XDG_STATE_HOME", dir.path().toUtf8());
   ui::SettingsDialog dialog;
   QCOMPARE(dialog.findChildren<QTabWidget*>().size(), 1);
-  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 10);
+  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 9);
   bool logEditFound = false;
   for (QLineEdit* edit : dialog.findChildren<QLineEdit*>()) {
     if (edit->text().endsWith(QStringLiteral("app-default.log"))) {
@@ -565,7 +567,7 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   }
   QVERIFY(toolsTableFound);
   for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
-    if (box->text().contains(QStringLiteral("timing"))) box->setChecked(true);
+    if (box->text().contains(QStringLiteral("diagnostics"))) box->setChecked(true);
     if (box->text().contains(QStringLiteral("Require verification"))) {
       QVERIFY2(!box->isChecked(), "verification must default to off");
     }
@@ -2608,8 +2610,8 @@ void UiTest::startupOptionsParseAllOptions() {
        QStringLiteral("--mode"), QStringLiteral("new-only"),
        QStringLiteral("--compare"), QStringLiteral("--log-file"),
        QStringLiteral("/tmp/run.log"), QStringLiteral("--rsync-path"),
-       QStringLiteral("/opt/rsync-3"), QStringLiteral("-style"),
-       QStringLiteral("Fusion")}, &error);
+       QStringLiteral("/opt/rsync-3"), QStringLiteral("--debug"),
+       QStringLiteral("-style"), QStringLiteral("Fusion")}, &error);
   QVERIFY(error.isEmpty());
   QCOMPARE(options.source, QStringLiteral("/src/"));
   QCOMPARE(options.destination, QStringLiteral("/dst/"));
@@ -2618,6 +2620,7 @@ void UiTest::startupOptionsParseAllOptions() {
   QVERIFY(options.compare);
   QCOMPARE(options.logFile, QStringLiteral("/tmp/run.log"));
   QCOMPARE(options.rsyncPath, QStringLiteral("/opt/rsync-3"));
+  QVERIFY(options.debug);
   QVERIFY(!options.noLogFile);
   const QStringList expectedQt{QStringLiteral("-style"), QStringLiteral("Fusion")};
   QCOMPARE(options.qtArguments, expectedQt);
@@ -2725,6 +2728,36 @@ void UiTest::rsyncProgramSettingAndCliSelectTheLocalRsync() {
       cliStatus->text().startsWith(QStringLiteral("Comparison complete")), 5000);
   QVERIFY(readFile(cliTrace).contains(fromCli));
   QVERIFY(!readFile(settingTrace).contains(fromCli));
+}
+
+void UiTest::debugFlagEnablesDiagnosticsForLaunch() {
+  QTemporaryDir settingsDir;
+  QVERIFY(settingsDir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", settingsDir.path().toUtf8());
+  qputenv("XDG_STATE_HOME", settingsDir.path().toUtf8());
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("logging/timing"), false);
+    settings.sync();
+  }
+
+  ui::MainWindow window;
+  window.applyStartupOptions(app::StartupOptions{});
+  QVERIFY(!core::perfEnabled());
+
+  QString error;
+  const auto options =
+      app::StartupOptions::parse({QStringLiteral("qt-rsync"),
+                                  QStringLiteral("--debug")}, &error);
+  QVERIFY(error.isEmpty());
+  QVERIFY(options.debug);
+  window.applyStartupOptions(options);
+  QVERIFY(core::perfEnabled());
+  // Applying plain options again restores the setting without writing it.
+  window.applyStartupOptions(app::StartupOptions{});
+  QVERIFY(!core::perfEnabled());
 }
 
 void UiTest::menusAndShortcutsAreWired() {

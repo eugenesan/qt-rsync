@@ -427,6 +427,8 @@ class MainWindow::Private {
   // Local rsync executable: loaded once from Settings, overridden by
   // --rsync-path in applyStartupOptions(). Passed to every command builder.
   QString rsyncProgram = QStringLiteral("rsync");
+  // --debug enables diagnostics for this launch without writing settings.
+  bool debugForLaunch = false;
   QString profilePath;
   std::unique_ptr<core::storage::FileLock> profileLock;
   QToolButton* profileButton = nullptr;
@@ -1657,6 +1659,10 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
+  // --debug wins over the setting for this launch; a plain launch restores
+  // the setting's value (for example when options are applied again).
+  d_->debugForLaunch = options.debug;
+  refreshDiagnosticsSettings();
   if (options.noLogFile) {
     closeSessionLog();
     refreshDiagnosticsSettings();
@@ -3918,9 +3924,12 @@ void MainWindow::queueSetting(const QString& key, const QVariant& value) {
 
 void MainWindow::refreshDiagnosticsSettings() {
   core::storage::Settings settings;
-  const bool timing = settings.value(QStringLiteral("logging/timing"), false).toBool();
-  const bool debug = settings.value(QStringLiteral("logging/debug"), false).toBool();
-  core::setPerfEnabled(timing || debug);
+  // One knob; --debug only overrides it for this launch, without writing
+  // settings.
+  const bool diagnostics =
+      settings.value(QStringLiteral("logging/timing"), false).toBool() ||
+      d_->debugForLaunch;
+  core::setPerfEnabled(diagnostics);
   core::setPerfLogPath(d_->logPath.toLocal8Bit());
   d_->rawRsyncLogging =
       settings.value(QStringLiteral("logging/rsync_output"), false).toBool();

@@ -26,6 +26,8 @@ void StartupOptions::setupParser(QCommandLineParser& p) {
                       "Settings > Advanced > Rsync program; not rsync's "
                       "remote --rsync-path option)"),
        QStringLiteral("PATH")},
+       {QStringLiteral("debug"),
+        QStringLiteral("include diagnostics in the session log for this launch")},
   });
 }
 
@@ -40,8 +42,8 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
                           QStringLiteral("--backup"), QStringLiteral("--mode"),
                           QStringLiteral("--compare"), QStringLiteral("--log-file"),
                           QStringLiteral("--no-log-file"), QStringLiteral("--rsync-path"),
-                          QStringLiteral("--version"), QStringLiteral("-v"),
-                          QStringLiteral("--help"),
+                          QStringLiteral("--debug"), QStringLiteral("--version"),
+                          QStringLiteral("-v"), QStringLiteral("--help"),
                           QStringLiteral("-h")};
   QStringList appArguments;
   QStringList qtArgs;
@@ -84,6 +86,7 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   result.logFile = p.value(QStringLiteral("log-file"));
   result.noLogFile = p.isSet(QStringLiteral("no-log-file"));
   result.rsyncPath = p.value(QStringLiteral("rsync-path"));
+  result.debug = p.isSet(QStringLiteral("debug"));
   result.version = p.isSet(QStringLiteral("version"));
   result.help = p.isSet(QStringLiteral("help"));
   if (result.mode != QStringLiteral("update") &&

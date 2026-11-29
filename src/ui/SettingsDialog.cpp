@@ -513,36 +513,20 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
           "It also keeps roughly a million extra entries in memory."));
   advancedLayout->addWidget(inventoryPreload_);
   timing_ = new QCheckBox(
-      QStringLiteral("Include timing diagnostics in the session log"),
-      advanced);
+      QStringLiteral("Include diagnostics in the session log"), advanced);
   timing_->setChecked(
       settings.value(QStringLiteral("logging/timing"), false).toBool());
   timing_->setToolTip(
       QStringLiteral(
-          "Off by default. When enabled, plan, model, sort and native-view "
-          "timings are written to the session log and standard error. Use "
-          "this when reporting a performance problem: reproduce it, then "
-          "attach the session log from "
-          "$XDG_CACHE_HOME/qt-rsync/app-<profile>.log.\n\n"
+          "Off by default. Records phase timings plus rsync/SSH commands, "
+          "process state, exit codes and samples of stdout and stderr in the "
+          "session log ($XDG_CACHE_HOME/qt-rsync/app-<profile>.log) and "
+          "standard error. Use this when reporting a problem: reproduce it, "
+          "then attach the session log.\n\n"
           "Volume is low (a few lines per operation), so it is safe to leave "
-          "on. Applies immediately; no restart needed."));
+          "on. Applies immediately; no restart needed. The --debug startup "
+          "option enables it for one launch without changing this setting."));
   advancedLayout->addWidget(timing_);
-  debug_ = new QCheckBox(
-      QStringLiteral("Include rsync debug diagnostics in the session log"),
-      advanced);
-  debug_->setChecked(
-      settings.value(QStringLiteral("logging/debug"), false).toBool());
-  debug_->setToolTip(
-      QStringLiteral(
-          "Off by default. When enabled, logs rsync/SSH command arguments, "
-          "process exit codes, compare summaries and samples of stdout and "
-          "stderr. Use for failures that timing data alone cannot explain, "
-          "and attach the session log when reporting a bug. Enabling this "
-          "also turns on timing diagnostics.\n\n"
-          "Warning: much more verbose than timing diagnostics. Large trees or "
-          "progress output can add many lines with file names, so turn it off "
-          "when you are done. Applies immediately."));
-  advancedLayout->addWidget(debug_);
   advancedLayout->addSpacing(24);
   auto* advancedHint = new QLabel(
       QStringLiteral(
@@ -580,7 +564,6 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& defaultLogPath)
             inventoryPreload_->setChecked(false);
             rsyncProgram_->setText(QStringLiteral("rsync"));
             timing_->setChecked(false);
-            debug_->setChecked(false);
             for (int row = 0; row < defaultColours.size(); ++row) {
               const QString colour = defaultColours.at(row).second;
               colours_->item(row, 1)->setText(colour);
@@ -602,7 +585,6 @@ void SettingsDialog::save() {
                       marked ? colours_->item(row, 1)->text() : QString());
   }
   settings.setValue(QStringLiteral("logging/timing"), timing_->isChecked());
-  settings.setValue(QStringLiteral("logging/debug"), debug_->isChecked());
   settings.setValue(QStringLiteral("verification/enabled"),
                     verification_->isChecked());
   settings.setValue(QStringLiteral("verification/rsync"),

@@ -15,8 +15,8 @@ ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 wins over `QT_RSYNC_BUILD_DIR` (default `/tmp/opencode/qt-rsync-build`), and
 every remaining argument is forwarded to CMake. Qt tests use `Qt6::Test`;
 `test.sh` exports `QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets:
-`core` (72 cases), `ui` (119 cases) and `install` (packaging staging check) —
-191 test functions in total, excluding each suite's `initTestCase`. The
+`core` (72 cases), `ui` (120 cases) and `install` (packaging staging check) —
+192 test functions in total, excluding each suite's `initTestCase`. The
 large-tree benchmark is opt-in and **not** registered with CTest.
 
 Single tests / listing functions use the binaries under the build directory:
@@ -91,9 +91,12 @@ cases are added (`docs/code-map.md` has no case counts).
 
 ## Timing diagnostics
 
-Settings → Advanced offers "Include timing diagnostics in the session log"
-and a more verbose debug toggle. Timings are written to the session log and
-stderr; the log is at `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log`.
+Settings → Advanced offers one "Include diagnostics in the session log"
+checkbox (`logging/timing`, off by default): phase timings, rsync/SSH
+commands, process state, exit codes and stdout/stderr samples go to the
+session log at `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` and to stderr.
+`--debug` enables the same diagnostics for one launch; the retired second
+checkbox and its `logging/debug` key are not used.
 
 ## Large-tree benchmark
 

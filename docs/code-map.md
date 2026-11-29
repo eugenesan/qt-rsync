@@ -8,7 +8,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 
 | Task | Start here |
 |---|---|
-| Add/parse an rsync startup option | `src/app/StartupOptions.cpp` (`StartupOptions`, `setupParser`; known list includes every option, including `--rsync-path`) |
+| Add/parse an rsync startup option | `src/app/StartupOptions.cpp` (`StartupOptions`, `setupParser`; known list includes every option, including `--rsync-path` and `--debug`) |
 | Change tooltip behaviour or app identity | `src/app/Application.cpp` (`installTooltipStyle`, `run`) |
 | Change what one itemized rsync line means | `src/core/Parser.cpp` (`parseRecord`, `parseOutput`, `parseInventory`) |
 | Change compare/verify/sync/fetch command line | `src/core/Command.cpp` (`buildCompareSpec`, `buildVerifySpec`, `buildSyncSpec`, `buildFetchSpec`; trailing `rsyncProgram` argument) |
@@ -61,8 +61,9 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
   switches from app switches, validates `--mode` and the `--compare` pair,
   exposes `qtArguments` for pass-through. `rsyncPath` (`--rsync-path PATH`)
   selects the local rsync executable and overrides `advanced/rsync_program` in
-  `MainWindow::applyStartupOptions()`; the option must also appear in the
-  parser's `known` list or Qt swallows it.
+  `MainWindow::applyStartupOptions()`; both options must appear in the
+  parser's `known` list or Qt swallows them. `--debug` enables the single
+  diagnostics setting for one launch without writing settings.
 
 ### 2. Core (`src/core/`)
 
@@ -78,7 +79,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | `Storage.h/.cpp` | `FileLock` (PID file, stale takeover), `Settings` (two INI backends via `isConfigKey()` prefixes — config: `logging/ sound/ verification/ decisions/ advanced/ tools/ colours/ comparison/backup comparison/filter-directories profile/current_path`, state: `main-window/*`, `comparison/flat-*` etc.; `statePath()`), `profileToJson/profileFromJson` (JSON profiles, legacy migrations), `saveProfile/loadProfile/listProfiles` (newest mtime first, max 10), `removeObsoleteEncodedSettings`, `encodeIntList/decodeIntList` (geometry/splitters). **No b64, no qpy import.** |
 | `ExternalTools.h/.cpp` | `loadExternalTools/saveExternalTools` (`tools/external/count`, `tools/external/N/...`), `placeholderValues`, `expandPlaceholders`, `unknownPlaceholders`, `buildToolCommand` (quote-aware), `resolveDiffTool` (Git config then installed tools), `itemContext`. |
 | `Paths.h/.cpp` | XDG helpers: `stateHome` (`$XDG_STATE_HOME`, default `~/.local/state`), `configSettingsPath` (`$XDG_CONFIG_HOME/qt-rsync/settingsrc`), `statePath`/`settingsPath` (`$XDG_STATE_HOME/qt-rsyncstaterc`), `profilesDirectory`, `cacheHome`/`logDirectory`. |
-| `Perf.h` | `ScopedPerf` RAII probe, `perfFlag`, opt-in via Settings → Advanced. Phases named `ui.setChanges.*`, `ui.decision.*`, `addDirs.*`, `overview.build.*`, `compare.*`. |
+| `Perf.h` | `ScopedPerf` RAII probe, `perfFlag`, opt-in via Settings → Advanced → "Include diagnostics in the session log" (`logging/timing`) or `--debug` for one launch. Phases named `ui.setChanges.*`, `ui.decision.*`, `addDirs.*`, `overview.build.*`, `compare.*`. |
 
 ### 3. Model (`src/model/DataStore.h`)
 
@@ -215,7 +216,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  72 core and 119 UI cases (191) plus the `install` CTest target.
+  72 core and 120 UI cases (192) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.

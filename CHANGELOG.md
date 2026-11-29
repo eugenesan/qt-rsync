@@ -7,6 +7,15 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Diagnostics now have one knob: Settings → Advanced → "Include diagnostics
+  in the session log" (`logging/timing`, off by default) records phase
+  timings, rsync/SSH commands, process state, exit codes and stdout/stderr
+  samples in the regular session log. The separate "Include rsync debug
+  diagnostics" checkbox is gone and `logging/debug` is no longer read or
+  written; an old value in a settings file is ignored. The new `--debug`
+  startup option enables the same diagnostics for one launch without
+  changing the setting. Test counts are now 72 core and 120 UI cases (192);
+  `debugFlagEnablesDiagnosticsForLaunch` covers the CLI override.
 - `build.sh` and `test.sh` accept `--build-dir PATH` (`--build-dir=PATH` or a
   bare first path also works). The argument overrides `QT_RSYNC_BUILD_DIR`;
   every remaining argument is still forwarded to CMake.

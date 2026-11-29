@@ -317,6 +317,7 @@ switches such as `-style Breeze` work.
 | `--log-file PATH` | Override the persistent session log path. |
 | `--no-log-file` | Disable persistent session logging for this launch. |
 | `--rsync-path PATH` | Use PATH as the **local** rsync executable; overrides Settings → Advanced → Rsync program for this launch. |
+| `--debug` | Include diagnostics in the session log for this launch, without changing the setting. |
 | `--version` | Print version and build, then exit. |
 | `--help` | Print usage. |
 
@@ -428,11 +429,12 @@ QT_QPA_PLATFORM=offscreen "$QT_RSYNC_BUILD_DIR/tests/ui_tests" <FunctionName>  #
 ```
 
 Qt tests use `Qt6::Test` with the `offscreen` platform, so no X server is
-needed. Settings → Advanced offers **Include timing diagnostics in the
-session log** and a more verbose debug toggle; both write to
-`$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` and standard error. The debug
-toggle also enables timing and logs rsync/SSH arguments, exit codes and
-samples of stdout/stderr — it can be very verbose on large trees.
+needed. Settings → Advanced offers one **Include diagnostics in the session
+log** checkbox (`logging/timing`, off by default). It records phase timings
+plus rsync/SSH commands, process state, exit codes and samples of
+stdout/stderr in `$XDG_CACHE_HOME/qt-rsync/app-<profile>.log` and standard
+error; the volume is low. It applies immediately, and `--debug` enables the
+same diagnostics for one launch without changing the setting.
 
 The qpy-rsync suite in `/home/user/Develop/src/qpy-rsync/tests/unit` is the
 behavioural oracle. `docs/bootstrap.md` is a hand-off prompt for continuing
@@ -454,8 +456,8 @@ part of CTest.
   disabled; otherwise it only warns. Open **Show Details** or the
   `verify-*.txt` report beside the logs, then re-compare and review.
 - **Remote operation hangs before rsync starts:** check the SSH connection,
-  the askpass helper and the display. Use the debug toggle to see the command
-  and process state.
+  the askpass helper and the display. Enable **Include diagnostics in the
+  session log** (or pass `--debug`) to see the command and process state.
 - **A rebuilt binary behaves like an older one:** when building over NFS, the
   mount can cache stale executables. Remount with
   `mount -o remount,nofacache,noac`.

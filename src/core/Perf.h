@@ -9,10 +9,9 @@
 
 namespace qt_rsync::core {
 
-// Opt-in phase timing controlled by Settings > Advanced > "Include timing
-// diagnostics" (logging/timing). "Include rsync debug diagnostics"
-// (logging/debug) also enables it. With the flag off a ScopedPerf does no
-// work and the normal path is unaffected.
+// Opt-in diagnostics controlled by Settings > Advanced > "Include diagnostics
+// in the session log" (logging/timing), or by --debug for one launch. With
+// the flag off a ScopedPerf does no work and the normal path is unaffected.
 inline bool& perfFlag() {
   static bool enabled = false;
   return enabled;
