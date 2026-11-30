@@ -4066,7 +4066,7 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QVERIFY(journalHeader->text().startsWith(QStringLiteral("Journal of profile:")));
   QVERIFY(journalHeader->toolTip().contains(QStringLiteral("Journal file:")));
   QVERIFY(journalHeader->toolTip().contains(QStringLiteral("Profile file:")));
-  QVERIFY(editProfile->toolTip().startsWith(QStringLiteral("Edit ")));
+  QVERIFY(editProfile->toolTip().startsWith(QStringLiteral("Edit profile:")));
   QCOMPARE(log->popupMode(), QToolButton::InstantPopup);
   QCOMPARE(log->menu()->actions().first()->text(),
            QStringLiteral("Open the log file"));

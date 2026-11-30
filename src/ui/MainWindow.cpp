@@ -4190,7 +4190,7 @@ void MainWindow::updateProfileHeader() {
                                          : d_->profilePath));
   if (d_->profileEditButton != nullptr) {
     d_->profileEditButton->setToolTip(
-        QStringLiteral("Edit %1\n\nShortcut: F4").arg(name));
+        QStringLiteral("Edit profile: %1\n\nShortcut: F4").arg(name));
   }
 }
 
