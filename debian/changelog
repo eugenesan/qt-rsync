@@ -1,3 +1,25 @@
+qt-rsync (0.3.2-0) resolute; urgency=medium
+
+  * 0.3.2: toolbar and UX refinements plus correctness fixes. Profiles sit
+    left of Filters with a new Edit Profile button, the Log menu sits left of
+    Settings, and the Backup button was folded into the Profiles menu. The
+    journal has a profile header; Profile Save confirms with Changed/Unchanged
+    state and the exit prompt has a working Cancel. Profile locks are released
+    on exit, including abnormal teardown.
+  * Search and navigation fixes: navigating after a fold works in every pane,
+    Collapse All no longer empties the list, and rsync's final stats line is
+    journalled. Displayed commands are shell-quoted so they can be copied.
+  * Unchanged-item handling: Show Unchanged gathers items after zero-change
+    comparisons, NoChange rows survive action filters, metadata resets keep
+    the focused row, symlink inventory paths are normalized, and --debug
+    reports why unchanged candidates were pruned or hidden.
+  * --dir-pair now uses an isolated temporary profile based on default
+    settings; switching profiles discards it without touching recent profiles.
+  * Journal-size warning is configurable in Advanced (default 1024 MB).
+  * 73 core and 136 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Sun, 29 Nov 2026 22:45:00 -0700
+
 qt-rsync (0.3.1-0) resolute; urgency=medium
 
   * 0.3.1: maintenance and diagnostics release. Minimum Qt lowered to 6.4;

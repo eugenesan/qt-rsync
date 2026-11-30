@@ -347,7 +347,7 @@ are passed to CMake.
 
 ```sh
 dpkg-buildpackage -us -uc -b -d
-sudo apt install ../qt-rsync_0.3.1-0_amd64.deb
+sudo apt install ../qt-rsync_0.3.2-0_amd64.deb
 ```
 
 The package installs `/usr/bin/qt-rsync`, the desktop entry and the scalable

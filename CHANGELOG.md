@@ -3,9 +3,9 @@
 All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
-2026-11-28 and 0.3.1 on 2026-11-29.
+2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29.
 
-## Unreleased
+## 0.3.2 — 2026-11-29
 
 - Added a regression test for Ctrl+8 / Ctrl+click inversion of Show Unchanged:
   the comparison then contains only NoChange rows (plus the root), confirming
