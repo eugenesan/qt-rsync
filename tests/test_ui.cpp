@@ -5920,6 +5920,29 @@ void UiTest::dirPairStartupUsesTemporaryDefaultProfile() {
     QVERIFY(journal->toPlainText().contains(QStringLiteral("temporary profile")));
     QVERIFY(!journal->toPlainText().contains(
         QStringLiteral("Profile loaded automatically")));
+
+    // Switching profiles from the menu must discard the CLI temp profile.
+    QToolButton* profilesButton = nullptr;
+    for (QToolButton* button : window.findChildren<QToolButton*>()) {
+      if (button->accessibleName() == QLatin1String("Manage Profiles")) {
+        profilesButton = button;
+        break;
+      }
+    }
+    QVERIFY(profilesButton != nullptr);
+    QMetaObject::invokeMethod(profilesButton->menu(), "aboutToShow");
+    bool switched = false;
+    for (QAction* action : profilesButton->menu()->actions()) {
+      if (action->text() == QLatin1String("real.json")) {
+        action->trigger();
+        switched = true;
+        break;
+      }
+    }
+    QVERIFY(switched);
+    QVERIFY(!QFile::exists(tempPath));
+    QVERIFY(!QFile::exists(tempPath + QStringLiteral(".lock")));
+    QCOMPARE(core::storage::currentProfilePath(), realPath);
   }
   QVERIFY(!QFile::exists(tempPath));
   QVERIFY(!QFile::exists(tempPath + QStringLiteral(".lock")));

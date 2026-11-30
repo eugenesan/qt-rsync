@@ -572,12 +572,17 @@ void CoreTest::listingLinesFollowTheListingFormat() {
       "drwxr-xr-x 4,096 2026/11/20 10:00:00 dir/\n"
       "-rw-r--r-- 7 2026/11/20 10:00:01 dir/a.txt\n"
       "crw------- 0 2026/11/20 10:00:02 dev\n"
+      "lrwxrwxrwx 7 2026/11/20 10:00:03 link -> ../outside\n"
       "drwxr-xr-x 4,096 2026/11/20 10:00:00 .\n"));
-  QCOMPARE(inventory.size(), 2);
+  QCOMPARE(inventory.size(), 4);
   QCOMPARE(inventory.at(0).path, QStringLiteral("dir"));
   QCOMPARE(inventory.at(0).kind, Kind::Directory);
   QCOMPARE(inventory.at(0).size.value_or(0), 4096);
   QCOMPARE(inventory.at(1).modifiedTime, QStringLiteral("2026/11/20-10:00:01"));
+  QCOMPARE(inventory.at(2).path, QStringLiteral("dev"));
+  QCOMPARE(inventory.at(3).path, QStringLiteral("link"));
+  QCOMPARE(inventory.at(3).kind, Kind::Symlink);
+  QCOMPARE(inventory.at(3).linkTarget, QStringLiteral("../outside"));
 }
 
 void CoreTest::profileFileKeepsEveryProperty() {

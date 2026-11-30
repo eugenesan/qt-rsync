@@ -212,11 +212,15 @@ QHash<QString, QPair<qlonglong, QString>> parseListingMetadata(
     if (!entry.has_value()) continue;
     QStringView path = entry->name.trimmed();
     while (path.endsWith(u'/') && path.size() > 1) path.chop(1);
+    // Keep destination cache keys identical to inventory keys: rsync prints
+    // symlinks as "link -> target" and qpy strips the target before matching.
+    const qsizetype arrow = path.indexOf(QLatin1String(" -> "));
+    if (arrow >= 0) path = path.left(arrow);
     bool ok = false;
     const qlonglong size = entry->size.toString().remove(',').toLongLong(&ok);
     QString when;
     when.reserve(entry->date.size() + 1 + entry->time.size());
-    when.append(entry->date).append(QLatin1Char(' ')).append(entry->time);
+    when.append(entry->date).append(QLatin1Char('-')).append(entry->time);
     metadata.insert(path.toString(), {ok ? size : 0, when});
   }
   return metadata;
@@ -2348,8 +2352,13 @@ void MainWindow::filterUnchangedAgainstDestination() {
     changedPaths.insert(normalizedPath(change.path));
   }
   QSet<QString> ancestorPaths;
-  for (const QString& path : changedPaths) {
-    QString parent = path;
+  for (const core::Change& change : d_->changes) {
+    // A directory whose only change is a timestamp must not suppress NoChange
+    // rows for its untouched parents: otherwise a single mtime change hides
+    // the whole folder hierarchy from Show Unchanged.
+    if (change.action == core::Action::UpdateMetadata ||
+        change.action == core::Action::NoChange) continue;
+    QString parent = normalizedPath(change.path);
     int slash = parent.lastIndexOf('/');
     while (slash > 0) {
       parent = parent.left(slash);
@@ -2358,19 +2367,43 @@ void MainWindow::filterUnchangedAgainstDestination() {
     }
   }
   QVector<core::Change> filtered;
+  int prunedChanged = 0;
+  int prunedAncestor = 0;
+  int prunedNoDestination = 0;
+  QStringList prunedExamples;
   for (core::Change change : d_->inventoryChanges) {
-    if (changedPaths.contains(change.path) ||
-        ancestorPaths.contains(change.path)) {
+    if (changedPaths.contains(change.path)) {
+      ++prunedChanged;
+      if (prunedExamples.size() < 8) prunedExamples << change.path;
+      continue;
+    }
+    if (ancestorPaths.contains(change.path)) {
+      ++prunedAncestor;
+      if (prunedExamples.size() < 8) prunedExamples << change.path;
       continue;
     }
     const auto found = d_->destinationListingCache.constFind(change.path);
-    if (found == d_->destinationListingCache.constEnd()) continue;
+    if (found == d_->destinationListingCache.constEnd()) {
+      ++prunedNoDestination;
+      if (prunedExamples.size() < 8) prunedExamples << change.path;
+      continue;
+    }
     change.action = core::Action::NoChange;
     change.destinationSize = found->first;
     change.destinationTime = found->second;
     filtered.append(change);
   }
   d_->inventoryChanges = filtered;
+  if (core::perfEnabled()) {
+    appendJournalLine(
+        QStringLiteral("DEBUG unchanged filter: changed=%1 ancestor=%2 "
+                       "not-in-destination=%3 kept=%4; examples: %5")
+            .arg(prunedChanged)
+            .arg(prunedAncestor)
+            .arg(prunedNoDestination)
+            .arg(filtered.size())
+            .arg(prunedExamples.join(QStringLiteral(", "))));
+  }
 }
 
 void MainWindow::mergeInventoryChanges() {
@@ -2466,6 +2499,27 @@ void MainWindow::completeUnchangedItems(bool sound) {
   filterUnchangedAgainstDestination();
   const int matched = d_->inventoryChanges.size();
   mergeInventoryChanges();
+  if (core::perfEnabled()) {
+    const auto& store = d_->comparison->store();
+    int noChange = 0;
+    int visible = 0;
+    QStringList hidden;
+    for (std::size_t id = 0; id < store.actions.size(); ++id) {
+      if (store.actions[id] != model::NoChange) continue;
+      ++noChange;
+      if (id < store.row_of_id.size() && store.row_of_id[id] >= 0) {
+        ++visible;
+      } else if (hidden.size() < 8) {
+        hidden << QString::fromStdString(store.paths[id]);
+      }
+    }
+    appendJournalLine(
+        QStringLiteral("DEBUG unchanged rows: %1 loaded, %2 visible; "
+                       "hidden: %3")
+            .arg(noChange)
+            .arg(visible)
+            .arg(hidden.join(QStringLiteral(", "))));
+  }
   d_->unchangedLoaded = true;
   updateStateIcons();
   setOperationControls(false);
@@ -3747,6 +3801,7 @@ void MainWindow::applyLoadedProfile(const core::SyncProfile& profile,
 }
 
 void MainWindow::loadProfileFile(const QString& path) {
+  if (d_->tempProfile) discardTempProfile();
   QString diagnostic;
   const core::SyncProfile profile = core::storage::loadProfile(path, &diagnostic);
   applyLoadedProfile(profile, diagnostic);
@@ -3949,8 +4004,8 @@ void MainWindow::loadProfile() {
                                                 QStringLiteral("~tmp"));
     if (result.choice == LockedChoice::Quit) return;
     if (result.choice == LockedChoice::UseOriginal) {
+      discardTempProfile();
       d_->profileLock = std::move(result.lock);
-      d_->tempProfile = false;
       loadProfileFile(path);
       return;
     }
@@ -4406,11 +4461,13 @@ void MainWindow::updateProfileMenu() {
       action->setChecked(path == d_->profilePath);
       action->setToolTip(path);
       connect(action, &QAction::triggered, this, [this, path]() {
+        // Switching away from a CLI/temporary profile must remove it; the
+        // earlier code only dropped the lock and left the file behind.
+        discardTempProfile();
         d_->profileLock.reset();
         auto lock = std::make_unique<core::storage::FileLock>(path, 0);
         if (lock->acquire()) {
           d_->profileLock = std::move(lock);
-          d_->tempProfile = false;
           loadProfileFile(path);
         }
       });

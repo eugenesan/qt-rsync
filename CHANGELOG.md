@@ -7,6 +7,16 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Unchanged matching now uses qpy-style path normalization for symlinks:
+  `link -> target` listing entries are keyed by `link` and lowercase `l`
+  symlink lines are no longer skipped. Timestamp-only directory changes no
+  longer suppress NoChange rows for their untouched parents.
+- Switching away from a temporary/CLI profile now discards it (file, lock and
+  logs) instead of leaving it in the profiles directory.
+- `--debug` now journals two one-line diagnostics for unchanged matching:
+  how many candidates were pruned and why, and how many NoChange rows loaded
+  versus became visible, with example paths.
+
 - Fixed keyboard navigation after folding a folder: the destination pane's
   current cell now uses a visible column, model resets restore the current
   index, and chevron folds route through the same helper as keyboard folds.

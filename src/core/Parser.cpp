@@ -420,17 +420,33 @@ QVector<Change> parseInventory(const QString& text) {
     start = end + 1;
     if (!entry.has_value()) continue;
     const QChar type = entry->mode.at(0);
+    // rsync --list-only uses lowercase 'l' for symlinks and can also list
+    // devices/specials. qpy accepts these; skipping them made their inventory
+    // paths disappear from the unchanged comparison.
     if (type != QLatin1Char('-') && type != QLatin1Char('d') &&
-        type != QLatin1Char('D') && type != QLatin1Char('L')) {
+        type != QLatin1Char('l') && type != QLatin1Char('D') &&
+        type != QLatin1Char('L') && type != QLatin1Char('c') &&
+        type != QLatin1Char('p') && type != QLatin1Char('s')) {
       continue;
     }
     QStringView path = entry->name.trimmed();
     if (path.isEmpty() || path == QLatin1String(".") || path == QLatin1String("./")) continue;
     while (path.endsWith(u'/')) path.chop(1);
     Change change;
-    change.path = path.toString();
     change.action = Action::NoChange;
-    change.kind = type == QLatin1Char('d') ? Kind::Directory : Kind::File;
+    if (type == QLatin1Char('l') || type == QLatin1Char('L')) {
+      change.kind = Kind::Symlink;
+      const qsizetype marker = path.indexOf(QLatin1String(" -> "));
+      if (marker >= 0) {
+        change.linkTarget = path.mid(marker + 4).toString();
+        path = path.left(marker);
+      }
+    } else if (type == QLatin1Char('d') || type == QLatin1Char('D')) {
+      change.kind = Kind::Directory;
+    } else {
+      change.kind = Kind::File;
+    }
+    change.path = path.toString();
     change.itemizedCode = QStringLiteral("=");
     bool ok = false;
     const qlonglong size = entry->size.toString().remove(',').toLongLong(&ok);
