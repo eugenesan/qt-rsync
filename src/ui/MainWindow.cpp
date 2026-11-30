@@ -4464,9 +4464,9 @@ void MainWindow::updateProfileMenu() {
       action->setChecked(path == d_->profilePath);
       action->setToolTip(path);
       connect(action, &QAction::triggered, this, [this, path]() {
-        // Switching away from a CLI/temporary profile must remove it; the
-        // earlier code only dropped the lock and left the file behind.
-        discardTempProfile();
+        // loadProfileFile() discards a temporary profile once the new file
+        // is locked; discarding earlier would lose the CLI session if the
+        // lock could not be acquired.
         d_->profileLock.reset();
         auto lock = std::make_unique<core::storage::FileLock>(path, 0);
         if (lock->acquire()) {
