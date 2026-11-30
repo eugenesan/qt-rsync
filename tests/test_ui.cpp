@@ -274,6 +274,7 @@ class UiTest : public QObject {
   void unchangedInventoryKeepsFocusAndRows();
   void zeroChangeComparisonGathersUnchangedOnToggle();
   void dirPairStartupUsesTemporaryDefaultProfile();
+  void invertedUnchangedShowsOnlyUnchangedRows();
   void settingsUsePlainTextFormats();
   void startupControlsAndDialogDefaults();
   void commandPreviewIsTemporaryJournalEntry();
@@ -5950,6 +5951,49 @@ void UiTest::dirPairStartupUsesTemporaryDefaultProfile() {
   QCOMPARE(after.source.path, QStringLiteral("/real/src"));
   QCOMPARE(after.transfer.mode, core::SyncMode::Mirror);
   QCOMPARE(after.backup.directory, QStringLiteral("/real/bak"));
+}
+
+void UiTest::invertedUnchangedShowsOnlyUnchangedRows() {
+  FakeRsync rsync(
+      "case \"$*\" in "
+      "*--list-only*) printf '%s\\n' "
+      "'-rw-r--r-- 1024 2026/11/29 10:00:00 same.txt' ;; "
+      "*) printf '%s\\n' "
+      "'*deleting|qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt' ;; "
+      "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->setText(gSrc);
+  window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))->setText(gDst);
+  window.show();
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) button->click();
+  }
+  auto* status = window.findChild<QLineEdit*>(QStringLiteral("status-label"));
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  auto* unchanged =
+      window.findChild<QCheckBox*>(QStringLiteral("unchanged-checkbox"));
+  QVERIFY(unchanged != nullptr);
+  unchanged->setChecked(true);
+  auto* journal = window.findChild<QPlainTextEdit*>();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      journal->toPlainText().contains(QStringLiteral("Unchanged items:")), 5000);
+
+  // Ctrl+8 inverts the bar: only Show Unchanged stays on, so the list must
+  // contain just NoChange rows (plus the always-visible root).
+  QTest::keyClick(&window, Qt::Key_8, Qt::ControlModifier);
+  QVERIFY(unchanged->isChecked());
+  auto* comparison = window.findChild<ui::ComparisonView*>();
+  QVERIFY(comparison != nullptr);
+  const auto& store = comparison->store();
+  int noChangeRows = 0;
+  for (int id : store.visible) {
+    if (id < 0 || id >= static_cast<int>(store.actions.size())) continue;
+    if (store.paths[id] == model::DataStore::root_path()) continue;
+    QCOMPARE(store.actions[id], model::NoChange);
+    if (store.actions[id] == model::NoChange) ++noChangeRows;
+  }
+  QVERIFY(noChangeRows > 0);
 }
 
 QTEST_MAIN(UiTest)

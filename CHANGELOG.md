@@ -7,6 +7,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Added a regression test for Ctrl+8 / Ctrl+click inversion of Show Unchanged:
+  the comparison then contains only NoChange rows (plus the root), confirming
+  the action-mask fix for NoChange rows.
+
 - Unchanged matching now uses qpy-style path normalization for symlinks:
   `link -> target` listing entries are keyed by `link` and lowercase `l`
   symlink lines are no longer skipped. Timestamp-only directory changes no

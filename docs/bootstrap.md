@@ -47,7 +47,7 @@ export QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build
 ./build.sh --build-dir /tmp/qt-rsync-check   # argument wins over the env var
 ./test.sh --build-dir /tmp/qt-rsync-check
 
-# CTest: exactly core (73), ui (133) and install
+# CTest: exactly core (73), ui (134) and install
 ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 
 # Single test / list functions
@@ -114,7 +114,7 @@ without agent/askpass".
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
 - Tests: `tests/test_core.cpp` (73 cases) and `tests/test_ui.cpp` (128 cases)
-  — 206 test functions excluding `initTestCase` — plus the `install` CTest
+  — 207 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -339,8 +339,8 @@ round-trips; see `docs/testing.md`.
   ADR-015 records the log/temp layout: profile-derived `-journal.log` and
   `-rsync.log` in the XDG cache, and one PID temp root for rules, spools,
   diff staging and mismatch reports.
-- `docs/testing.md` — commands, oracle strategy, current 206-case status
-  (73 core, 133 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 207-case status
+  (73 core, 134 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark and remote smoke safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
