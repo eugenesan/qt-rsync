@@ -110,6 +110,8 @@ class MainWindow : public QMainWindow {
   void findPrevious();
 
  private:
+  bool profileIsModified() const;
+  void updateProfileHeader();
   void refreshSearchMatches();
   void stepSearch(int direction);
   void applyActionColours();

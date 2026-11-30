@@ -347,6 +347,7 @@ class MainWindow::Private {
   int diffStagingNumber = 0;
   QLineEdit* status = nullptr;
   QLabel* stateLabel = nullptr;
+  QLabel* journalHeader = nullptr;
   core::ProcessSpec compareSpec;
   core::ProcessSpec verifySpec;
   bool previewRequested = false;
@@ -1251,6 +1252,17 @@ MainWindow::MainWindow(QWidget* parent)
   d_->journal->setReadOnly(true);
   d_->journal->setMaximumBlockCount(5000);
   d_->journal->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+  // A compact header above the journal, styled like the overview's header
+  // row: same height, palette colours and one-pixel bottom rule.
+  d_->journalHeader = new QLabel(logColumn);
+  d_->journalHeader->setObjectName(QStringLiteral("journal-header"));
+  d_->journalHeader->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  d_->journalHeader->setFixedHeight(qMax(16, fontMetrics().height() + 2));
+  d_->journalHeader->setStyleSheet(QStringLiteral(
+      "QLabel { background: palette(button); color: palette(text); "
+      "border-bottom: 1px solid palette(mid); padding-left: 4px; }"));
+  d_->journalHeader->setText(QStringLiteral("Journal of profile: none"));
+  logColumnLayout->addWidget(d_->journalHeader);
   logColumnLayout->addWidget(d_->journal, 1);
   logSplitter->addWidget(logColumn);
   d_->overview = new OverviewPane(logSplitter);
@@ -3456,6 +3468,7 @@ void MainWindow::closeSessionLog() {
     d_->rsyncLogFile = nullptr;
   }
   d_->logPath.clear();
+  updateProfileHeader();
 }
 
 QByteArray MainWindow::readStdout(QProcess* process) {
@@ -3642,6 +3655,7 @@ void MainWindow::openSessionLog(const QString& name) {
     d_->logFile->flush();
   }
   updateOpenButtonStates();
+  updateProfileHeader();
 }
 
 void MainWindow::promoteTempProfile(const QString& newName) {
@@ -3857,10 +3871,7 @@ void MainWindow::saveCurrentProfile() {
     if (answer == QMessageBox::Yes) saveProfileAs();
     return;
   }
-  const bool modified =
-      d_->hasBaseline &&
-      core::storage::profileToJson(d_->profile) !=
-          core::storage::profileToJson(d_->baselineProfile);
+  const bool modified = profileIsModified();
   QMessageBox box(this);
   box.setWindowTitle(QStringLiteral("Save profile"));
   box.setText(
@@ -4108,10 +4119,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   d_->diffStagingDirs.clear();
   flushSettings();
   saveWindowState();
-  if (!d_->tempProfile && d_->hasBaseline &&
-      qgetenv("QT_QPA_PLATFORM") != "offscreen" &&
-      core::storage::profileToJson(d_->profile) !=
-          core::storage::profileToJson(d_->baselineProfile)) {
+  if (!d_->tempProfile && qgetenv("QT_QPA_PLATFORM") != "offscreen" &&
+      profileIsModified()) {
     QStringList changed;
     if (d_->profile.source.rsyncOperand() != d_->baselineProfile.source.rsyncOperand() ||
         d_->profile.destination.rsyncOperand() !=
@@ -4154,6 +4163,35 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
   }
   QMainWindow::closeEvent(event);
+}
+
+bool MainWindow::profileIsModified() const {
+  return d_->hasBaseline &&
+         core::storage::profileToJson(d_->profile) !=
+             core::storage::profileToJson(d_->baselineProfile);
+}
+
+void MainWindow::updateProfileHeader() {
+  if (d_->journalHeader == nullptr) return;
+  const QString name =
+      !d_->profilePath.isEmpty()
+          ? QFileInfo(d_->profilePath).completeBaseName()
+          : (!d_->profile.name.trimmed().isEmpty() ? d_->profile.name.trimmed()
+                                                   : QStringLiteral("none"));
+  d_->journalHeader->setText(
+      QStringLiteral("Journal of profile: %1%2")
+          .arg(name,
+               (profileIsModified() || d_->stale) ? QStringLiteral(" modified")
+                                                  : QString()));
+  d_->journalHeader->setToolTip(
+      QStringLiteral("Journal file: %1\nProfile file: %2")
+          .arg(d_->logPath.isEmpty() ? QStringLiteral("(disabled)") : d_->logPath,
+               d_->profilePath.isEmpty() ? QStringLiteral("(none)")
+                                         : d_->profilePath));
+  if (d_->profileEditButton != nullptr) {
+    d_->profileEditButton->setToolTip(
+        QStringLiteral("Edit %1\n\nShortcut: F4").arg(name));
+  }
 }
 
 void MainWindow::updateStateIcons() {
@@ -4199,6 +4237,7 @@ void MainWindow::updateStateIcons() {
     filters = icons::badgedIcon(filters, info);
   }
   d_->filtersButton->setIcon(filters);
+  updateProfileHeader();
 }
 
 void MainWindow::updateConflictUi() {

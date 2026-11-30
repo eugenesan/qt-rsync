@@ -4061,6 +4061,12 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QVERIFY(filters->x() < log->x());
   QVERIFY(log->x() < settings->x());
   QVERIFY(byAccessibleName(QStringLiteral("Open the backup directory")) == nullptr);
+  auto* journalHeader = window.findChild<QLabel*>(QStringLiteral("journal-header"));
+  QVERIFY(journalHeader != nullptr);
+  QVERIFY(journalHeader->text().startsWith(QStringLiteral("Journal of profile:")));
+  QVERIFY(journalHeader->toolTip().contains(QStringLiteral("Journal file:")));
+  QVERIFY(journalHeader->toolTip().contains(QStringLiteral("Profile file:")));
+  QVERIFY(editProfile->toolTip().startsWith(QStringLiteral("Edit ")));
   QCOMPARE(log->popupMode(), QToolButton::InstantPopup);
   QCOMPARE(log->menu()->actions().first()->text(),
            QStringLiteral("Open the log file"));
@@ -4087,6 +4093,7 @@ void UiTest::toolbarOrderAndLocationStaleness() {
 
   swap->click();
   QVERIFY(status->text().contains(QStringLiteral("Stale comparison")));
+  QVERIFY(journalHeader->text().contains(QStringLiteral("modified")));
   swap->click();
   QVERIFY(status->text().contains(QStringLiteral("Locations restored")));
   QCOMPARE(edits.at(0)->text(), gSrc + QLatin1Char('/'));

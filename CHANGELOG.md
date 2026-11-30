@@ -7,6 +7,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- The journal pane now has a header styled like the overview header:
+  "Journal of profile: <name> modified" when the profile or comparison is
+  changed, with a tooltip showing the journal and profile filenames. The Edit
+  Profile button's tooltip names the current profile.
+
 - Toolbar tweaks: Profiles now sits left of Filters, with a new **Edit Profile**
   button (`bookmark-edit-symbolic`) immediately to its right; the Log menu moved
   to just left of Settings. The Backup button was removed — its "Open backup
