@@ -283,6 +283,10 @@ QIcon toolbarIcon(const QString& name) {
     return themed({"bookmark-toolbar-symbolic", "quickopen-file-symbolic", "quickopen-file", "document-open"},
                   QStyle::SP_DialogOpenButton);
   }
+  if (name == QLatin1String("profile-edit")) {
+    return themed({"bookmark-edit-symbolic", "bookmark-edit"},
+                  QStyle::SP_DialogApplyButton);
+  }
 
   // Operation controls.
   if (name == QLatin1String("compare")) {

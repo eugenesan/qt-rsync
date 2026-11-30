@@ -7,6 +7,12 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Toolbar tweaks: Profiles now sits left of Filters, with a new **Edit Profile**
+  button (`bookmark-edit-symbolic`) immediately to its right; the Log menu moved
+  to just left of Settings. The Backup button was removed — its "Open backup
+  location" / "Configure backup dir" action now lives in the Profiles menu
+  below "Open profiles directory".
+
 - Completed rsync stats reporting: the final `total size is … speedup is …`
   line is now recognised as a summary line and reaches the journal, so the
   sync stats block matches rsync's own output.

@@ -439,7 +439,7 @@ class MainWindow::Private {
   QString profilePath;
   std::unique_ptr<core::storage::FileLock> profileLock;
   QToolButton* profileButton = nullptr;
-  QToolButton* backupButton = nullptr;
+  QToolButton* profileEditButton = nullptr;
   QToolButton* logButton = nullptr;
   QString logPath;
   QFile* logFile = nullptr;
@@ -675,13 +675,8 @@ MainWindow::MainWindow(QWidget* parent)
   toolbarLayout->addWidget(d_->pauseButton);
   setOperationControls(false);
 
-  // Toolbar: filters and the profile/backup/log menus.
+  // Toolbar: profiles, profile edit and filters.
   toolbarLayout->addWidget(verticalSeparator(toolbarRow));
-  addTool(d_->filtersButton, QStringLiteral("Filters"), QStringLiteral("filters"),
-          QStringLiteral(
-              "Edit the filter rules stored in the current profile. Save the "
-          "profile to keep them.\n\nShortcut: F7"));
-
   d_->profileButton = new MenuToolButton(toolbarRow);
   d_->profileButton->setIcon(icons::toolbarIcon(QStringLiteral("profile")));
   d_->profileButton->setAccessibleName(QStringLiteral("Manage Profiles"));
@@ -694,20 +689,21 @@ MainWindow::MainWindow(QWidget* parent)
           this, &MainWindow::updateProfileMenu);
   styleTool(d_->profileButton);
   toolbarLayout->addWidget(d_->profileButton);
-  auto* backupButton = new MenuToolButton(toolbarRow);
-  d_->backupButton = backupButton;
-  backupButton->setIcon(icons::toolbarIcon(QStringLiteral("backup")));
-  backupButton->setAccessibleName(QStringLiteral("Open the backup directory"));
-  backupButton->setToolTip(QStringLiteral("Open the backup directory"));
-  styleTool(backupButton);
-  toolbarLayout->addWidget(backupButton);
-  auto* logButton = new MenuToolButton(toolbarRow);
-  d_->logButton = logButton;
-  logButton->setIcon(icons::toolbarIcon(QStringLiteral("log")));
-  logButton->setAccessibleName(QStringLiteral("Open the log file"));
-  logButton->setToolTip(QStringLiteral("Open the log file"));
-  styleTool(logButton);
-  toolbarLayout->addWidget(logButton);
+
+  d_->profileEditButton = new QToolButton(toolbarRow);
+  d_->profileEditButton->setIcon(icons::toolbarIcon(QStringLiteral("profile-edit")));
+  d_->profileEditButton->setAccessibleName(QStringLiteral("Edit Profile"));
+  d_->profileEditButton->setToolTip(
+      QStringLiteral("Edit the current profile\n\nShortcut: F4"));
+  styleTool(d_->profileEditButton);
+  connect(d_->profileEditButton, &QAbstractButton::clicked,
+          this, &MainWindow::editProfile);
+  toolbarLayout->addWidget(d_->profileEditButton);
+
+  addTool(d_->filtersButton, QStringLiteral("Filters"), QStringLiteral("filters"),
+          QStringLiteral(
+              "Edit the filter rules stored in the current profile. Save the "
+          "profile to keep them.\n\nShortcut: F7"));
 
   const auto openLocation = [this](bool logging) {
     if (logging) {
@@ -798,8 +794,6 @@ MainWindow::MainWindow(QWidget* parent)
     button->setPopupMode(QToolButton::InstantPopup);
     button->setContextMenuPolicy(Qt::NoContextMenu);
   };
-  configureOpenMenu(backupButton, false);
-  configureOpenMenu(logButton, true);
   connect(d_->filtersButton, &QAbstractButton::clicked, this, [this]() {
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("Filters"));
@@ -883,6 +877,16 @@ MainWindow::MainWindow(QWidget* parent)
   d_->searchStatus->setMinimumWidth(52);
   d_->searchStatus->hide();
   toolbarLayout->addWidget(d_->searchStatus);
+
+  // The log menu sits immediately to the left of Settings.
+  auto* logButton = new MenuToolButton(toolbarRow);
+  d_->logButton = logButton;
+  logButton->setIcon(icons::toolbarIcon(QStringLiteral("log")));
+  logButton->setAccessibleName(QStringLiteral("Open the log file"));
+  logButton->setToolTip(QStringLiteral("Open the log file"));
+  styleTool(logButton);
+  configureOpenMenu(logButton, true);
+  toolbarLayout->addWidget(logButton);
 
   addTool(d_->settingsButton, QStringLiteral("Settings"),
           QStringLiteral("settings"), QStringLiteral("Settings\n\nShortcut: Ctrl+,"));
@@ -2702,13 +2706,6 @@ void MainWindow::refreshStaleness(const QString& reason, const QString& restored
 }
 
 void MainWindow::updateOpenButtonStates() {
-  if (d_->backupButton != nullptr) {
-    const bool configured = !d_->profile.backup.directory.trimmed().isEmpty();
-    d_->backupButton->setToolTip(
-        configured
-            ? QStringLiteral("Open the backup directory\nRight-click for more options.")
-            : QStringLiteral("Configure the backup directory\nRight-click for more options."));
-  }
   if (d_->logButton != nullptr) {
     const bool configured = !d_->logPath.isEmpty();
     d_->logButton->setToolTip(
@@ -4346,6 +4343,21 @@ void MainWindow::updateProfileMenu() {
             QDesktopServices::openUrl(
                 QUrl::fromLocalFile(core::paths::profilesDirectory()));
           });
+  const QString backupDir = d_->profile.backup.directory.trimmed();
+  if (backupDir.isEmpty()) {
+    connect(menu->addAction(QStringLiteral("Configure backup dir")),
+            &QAction::triggered, this,
+            [this]() { editProfileSection(QStringLiteral("backup")); });
+  } else {
+    connect(menu->addAction(QStringLiteral("Open backup location")),
+            &QAction::triggered, this, [backupDir]() {
+              QString path = backupDir;
+              if (path.startsWith(QLatin1String("~/"))) {
+                path = QDir::homePath() + path.mid(1);
+              }
+              QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            });
+  }
   connect(menu->addAction(QStringLiteral("Reset")), &QAction::triggered,
           this, &MainWindow::resetProfile);
 }

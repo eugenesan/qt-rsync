@@ -3913,7 +3913,8 @@ void UiTest::startupControlsAndDialogDefaults() {
       ++rightClickHints;
     }
   }
-  QVERIFY(rightClickHints >= 3);
+  // Profile and Log are the two remaining button-owned menus.
+  QVERIFY(rightClickHints >= 2);
 
   QMenu* profileMenu = nullptr;
   for (QToolButton* button : window.findChildren<QToolButton*>()) {
@@ -4049,15 +4050,33 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QVERIFY(settings->x() < layout->x());
   QVERIFY(swap->x() < window.findChild<QComboBox*>()->x() + 200);
   QVERIFY(byAccessibleName(QStringLiteral("Find next")) == nullptr);
-  QToolButton* backup = byAccessibleName(QStringLiteral("Open the backup directory"));
+  QToolButton* profiles = byAccessibleName(QStringLiteral("Manage Profiles"));
+  QToolButton* editProfile = byAccessibleName(QStringLiteral("Edit Profile"));
+  QToolButton* filters = byAccessibleName(QStringLiteral("Filters"));
   QToolButton* log = byAccessibleName(QStringLiteral("Open the log file"));
-  QVERIFY(backup != nullptr && log != nullptr);
-  QCOMPARE(backup->popupMode(), QToolButton::InstantPopup);
-  QCOMPARE(backup->menu()->actions().first()->text(),
-           QStringLiteral("Open the backup directory"));
+  QVERIFY(profiles != nullptr && editProfile != nullptr && filters != nullptr &&
+          log != nullptr);
+  QVERIFY(profiles->x() < editProfile->x());
+  QVERIFY(editProfile->x() < filters->x());
+  QVERIFY(filters->x() < log->x());
+  QVERIFY(log->x() < settings->x());
+  QVERIFY(byAccessibleName(QStringLiteral("Open the backup directory")) == nullptr);
+  QCOMPARE(log->popupMode(), QToolButton::InstantPopup);
   QCOMPARE(log->menu()->actions().first()->text(),
            QStringLiteral("Open the log file"));
   QCOMPARE(log->menu()->actions().at(1)->text(), QStringLiteral("Clear Log"));
+
+  const auto menuTexts = [profiles]() {
+    QMetaObject::invokeMethod(profiles->menu(), "aboutToShow");
+    QStringList texts;
+    for (QAction* action : profiles->menu()->actions()) texts << action->text();
+    return texts;
+  };
+  QVERIFY(menuTexts().contains(QStringLiteral("Configure backup dir")));
+  app::StartupOptions withBackup;
+  withBackup.backup = QStringLiteral("/tmp/qt-rsync-toolbar-backup");
+  window.applyStartupOptions(withBackup);
+  QVERIFY(menuTexts().contains(QStringLiteral("Open backup location")));
   QVERIFY(swap->parentWidget() != edits.at(0)->parentWidget());
 
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
