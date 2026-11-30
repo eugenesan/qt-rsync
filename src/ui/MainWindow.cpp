@@ -2371,6 +2371,7 @@ void MainWindow::filterUnchangedAgainstDestination() {
   int prunedAncestor = 0;
   int prunedNoDestination = 0;
   QStringList prunedExamples;
+  QStringList keptExamples;
   for (core::Change change : d_->inventoryChanges) {
     if (changedPaths.contains(change.path)) {
       ++prunedChanged;
@@ -2391,18 +2392,20 @@ void MainWindow::filterUnchangedAgainstDestination() {
     change.action = core::Action::NoChange;
     change.destinationSize = found->first;
     change.destinationTime = found->second;
+    if (keptExamples.size() < 8) keptExamples << change.path;
     filtered.append(change);
   }
   d_->inventoryChanges = filtered;
   if (core::perfEnabled()) {
     appendJournalLine(
         QStringLiteral("DEBUG unchanged filter: changed=%1 ancestor=%2 "
-                       "not-in-destination=%3 kept=%4; examples: %5")
+                       "not-in-destination=%3 kept=%4; pruned: %5; kept: %6")
             .arg(prunedChanged)
             .arg(prunedAncestor)
             .arg(prunedNoDestination)
             .arg(filtered.size())
-            .arg(prunedExamples.join(QStringLiteral(", "))));
+            .arg(prunedExamples.join(QStringLiteral(", ")))
+            .arg(keptExamples.join(QStringLiteral(", "))));
   }
 }
 
