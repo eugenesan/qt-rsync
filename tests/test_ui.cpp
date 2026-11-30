@@ -235,6 +235,7 @@ class UiTest : public QObject {
   void homeEndJumpToTheVisibleEdges();
   void ctrlUpDownWalkTheHierarchy();
   void leftRightFoldAndNavigateFolders();
+  void verticalKeysStillNavigateAfterFolding();
   void filterCheckboxesSupportInvertedClicks();
   void resetExclusionsKeepsOtherDecisions();
   void actionFilterHidesUnrelatedDirectories();
@@ -269,6 +270,10 @@ class UiTest : public QObject {
   void overviewKeepsExpandedFoldersAcrossDecisions();
   void contextMenuOffersExternalTools();
   void foldingRefreshesViewsAndOverview();
+  void collapseAllKeepsTheRootAndTopLevelFolders();
+  void unchangedInventoryKeepsFocusAndRows();
+  void zeroChangeComparisonGathersUnchangedOnToggle();
+  void dirPairStartupUsesTemporaryDefaultProfile();
   void settingsUsePlainTextFormats();
   void startupControlsAndDialogDefaults();
   void commandPreviewIsTemporaryJournalEntry();
@@ -2497,6 +2502,89 @@ void UiTest::leftRightFoldAndNavigateFolders() {
   QTest::keyClick(source, Qt::Key_Right);
   QTest::keyClick(source, Qt::Key_Right);
   QVERIFY(view.store().row_of_id.at(docsId->second) >= 0);
+  view.close();
+}
+
+void UiTest::verticalKeysStillNavigateAfterFolding() {
+  ui::ComparisonView view;
+  QVector<core::Change> changes;
+  for (int index = 0; index < 6; ++index) {
+    core::Change change;
+    change.path = QStringLiteral("docs/f%1.txt").arg(index);
+    change.action = core::Action::Create;
+    change.kind = core::Kind::File;
+    change.size = 1;
+    changes << change;
+    change.path = QStringLiteral("pics/g%1.txt").arg(index);
+    changes << change;
+  }
+  view.setChanges(changes);
+  view.show();
+  QTest::qWait(1);
+  const auto panes = view.findChildren<QTableView*>();
+  QCOMPARE(panes.size(), 3);
+  const auto docs = view.store().path_to_id.find("docs");
+  QVERIFY(docs != view.store().path_to_id.end());
+
+  for (int pane : {0, 2}) {
+    auto* table = panes.at(pane);
+    view.selectPath(QStringLiteral("docs"));
+    QVERIFY(table->currentIndex().isValid());
+    QVERIFY2(!table->horizontalHeader()->isSectionHidden(
+                 table->currentIndex().column()),
+             "current cell must be on a visible column");
+    QTest::keyClick(table, Qt::Key_Left);
+    QVERIFY(view.store().is_collapsed(docs->second));
+    QVERIFY(table->currentIndex().isValid());
+    const int row = table->currentIndex().row();
+    QTest::keyClick(table, Qt::Key_Down);
+    QVERIFY2(table->currentIndex().row() > row, "Down must move after folding");
+    QTest::keyClick(table, Qt::Key_Up);
+    QCOMPARE(table->currentIndex().row(), row);
+    QTest::keyClick(table, Qt::Key_PageDown);
+    QVERIFY(table->currentIndex().row() > row);
+    view.selectPath(QStringLiteral("docs"));
+    QTest::keyClick(table, Qt::Key_Right);  // restore expansion
+    QVERIFY(!view.store().is_collapsed(docs->second));
+  }
+  view.close();
+}
+
+void UiTest::collapseAllKeepsTheRootAndTopLevelFolders() {
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("docs/a.txt"),
+                               QStringLiteral("docs/sub/b.txt"),
+                               QStringLiteral("pics/c.txt")}));
+  view.show();
+  QTest::qWait(1);
+  auto& store = view.store();
+  const int before = static_cast<int>(store.visible.size());
+  const auto root = store.path_to_id.find(model::DataStore::root_path());
+  const auto docs = store.path_to_id.find("docs");
+  const auto sub = store.path_to_id.find("docs/sub");
+  const auto pics = store.path_to_id.find("pics");
+  QVERIFY(root != store.path_to_id.end() && docs != store.path_to_id.end() &&
+          sub != store.path_to_id.end() && pics != store.path_to_id.end());
+
+  view.selectPath(QStringLiteral("docs/a.txt"));
+  view.foldAll(true);
+
+  QVERIFY2(!store.is_collapsed(root->second), "root must stay open");
+  QVERIFY(store.is_collapsed(docs->second));
+  QVERIFY(store.is_collapsed(sub->second));
+  QVERIFY(store.is_collapsed(pics->second));
+  QVERIFY2(store.visible.size() > 1, "collapse all must not empty the list");
+  QStringList visible;
+  for (int id : store.visible) visible << QString::fromStdString(store.paths[id]);
+  QVERIFY(visible.contains(QStringLiteral("docs")));
+  QVERIFY(visible.contains(QStringLiteral("pics")));
+  QVERIFY(!visible.contains(QStringLiteral("docs/a.txt")));
+  auto* source = view.findChildren<QTableView*>().first();
+  QVERIFY(source->currentIndex().isValid());
+
+  view.foldAll(false);
+  QVERIFY(!store.is_collapsed(docs->second));
+  QCOMPARE(static_cast<int>(store.visible.size()), before);
   view.close();
 }
 
@@ -5691,6 +5779,154 @@ void UiTest::journalWarnsWhenLogIsLarge() {
   QFile::remove(logPath);
   settings.setValue(QStringLiteral("logging/size_warning_mb"), 1024);
   core::storage::setCurrentProfilePath(previous);
+}
+
+void UiTest::unchangedInventoryKeepsFocusAndRows() {
+  FakeRsync rsync(
+      "case \"$*\" in "
+      "*--list-only*) printf '%s\\n' "
+      "'-rw-r--r-- 1024 2026/11/29 10:00:00 same.txt' ;; "
+      "*) printf '%s\\n' "
+      "'*deleting|qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt' ;; "
+      "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->setText(gSrc);
+  window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))->setText(gDst);
+  window.show();
+  window.activateWindow();
+  const auto tables = window.findChildren<QTableView*>();
+  QCOMPARE(tables.size(), 3);
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) button->click();
+  }
+  auto* status = window.findChild<QLineEdit*>(QStringLiteral("status-label"));
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  for (QTableView* table : tables) {
+    QVERIFY(table->currentIndex().isValid());
+    QCOMPARE(table->currentIndex().row(), 1);
+  }
+
+  auto* unchanged =
+      window.findChild<QCheckBox*>(QStringLiteral("unchanged-checkbox"));
+  QVERIFY(unchanged != nullptr);
+  unchanged->setChecked(true);
+  auto* journal = window.findChild<QPlainTextEdit*>();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      journal->toPlainText().contains(QStringLiteral("Unchanged items:")), 5000);
+  for (QTableView* table : tables) {
+    QVERIFY2(table->currentIndex().isValid(),
+             "inventory must not clear the focused row");
+  }
+  const auto visiblePaths = [&window]() {
+    QStringList paths;
+    auto* comparison = window.findChild<ui::ComparisonView*>();
+    for (int id : comparison->store().visible) {
+      paths << QString::fromStdString(comparison->store().paths[id]);
+    }
+    return paths;
+  };
+  QVERIFY(visiblePaths().contains(QStringLiteral("same.txt")));
+
+  // NoChange rows must stay visible even when the Delete action is filtered
+  // out: they are not one of the five action checkboxes.
+  auto* deleteBox =
+      window.findChild<QCheckBox*>(QStringLiteral("delete-checkbox"));
+  QVERIFY(deleteBox != nullptr);
+  deleteBox->setChecked(false);
+  QVERIFY(visiblePaths().contains(QStringLiteral("same.txt")));
+}
+
+void UiTest::zeroChangeComparisonGathersUnchangedOnToggle() {
+  FakeRsync rsync(
+      "case \"$*\" in "
+      "*--list-only*) printf '%s\\n' "
+      "'-rw-r--r-- 1024 2026/11/29 10:00:00 same.txt' ;; "
+      "*) exit 0 ;; "
+      "esac\n");
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->setText(gSrc);
+  window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))->setText(gDst);
+  window.show();
+  window.activateWindow();
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) button->click();
+  }
+  auto* status = window.findChild<QLineEdit*>(QStringLiteral("status-label"));
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete: 0")), 5000);
+  auto* table = window.findChildren<QTableView*>().first();
+  QVERIFY(table != nullptr);
+  QCOMPARE(table->model()->rowCount(), 1);  // root only
+
+  auto* unchanged =
+      window.findChild<QCheckBox*>(QStringLiteral("unchanged-checkbox"));
+  QVERIFY(unchanged != nullptr);
+  unchanged->setChecked(true);
+  QTRY_VERIFY_WITH_TIMEOUT(table->model()->rowCount() > 1, 5000);
+  auto* comparison = window.findChild<ui::ComparisonView*>();
+  QStringList paths;
+  for (int id : comparison->store().visible) {
+    paths << QString::fromStdString(comparison->store().paths[id]);
+  }
+  QVERIFY(paths.contains(QStringLiteral("same.txt")));
+}
+
+void UiTest::dirPairStartupUsesTemporaryDefaultProfile() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  EnvGuard config("XDG_CONFIG_HOME");
+  EnvGuard state("XDG_STATE_HOME");
+  EnvGuard cache("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
+  qputenv("XDG_STATE_HOME", root.path().toUtf8());
+  qputenv("XDG_CACHE_HOME", root.path().toUtf8());
+
+  core::SyncProfile real;
+  real.name = QStringLiteral("real");
+  real.source.path = QStringLiteral("/real/src");
+  real.destination.path = QStringLiteral("/real/dst");
+  real.transfer.mode = core::SyncMode::Mirror;
+  real.backup.directory = QStringLiteral("/real/bak");
+  const QString realPath =
+      core::paths::profilesDirectory() + QStringLiteral("/real.json");
+  QFileInfo(realPath).absoluteDir().mkpath(QStringLiteral("."));
+  core::storage::saveProfile(realPath, real);
+  core::storage::setCurrentProfilePath(realPath);
+
+  QString error;
+  const auto options = app::StartupOptions::parse(
+      {QStringLiteral("qt-rsync"), QStringLiteral("--dir-pair"),
+       QStringLiteral("/cli/src"), QStringLiteral("/cli/dst"),
+       QStringLiteral("--backup"), QStringLiteral("/cli/bak"),
+       QStringLiteral("--mode"), QStringLiteral("new-only")}, &error);
+  QVERIFY(error.isEmpty());
+
+  const QString tempPath =
+      core::paths::profilesDirectory() + QStringLiteral("/default~tmp.json");
+  {
+    ui::MainWindow window(options);
+    window.applyStartupOptions(options);
+    const auto edits = QList<QLineEdit*>{
+        window.findChild<QLineEdit*>(QStringLiteral("source-edit")),
+        window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))};
+    QCOMPARE(edits.at(0)->text(), QStringLiteral("/cli/src/"));
+    QCOMPARE(edits.at(1)->text(), QStringLiteral("/cli/dst/"));
+    QVERIFY(QFile::exists(tempPath));
+    QVERIFY(QFile::exists(tempPath + QStringLiteral(".lock")));
+    QVERIFY(!QFile::exists(realPath + QStringLiteral(".lock")));
+    QCOMPARE(core::storage::currentProfilePath(), realPath);
+    auto* journal = window.findChild<QPlainTextEdit*>();
+    QVERIFY(journal->toPlainText().contains(QStringLiteral("temporary profile")));
+    QVERIFY(!journal->toPlainText().contains(
+        QStringLiteral("Profile loaded automatically")));
+  }
+  QVERIFY(!QFile::exists(tempPath));
+  QVERIFY(!QFile::exists(tempPath + QStringLiteral(".lock")));
+  const core::SyncProfile after = core::storage::loadProfile(realPath);
+  QCOMPARE(after.source.path, QStringLiteral("/real/src"));
+  QCOMPARE(after.transfer.mode, core::SyncMode::Mirror);
+  QCOMPARE(after.backup.directory, QStringLiteral("/real/bak"));
 }
 
 QTEST_MAIN(UiTest)

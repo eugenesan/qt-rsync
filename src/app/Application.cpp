@@ -66,7 +66,7 @@ int run(int argc, char** argv) {
     return 0;
   }
 
-  ui::MainWindow window;
+  ui::MainWindow window(options);
   if (window.startupAborted()) return 0;
   window.applyStartupOptions(options);
   window.show();

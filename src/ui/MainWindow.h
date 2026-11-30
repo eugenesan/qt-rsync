@@ -29,6 +29,7 @@ class MainWindow : public QMainWindow {
                                    bool hasProfilePath);
 
   explicit MainWindow(QWidget* parent = nullptr);
+  MainWindow(const app::StartupOptions& options, QWidget* parent = nullptr);
   ~MainWindow() override;
 
   void applyStartupOptions(const app::StartupOptions& options);
@@ -89,6 +90,7 @@ class MainWindow : public QMainWindow {
   void applyLoadedProfile(const core::SyncProfile& profile,
                           const QString& diagnostic = QString());
   bool openTemporaryProfileCopy(const QString& original, QString name);
+  bool openStartupTemporaryProfile();
   void editProfileSection(const QString& section);
   // Plays the completion sound unless the comparison just played its own.
   void completeUnchangedItems(bool sound = true);

@@ -479,6 +479,9 @@ class MainWindow::Private {
 };
 
 MainWindow::MainWindow(QWidget* parent)
+    : MainWindow(app::StartupOptions(), parent) {}
+
+MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* parent)
     : QMainWindow(parent), d_(new Private) {
   // All transient files live in one flat directory per process. The PID makes
   // it unique, so no random suffix is needed; the destructor removes it.
@@ -1342,7 +1345,7 @@ MainWindow::MainWindow(QWidget* parent)
   });
   connect(d_->filterBar, &ActionFilterBar::unchangedToggled, this,
           [this](bool enabled) {
-            if (enabled && !d_->unchangedLoaded && !d_->changes.isEmpty() &&
+            if (enabled && !d_->unchangedLoaded &&
                 d_->inventoryProcess->state() == QProcess::NotRunning) {
               startInventory();
             }
@@ -1609,7 +1612,13 @@ MainWindow::MainWindow(QWidget* parent)
   applyActionColours();
   updateConflictUi();
   updateStateIcons();
-  restoreProfile();
+  if (!startupOptions.source.isEmpty() || !startupOptions.destination.isEmpty()) {
+    // CLI locations must not be written into a recent profile. Start from a
+    // "default" profile (or built-in defaults) in an isolated temp copy.
+    openStartupTemporaryProfile();
+  } else {
+    restoreProfile();
+  }
   updateOpenButtonStates();
   restoreWindowState();
 
@@ -1730,6 +1739,11 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
     if (!missing.isEmpty()) {
       setStatus(QStringLiteral("Missing: ") + missing.join(QLatin1Char(' ')));
     }
+  }
+  if (d_->tempProfile && !options.compare) {
+    setStatus(QStringLiteral("Command-line locations loaded into %1. Click "
+                             "Compare to continue.")
+                  .arg(QFileInfo(d_->profilePath).fileName()));
   }
 }
 
@@ -2324,9 +2338,14 @@ void MainWindow::filterUnchangedAgainstDestination() {
   // listings, excluding paths that already changed and their ancestors. The
   // destination listing was cached during Compare, so only Source is listed
   // again when the user asks for unchanged items.
+  const auto normalizedPath = [](const QString& path) {
+    QString value = path;
+    while (value.size() > 1 && value.endsWith(QLatin1Char('/'))) value.chop(1);
+    return value;
+  };
   QSet<QString> changedPaths;
   for (const core::Change& change : d_->changes) {
-    changedPaths.insert(change.path);
+    changedPaths.insert(normalizedPath(change.path));
   }
   QSet<QString> ancestorPaths;
   for (const QString& path : changedPaths) {
@@ -2414,6 +2433,7 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   if (!d_->destinationListingCache.isEmpty()) {
     completeUnchangedItems();
     d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
+    d_->comparison->focusPane(0);
     d_->overview->rebuildForDecision(d_->comparison->store());
     d_->progress->hide();
     return;
@@ -2635,6 +2655,7 @@ void MainWindow::finishComparison() {
         // Finishes together with the comparison, whose sound just played.
         completeUnchangedItems(false);
         d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
+        d_->comparison->focusPane(0);
         d_->overview->rebuildForDecision(d_->comparison->store());
       } else {
         setOperationControls(false);
@@ -3756,6 +3777,27 @@ bool MainWindow::openTemporaryProfileCopy(const QString& original, QString name)
   openSessionLog(QFileInfo(path).completeBaseName());
   updateStateIcons();
   setStatus(QStringLiteral("Using temporary profile: %1").arg(QFileInfo(path).fileName()));
+  return true;
+}
+
+bool MainWindow::openStartupTemporaryProfile() {
+  QString original = core::paths::profilesDirectory() + QStringLiteral("/default.json");
+  if (!QFile::exists(original)) {
+    original = d_->tempRoot + QStringLiteral("/default.json");
+    QFileInfo(original).absoluteDir().mkpath(QStringLiteral("."));
+    core::storage::saveProfile(original, core::SyncProfile());
+  }
+  if (!openTemporaryProfileCopy(original, QStringLiteral("default~tmp"))) {
+    const QString fallback = QStringLiteral("default~tmp%1")
+                                 .arg(QCoreApplication::applicationPid());
+    if (!openTemporaryProfileCopy(original, fallback)) {
+      applyLoadedProfile(core::SyncProfile(), QString());
+      return false;
+    }
+  }
+  appendJournalLine(
+      QStringLiteral("Command-line locations use temporary profile %1.")
+          .arg(QFileInfo(d_->profilePath).fileName()));
   return true;
 }
 

@@ -58,6 +58,7 @@ class ComparisonView : public QWidget {
   [[nodiscard]] QStringList searchMatches(const QString& text) const;
   void foldCurrent(int pane, bool collapse);
   void foldAll(bool collapse);
+  void applyFold(int id, bool collapsed);
   void applyDestinationMetadata(
       const QHash<QString, QPair<qlonglong, QString>>& metadata);
   void markDelete(const QString& path);

@@ -45,8 +45,8 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete: **73 core, 128 UI
-(201 test functions, excluding `initTestCase`), plus the `install` CTest
+QtTest is the only test suite; the port is complete: **73 core, 133 UI
+(206 test functions, excluding `initTestCase`), plus the `install` CTest
 target**. CTest has exactly these three targets; the large-tree benchmark is
 opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
 sandbox XDG config/state/cache into a `QTemporaryDir` and use a fake rsync on

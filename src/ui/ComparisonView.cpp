@@ -162,11 +162,8 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     auto* delegate = new NativeDelegate(&store_, pane, this);
     delegate->setDecisionCallback(
         [this](const QString& path, int decision) { applyDecision(path, decision); });
-    delegate->setCollapseCallback([this](int id, bool collapsed) {
-      store_.set_collapsed(id, collapsed);
-      store_.rebuild_visible();
-      for (model::TableModel* model : models_) model->reset();
-    });
+    delegate->setCollapseCallback(
+        [this](int id, bool collapsed) { applyFold(id, collapsed); });
     views_[pane]->setItemDelegate(delegate);
     delegates_.append(delegate);
   }
@@ -254,20 +251,36 @@ void ComparisonView::setStale(bool stale) {
 void ComparisonView::applyFilters() {
   core::ScopedPerf perf("ui.applyFilters");
   if (filterBar_ == nullptr) return;
+  const QString currentPath = views_.isEmpty()
+                                  ? QString()
+                                  : views_.first()
+                                        ->currentIndex()
+                                        .data(Qt::UserRole)
+                                        .toString();
   int mask = 0;
   for (int action = 0; action < 5; ++action) {
     if (filterBar_->actionVisible(action)) mask |= (1 << action);
   }
+  // NoChange rows come from the unchanged inventory. They are not one of the
+  // five action checkboxes, so keep them allowed whenever Show Unchanged is on
+  // (qpy adds NO_CHANGE to the visible action set for the same reason).
+  if (store_.show_unchanged) mask |= (1 << 5);
   // 0 is the "no filtering" sentinel in DataStore, so an all-off bar needs
   // its own value; otherwise Ctrl+click Show excluded leaves every action
   // visible and merely adds the excluded rows.
-  store_.action_mask = (mask == 0x1F) ? 0 : (mask == 0 ? -2 : mask);
+  const int allVisible = store_.show_unchanged ? 0x3F : 0x1F;
+  store_.action_mask = (mask == allVisible) ? 0 : (mask == 0 ? -2 : mask);
   store_.show_excluded = filterBar_->showExcluded();
   store_.filter_directories = filterBar_->filterDirectories();
   store_.conflicts_only = store_.conflicts_visible && filterBar_->showConflicts();
   store_.dirs_only = false;
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
+  if (!currentPath.isEmpty()) {
+    selectPath(currentPath);
+  } else if (!store_.visible.empty()) {
+    selectRow(firstItemRow());
+  }
   emit viewChanged();
 }
 
@@ -290,9 +303,9 @@ void ComparisonView::setShowUnchanged(bool show) {
   core::ScopedPerf perf("ui.showUnchanged");
   if (store_.show_unchanged == show) return;
   store_.show_unchanged = show;
-  store_.rebuild_visible();
-  for (model::TableModel* model : models_) model->reset();
-  emit viewChanged();
+  // Unchanged rows under a folded folder would be counted but never shown.
+  if (show) foldAll(false);
+  applyFilters();
 }
 
 void ComparisonView::setActionColours(const QVector<QString>& colours) {
@@ -386,8 +399,19 @@ void ComparisonView::applyDestinationMetadata(
                       std::make_pair(static_cast<long long>(it.value().first),
                                      it.value().second.toStdString()));
   }
+  const QString currentPath = views_.isEmpty()
+                                  ? QString()
+                                  : views_.first()
+                                        ->currentIndex()
+                                        .data(Qt::UserRole)
+                                        .toString();
   store_.apply_destination_metadata(std::move(converted), false);
   for (model::TableModel* model : models_) model->reset();
+  if (!currentPath.isEmpty()) {
+    selectPath(currentPath);
+  } else if (!store_.visible.empty()) {
+    selectRow(firstItemRow());
+  }
   // Destination sizes and dates are not a decision: emitting
   // decisionChanged here dropped the verified state and dirtied the plan
   // after every compare. Callers refresh the overview themselves.
@@ -484,7 +508,9 @@ void ComparisonView::endDecisionBatch() {
 }
 
 int ComparisonView::visibleColumn(int pane) const {
-  return pane == 1 ? 4 : 0;
+  if (pane == 1) return 4;  // Decisions shows only this column.
+  if (pane == 2) return 5;  // Destination name column; column 0 is hidden.
+  return 0;
 }
 
 void ComparisonView::selectRow(int row) {
@@ -497,6 +523,9 @@ void ComparisonView::selectRow(int row) {
     if (!index.isValid()) continue;
     view->selectionModel()->setCurrentIndex(
         index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    // Model resets clear the view-level current index; keep it in step with
+    // the selection so Qt's Up/Down and PageUp/PageDown keep working.
+    view->setCurrentIndex(index);
     view->scrollTo(index, QAbstractItemView::EnsureVisible);
   }
   selecting_ = false;
@@ -886,13 +915,7 @@ bool ComparisonView::handleCollapseKey(int pane, int key) {
     const bool collapsed = store_.is_collapsed(id);
     if (key == Qt::Key_Left) {
       if (!collapsed) {
-        store_.set_collapsed(id, true);
-        store_.rebuild_visible();
-        for (model::TableModel* model : models_) model->reset();
-        if (id < static_cast<int>(store_.row_of_id.size()) &&
-            store_.row_of_id[id] >= 0) {
-          selectRow(store_.row_of_id[id]);
-        }
+        applyFold(id, true);
       } else {
         int parent = id < static_cast<int>(store_.parents.size())
                          ? store_.parents[id] : -1;
@@ -908,13 +931,7 @@ bool ComparisonView::handleCollapseKey(int pane, int key) {
     }
     if (key == Qt::Key_Right) {
       if (collapsed) {
-        store_.set_collapsed(id, false);
-        store_.rebuild_visible();
-        for (model::TableModel* model : models_) model->reset();
-        if (id < static_cast<int>(store_.row_of_id.size()) &&
-            store_.row_of_id[id] >= 0) {
-          selectRow(store_.row_of_id[id]);
-        }
+        applyFold(id, false);
       } else if (row + 1 < static_cast<int>(store_.visible.size())) {
         const int candidate = store_.visible[row + 1];
         const int parent = candidate < static_cast<int>(store_.parents.size())
@@ -954,6 +971,9 @@ void ComparisonView::selectPath(const QString& path) {
     // must replace the selection, not accumulate it.
     view->selectionModel()->setCurrentIndex(
         index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    // Model resets clear the view-level current index; keep it in step with
+    // the selection so Qt's Up/Down and PageUp/PageDown keep working.
+    view->setCurrentIndex(index);
     view->scrollTo(index, QAbstractItemView::EnsureVisible);
   }
 }
@@ -1065,23 +1085,43 @@ void ComparisonView::foldCurrent(int pane, bool collapse) {
   }
   const QString path = QString::fromStdString(store_.paths[id]);
   if (path == QString::fromStdString(model::DataStore::root_path())) return;
-  store_.set_collapsed(id, collapse);
+  applyFold(id, collapse);
+  selectPath(path);
+}
+
+void ComparisonView::applyFold(int id, bool collapsed) {
+  if (id < 0 || id >= static_cast<int>(store_.is_dir.size()) ||
+      !store_.is_dir[id]) return;
+  // The virtual root is the tree container; folding it hides every row.
+  if (store_.paths[id] == model::DataStore::root_path()) return;
+  store_.set_collapsed(id, collapsed);
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
   // A short tree leaves large parts of each viewport empty. Force a full
   // repaint so stale rows are cleared instead of being painted over the panes
   // below, and refresh the overview counts.
   for (QTableView* view : views_) view->viewport()->update();
-  selectPath(path);
+  if (id < static_cast<int>(store_.row_of_id.size()) &&
+      store_.row_of_id[id] >= 0) {
+    selectRow(store_.row_of_id[id]);
+  } else if (!store_.visible.empty()) {
+    selectRow(0);
+  }
   emit viewChanged();
 }
 
 void ComparisonView::foldAll(bool collapse) {
+  const std::string root = model::DataStore::root_path();
+  const auto& children = store_.children();
   for (std::size_t id = 0; id < store_.is_dir.size(); ++id) {
-    if (store_.is_dir[id]) store_.set_collapsed(static_cast<int>(id), collapse);
+    if (!store_.is_dir[id]) continue;
+    if (id < store_.paths.size() && store_.paths[id] == root) continue;
+    if (collapse && (id >= children.size() || children[id].empty())) continue;
+    store_.set_collapsed(static_cast<int>(id), collapse);
   }
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
+  if (!store_.visible.empty()) selectRow(0);
   for (QTableView* view : views_) view->viewport()->update();
   emit viewChanged();
 }

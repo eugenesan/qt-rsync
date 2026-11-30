@@ -15,8 +15,8 @@ ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 wins over `QT_RSYNC_BUILD_DIR` (default `/tmp/opencode/qt-rsync-build`), and
 every remaining argument is forwarded to CMake. Qt tests use `Qt6::Test`;
 `test.sh` exports `QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets:
-`core` (73 cases), `ui` (128 cases) and `install` (packaging staging check) —
-201 test functions in total, excluding each suite's `initTestCase`. The
+`core` (73 cases), `ui` (133 cases) and `install` (packaging staging check) —
+206 test functions in total, excluding each suite's `initTestCase`. The
 large-tree benchmark is opt-in and **not** registered with CTest.
 
 Single tests / listing functions use the binaries under the build directory:

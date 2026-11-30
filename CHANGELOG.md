@@ -7,6 +7,22 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Fixed keyboard navigation after folding a folder: the destination pane's
+  current cell now uses a visible column, model resets restore the current
+  index, and chevron folds route through the same helper as keyboard folds.
+  "Collapse All Folders" no longer collapses the virtual root (which emptied
+  the list) and skips empty folders.
+- Fixed unchanged-item handling: Show Unchanged now gathers items even when a
+  comparison had zero changes; NoChange rows stay visible when action filters
+  are tightened; folded ancestors are expanded when unchanged rows are shown;
+  metadata resets preserve the focused row; inventory paths are normalised
+  before matching. Added regression tests for all of these.
+- `--dir-pair` now starts an isolated temporary profile based on `default.json`
+  (or built-in defaults) instead of modifying a restored recent profile. The
+  real profile is neither locked nor changed, `profile/current_path` is
+  untouched, and the temp profile is discarded on exit or promoted on Save As.
+- Test counts: 73 core and 133 UI cases (206).
+
 - The journal pane now has a header styled like the overview header:
   "Journal of profile: <name> modified" when the profile or comparison is
   changed, with a tooltip showing the journal and profile filenames. The Edit
