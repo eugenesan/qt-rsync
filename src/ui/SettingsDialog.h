@@ -4,6 +4,7 @@
 
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 class QTableWidget;
 class QTabWidget;
 
@@ -26,6 +27,7 @@ class SettingsDialog : public QDialog {
   QTabWidget* tabs_ = nullptr;
   QCheckBox* sound_ = nullptr;
   QCheckBox* timing_ = nullptr;
+  QSpinBox* logSizeWarning_ = nullptr;
   QCheckBox* verification_ = nullptr;
   QCheckBox* verificationRsync_ = nullptr;
   QCheckBox* sessionLogging_ = nullptr;

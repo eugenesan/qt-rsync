@@ -5,7 +5,15 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
 2026-11-28 and 0.3.1 on 2026-11-29.
 
-## 0.3.1 — 2026-11-29
+## Unreleased
+
+- Fixed the profile lock not being cleared on exit: `FileLock` now releases in
+  its destructor, so the `unique_ptr` in `MainWindow` removes `<profile>.lock`
+  when the window is destroyed. Added core and UI regression tests.
+- Ported the log-size warning from qpy: Settings → Advanced now has a
+  "Warn when the journal grows above" spinner (default **1024 MB**). Once per
+  opened log, the journal records an orange warning pointing at Clear Log;
+  the flag resets when the log is opened or cleared.
 
 - Compare now shows "Comparing... building file list" until rsync emits its
   first itemized record, instead of a zero count that looked like a stalled
@@ -38,8 +46,9 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   reports named `<profile>-<report|plan|comparison|rsync>-<timestamp>.txt`.
   No random-suffix `QTemporaryFile`/`QTemporaryDir` is used for these purposes,
   and reports no longer accumulate in the XDG cache. Pre-1.x filenames are
-  ignored, not migrated. See ADR-015. Test counts are 72 core and 126 UI
-  cases (198); `tempRootHoldsSpoolRulesDiffAndReports` covers the new layout.
+  ignored, not migrated. See ADR-015. Test counts were 72 core and 126 UI
+  cases (198) at release; `tempRootHoldsSpoolRulesDiffAndReports` covers the
+  new layout.
 - The exit "Save profile" prompt now has a Cancel button, so its window close
   button dismisses it and keeps the application open instead of leaving a
   stranded modal dialog. Saving (including Save As) also refreshes the profile
@@ -78,7 +87,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   diagnostics" checkbox is gone and `logging/debug` is no longer read or
   written; an old value in a settings file is ignored. The new `--debug`
   startup option enables the same diagnostics for one launch without
-  changing the setting. Test counts are now 72 core and 126 UI cases (198);
+  changing the setting. Test counts at release were 72 core and 126 UI cases (198);
   `debugFlagEnablesDiagnosticsForLaunch` covers the CLI override.
 - `build.sh` and `test.sh` accept `--build-dir PATH` (`--build-dir=PATH` or a
   bare first path also works). The argument overrides `QT_RSYNC_BUILD_DIR`;

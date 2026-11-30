@@ -448,6 +448,9 @@ class MainWindow::Private {
   QString logProfile = QStringLiteral("session");
   // --no-log-file disables both persistent logs for this launch.
   bool noLogFileForLaunch = false;
+  // Journal size warning (Settings > Advanced), once per opened log.
+  int logSizeWarningMb = 1024;
+  bool logSizeWarned = false;
   // Raw rsync output goes to <profile>-rsync.log independently of whether the
   // session journal is enabled.
   bool rawRsyncLogging = false;
@@ -751,6 +754,7 @@ MainWindow::MainWindow(QWidget* parent)
     };
     truncateLog(d_->logFile, core::paths::appLogPath(d_->logProfile));
     truncateLog(d_->rsyncLogFile, core::paths::rsyncLogPath(d_->logProfile));
+    d_->logSizeWarned = false;
     setStatus(QStringLiteral("Log files cleared."));
   };
   const auto configureLocation = [this](bool logging) {
@@ -1832,6 +1836,15 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
     d_->logFile->write(
         (sessionLogTimestamp() + QLatin1Char(' ') + text + QLatin1Char('\n')).toUtf8());
     d_->logFile->flush();
+    if (!d_->logSizeWarned && d_->logSizeWarningMb > 0 &&
+        d_->logFile->size() >=
+            static_cast<qint64>(d_->logSizeWarningMb) * 1024 * 1024) {
+      d_->logSizeWarned = true;
+      appendJournalLine(
+          QStringLiteral("Warning: the journal reached %1 MB. Use the Log "
+                         "button's menu to Clear Log.")
+              .arg(d_->logSizeWarningMb));
+    }
   }
   d_->journalWriteNs += writeClock.nsecsElapsed();
 }
@@ -3618,6 +3631,7 @@ void MainWindow::openSessionLog(const QString& name) {
   // rsync log opened independently by recordRsyncOutput().
   d_->logProfile = core::paths::sanitizeProfileName(name);
   d_->logPath = core::paths::appLogPath(d_->logProfile);
+  d_->logSizeWarned = false;
   refreshDiagnosticsSettings();
   if (d_->noLogFileForLaunch ||
       !settings.value(QStringLiteral("logging/enabled"), true).toBool()) {
@@ -4042,6 +4056,8 @@ void MainWindow::refreshDiagnosticsSettings() {
   d_->rawRsyncLogging =
       !d_->noLogFileForLaunch &&
       settings.value(QStringLiteral("logging/rsync_output"), false).toBool();
+  d_->logSizeWarningMb =
+      settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt();
 }
 
 void MainWindow::flushSettings() {

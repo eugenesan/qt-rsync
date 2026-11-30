@@ -322,6 +322,8 @@ class UiTest : public QObject {
   void exitPromptCancelReturnsCancel();
   void debugReportsFirstStdoutRead();
   void compareShowsFileListPhase();
+  void profileLockReleasedWhenWindowDestroyed();
+  void journalWarnsWhenLogIsLarge();
 };
 
 void UiTest::initTestCase() {
@@ -5612,6 +5614,57 @@ void UiTest::compareShowsFileListPhase() {
   QVERIFY(status->text().startsWith(QStringLiteral("Comparing... building file list")));
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+}
+
+void UiTest::profileLockReleasedWhenWindowDestroyed() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString path = dir.path() + QStringLiteral("/lock.json");
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(gSrc);
+  profile.destination = core::parseEndpoint(gDst);
+  core::storage::saveProfile(path, profile);
+  const QString previous = core::storage::currentProfilePath();
+  core::storage::setCurrentProfilePath(path);
+  {
+    ui::MainWindow window;
+    QVERIFY(QFile::exists(path + QStringLiteral(".lock")));
+  }
+  core::storage::setCurrentProfilePath(previous);
+  QVERIFY(!QFile::exists(path + QStringLiteral(".lock")));
+}
+
+void UiTest::journalWarnsWhenLogIsLarge() {
+  core::storage::Settings settings;
+  settings.setValue(QStringLiteral("logging/size_warning_mb"), 1);
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString profilePath = dir.path() + QStringLiteral("/logwarn.json");
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(gSrc);
+  profile.destination = core::parseEndpoint(gDst);
+  core::storage::saveProfile(profilePath, profile);
+
+  const QString logPath = core::paths::appLogPath(QStringLiteral("logwarn"));
+  QFileInfo(logPath).absoluteDir().mkpath(QStringLiteral("."));
+  {
+    QFile file(logPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(QByteArray(1024 * 1024 + 1, 'x')) > 0);
+  }
+  const QString previous = core::storage::currentProfilePath();
+  core::storage::setCurrentProfilePath(profilePath);
+
+  {
+    ui::MainWindow window;
+    auto* journal = window.findChild<QPlainTextEdit*>();
+    QVERIFY(journal != nullptr);
+    QVERIFY(journal->toPlainText().contains(
+        QStringLiteral("Warning: the journal reached 1 MB")));
+  }
+  QFile::remove(logPath);
+  settings.setValue(QStringLiteral("logging/size_warning_mb"), 1024);
+  core::storage::setCurrentProfilePath(previous);
 }
 
 QTEST_MAIN(UiTest)

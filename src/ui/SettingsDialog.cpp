@@ -6,6 +6,7 @@
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QSpinBox>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -512,6 +513,21 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
           "on. Applies immediately; no restart needed. The --debug startup "
           "option enables it for one launch without changing this setting."));
   advancedLayout->addWidget(timing_);
+  auto* logSizeRow = new QHBoxLayout();
+  logSizeRow->addWidget(new QLabel(
+      QStringLiteral("Warn when the journal grows above:"), advanced));
+  logSizeWarning_ = new QSpinBox(advanced);
+  logSizeWarning_->setRange(1, 1000000);
+  logSizeWarning_->setSuffix(QStringLiteral(" MB"));
+  logSizeWarning_->setValue(
+      settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt());
+  logSizeWarning_->setToolTip(QStringLiteral(
+      "Write one warning to the journal when the session log reaches this "
+      "size. The warning appears once per session; use the Log button's menu "
+      "to Clear Log. Default: 1024 MB."));
+  logSizeRow->addWidget(logSizeWarning_);
+  logSizeRow->addStretch(1);
+  advancedLayout->addLayout(logSizeRow);
   advancedLayout->addSpacing(24);
   auto* advancedHint = new QLabel(
       QStringLiteral(
@@ -549,6 +565,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
             inventoryPreload_->setChecked(false);
             rsyncProgram_->setText(QStringLiteral("rsync"));
             timing_->setChecked(false);
+            logSizeWarning_->setValue(1024);
             for (int row = 0; row < defaultColours.size(); ++row) {
               const QString colour = defaultColours.at(row).second;
               colours_->item(row, 1)->setText(colour);
@@ -570,6 +587,8 @@ void SettingsDialog::save() {
                       marked ? colours_->item(row, 1)->text() : QString());
   }
   settings.setValue(QStringLiteral("logging/timing"), timing_->isChecked());
+  settings.setValue(QStringLiteral("logging/size_warning_mb"),
+                    logSizeWarning_->value());
   settings.setValue(QStringLiteral("verification/enabled"),
                     verification_->isChecked());
   settings.setValue(QStringLiteral("verification/rsync"),

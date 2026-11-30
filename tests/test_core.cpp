@@ -120,6 +120,7 @@ class CoreTest : public QObject {
   void profileJsonRoundTrip();
   void settingsAreSplitByPrefix();
   void pidLocksDetectLiveOwnersAndTakeOverStaleOnes();
+  void fileLockIsReleasedOnDestruction();
   void sshEndpointTextIsParsed();
   void planMismatchReportsMissingAndUnexpected();
 
@@ -1082,6 +1083,19 @@ void CoreTest::pidLocksDetectLiveOwnersAndTakeOverStaleOnes() {
   QVERIFY(takeover.acquire());
   takeover.release();
   QVERIFY(!QFile::exists(first.lockPath()));
+}
+
+void CoreTest::fileLockIsReleasedOnDestruction() {
+  QTemporaryDir dir;
+  const QString path = dir.path() + QStringLiteral("/test.json");
+  {
+    storage::FileLock lock(path);
+    QVERIFY(lock.acquire());
+    QVERIFY(QFile::exists(lock.lockPath()));
+  }
+  // RAII: the lock file must be gone when the owner goes out of scope, even
+  // when release() was never called explicitly (MainWindow holds a unique_ptr).
+  QVERIFY(!QFile::exists(path + QStringLiteral(".lock")));
 }
 
 void CoreTest::endpointOperandKeepsSshSyntax() {

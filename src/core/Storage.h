@@ -11,6 +11,7 @@ namespace qt_rsync::core::storage {
 class FileLock {
  public:
   explicit FileLock(QString path, int timeoutMs = 0);
+  ~FileLock() { release(); }
 
   bool acquire();
   void release();
