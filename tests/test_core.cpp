@@ -1764,6 +1764,8 @@ void CoreTest::incrementalProgressAndSummaryLines() {
   // Only summaries and errors reach the journal from operation output.
   QVERIFY(isRsyncSummaryLine(QStringLiteral("Number of files: 10")));
   QVERIFY(isRsyncSummaryLine(QStringLiteral("sent 1,234 bytes  received 56 bytes")));
+  QVERIFY(isRsyncSummaryLine(QStringLiteral(
+      "total size is 37,058,714,014  speedup is 100,432.02")));
   QVERIFY(isRsyncSummaryLine(QStringLiteral("rsync: failed: permission denied")));
   QVERIFY(!isRsyncSummaryLine(QStringLiteral(
       ">f+++++++++|qpy-rsync|8|qpy-rsync|2024/01/01|qpy-rsync|file.txt")));

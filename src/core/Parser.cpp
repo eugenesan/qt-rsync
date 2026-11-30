@@ -193,6 +193,9 @@ const QStringList kSummaryPrefixes{
     QStringLiteral("sent "),
     QStringLiteral("received "),
     QStringLiteral("Speedup is"),
+    // rsync's final stats line reads "total size is N  speedup is X", not
+    // "Speedup is ...", so it needs its own prefix to reach the journal.
+    QStringLiteral("total size is "),
     QStringLiteral("sending incremental file list"),
 };
 

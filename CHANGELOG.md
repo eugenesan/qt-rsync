@@ -7,6 +7,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
+- Completed rsync stats reporting: the final `total size is … speedup is …`
+  line is now recognised as a summary line and reaches the journal, so the
+  sync stats block matches rsync's own output.
+
 - Fixed the profile lock not being cleared on exit: `FileLock` now releases in
   its destructor, so the `unique_ptr` in `MainWindow` removes `<profile>.lock`
   when the window is destroyed. Added core and UI regression tests.
