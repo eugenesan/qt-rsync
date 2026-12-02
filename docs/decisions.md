@@ -251,10 +251,11 @@ aggregate after synchronization; itemized changes remain authoritative. The
 summary set. No pre-sync data-savings estimate is offered: the information is
 not available without changing the comparison contract.
 
-For the initial release `--no-whole-file` is added with the flag so rsync's
-local default does not disable the delta tiers. It lives in one place in
-`src/core/Command.cpp` and is to be removed when the patched rsync handles
-those files without it.
+qt-rsync passes neither `--whole-file` nor `--no-whole-file`. The patched
+rsync probes reflink support in the destination and uses delta updates on
+local copies only where a basis can be cloned; without reflinks it keeps the
+local whole-file default and says so under `-v`. Smoke tests on tmpfs and
+Btrfs confirmed the expected difference.
 
 **Why.** `--version` cannot distinguish a patched rsync, and a push to an
 unpatched receiver fails before transferring anything. Keeping the option out

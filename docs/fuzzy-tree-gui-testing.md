@@ -69,8 +69,8 @@ Once the status reads `Comparison complete`:
 
 1. click the **Synchronize** toolbar button (or press F8) to open the review
    dialog;
-2. confirm the command shows `--fuzzy-tree --info=copy1 --no-whole-file`
-   (the `--no-whole-file` is interim — see ADR-016);
+2. confirm the command shows `--fuzzy-tree --info=copy1` and neither
+   `--whole-file` nor `--no-whole-file` (ADR-016);
 3. click **Synchronize Now**;
 4. wait for `Synchronization complete`, then close the window.
 
@@ -134,14 +134,40 @@ deletion). `Tree basis: 3 … link 3` reaches the journal and
 
 Set `fuzzy_tree=enabled` in `settingsrc`, relaunch with
 `--rsync-path "$O"`, compare, and open the review dialog. The command must
-**not** contain `--fuzzy-tree`, `--info=copy1` or `--no-whole-file`. This is
-the guard that keeps pushes to ordinary rsync servers working.
+**not** contain `--fuzzy-tree` or `--info=copy1`. This is the guard that
+keeps pushes to ordinary rsync servers working.
 
 A push to an unpatched remote with a patched local client is covered by the
 hermetic UI case `syncRetriesWithoutFuzzyTreeWhenRemoteRejects`: it must
 retry once without the flag and journal a one-time notice.
 
-## 7. Cleanup
+## 7. Repeat on non-reflink and reflink filesystems
+
+Use two disposable roots, for example `/tmp/opencode/qt-ft2` (tmpfs, ext4
+class) and `/tmp2/opencode/qt-ft2` (Btrfs). Copy the pristine fixtures into
+each, give each its own `env/config`, `env/cache` and `env/state`, and repeat
+§3–§5 with the corresponding `--dir-pair` and XDG variables.
+
+The rsync-level difference is confirmed with:
+
+```sh
+cd /home/user/Develop/src/rsync
+R=/home/user/Develop/src/rsync/work/live/rsync \
+  R=$R testing/local-default.sh /tmp /tmp2
+```
+
+Expected for `moved-edited`:
+
+| Root | Default command | Basis lines | Literal data | Blocks touched |
+|---|---|---|---|---|
+| `/tmp` (tmpfs) | whole files, `-v` notice "missing files without an identical match" | 0 | ~6 MB | 1,536 |
+| `/tmp2` (Btrfs) | delta where a reflink clone is possible | 3 × `(delta)` | ~4 KB | a few hundred |
+
+The exact-match `dir-move` and Mirror cases behave the same on both:
+`copy`/`link`, `cf`/`hf`, no `*deleting` without a delete option, and
+deferred `*deleting` at the end of a Mirror run.
+
+## 8. Cleanup
 
 Close the window, then `rm -rf /tmp/opencode/qt-ft`. Nothing in the source
 trees is modified by this procedure.

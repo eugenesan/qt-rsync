@@ -23,10 +23,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   probe (keyed by resolved path, size and mtime) and the narrow remote
   fallback signature. Settings acceptance now also reloads the rsync program
   and the new preference.
-- Interim: `--no-whole-file` is passed with `--fuzzy-tree` so rsync's local
-  default does not disable the delta tiers. It is isolated in
-  `src/core/Command.cpp` and can be removed when the patched rsync handles
-  affected files without it.
+- The interim `--no-whole-file` has been removed after smoke tests on both
+  tmpfs and Btrfs. The patched rsync now chooses delta updates per file on
+  local copies where reflinks work, and qt-rsync passes no conflicting
+  whole-file flag.
 - Added `docs/fuzzy-tree-gui-testing.md`, a step-by-step X11 walkthrough for
   repeating §8 of the rsync fork's extensive-testing plan against the real
   patched binary.

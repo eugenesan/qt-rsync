@@ -431,10 +431,10 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       "Enabled also uses it for pushes and retries once without it if the "
       "remote rejects the option.\n\n"
       "Compare and Verify are unchanged, so moves are reported after a "
-      "synchronization, not estimated in the plan. A local rsync adds "
-      "--no-whole-file for the initial release so delta tiers are used; the "
-      "option is ignored when the profile explicitly requests --whole-file. "
-      "Use --rsync-path or Rsync program above to select a patched binary.");
+      "synchronization, not estimated in the plan. The patched rsync chooses "
+      "delta updates per file on local copies where reflinks work; qt-rsync "
+      "does not add --whole-file or --no-whole-file. Use --rsync-path or "
+      "Rsync program above to select a patched binary.");
   auto* fuzzyRow = new QHBoxLayout();
   fuzzyRow->addWidget(new QLabel(
       QStringLiteral("Tree-basis detection (--fuzzy-tree):"), advanced));

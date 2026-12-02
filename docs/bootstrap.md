@@ -394,9 +394,9 @@ for each removal are summarised above.
 - `advanced/fuzzy_tree` is Disabled by default; Auto uses a patched local
   rsync for local transfers and pulls, Enabled also allows pushes with one
   retry when the remote rejects the option. The flag is sync-only; Compare and
-  Verify are unchanged and no pre-sync saving is estimated. The interim
-  `--no-whole-file` for delta tiers is isolated in `src/core/Command.cpp` and
-  is to be removed when rsync no longer needs it (ADR-016).
+  Verify are unchanged and no pre-sync saving is estimated. Neither
+  `--whole-file` nor `--no-whole-file` is passed: the patched rsync chooses
+  delta updates per file where reflinks work (ADR-016).
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use

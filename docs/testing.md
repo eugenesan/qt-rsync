@@ -133,9 +133,9 @@ the journal reports `Tree basis: N match(es) ...` and the blocks-touched
 summary, that UTF-8 names display intact, that no unexpected `*deleting`
 appears without a delete option, and that the destination matches the source.
 A push to the unpatched peer must retry once without the option and still
-complete. The local `--no-whole-file` added for the initial release is
-interim; remove it from `src/core/Command.cpp` when the patched rsync no
-longer needs it for delta tiers.
+complete. Repeat the GUI cases under both a non-reflink root (`/tmp`) and a
+reflink root (`/tmp2`); `moved-edited` is expected to send whole files on
+the former and take delta/clone bases on the latter.
 
 ## Timing diagnostics
 

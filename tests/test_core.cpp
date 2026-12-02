@@ -1012,15 +1012,19 @@ void CoreTest::fuzzyTreeFlagIsSyncOnly() {
   const auto sync = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
   QVERIFY(sync.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(sync.arguments.contains(QStringLiteral("--info=copy1")));
-  QVERIFY(sync.arguments.contains(QStringLiteral("--no-whole-file")));
+  // The patched rsync now chooses delta updates per file where reflinks
+  // work; qt-rsync does not force --no-whole-file (or --whole-file).
+  QVERIFY(!sync.arguments.contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(!sync.arguments.contains(QStringLiteral("--whole-file")));
   QVERIFY(buildSyncArgv(profile, {}, QStringLiteral("rsync"), true)
               .contains(QStringLiteral("--fuzzy-tree")));
 
-  // An explicit profile whole-file wins over the interim delta flag.
+  // An explicit profile --whole-file is still honoured by rsync itself; the
+  // frontend passes no conflicting flag.
   profile.transfer.wholeFile = true;
   const auto whole = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
   QVERIFY(whole.arguments.contains(QStringLiteral("--fuzzy-tree")));
-  QVERIFY(!whole.arguments.contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(whole.arguments.contains(QStringLiteral("--whole-file")));
 
   // Compare, verify, listing and diff fetch keep their output contract.
   for (const QStringList& args :

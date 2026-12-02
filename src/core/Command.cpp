@@ -135,11 +135,6 @@ QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
   }
   if (fuzzyTree) {
     args << QStringLiteral("--fuzzy-tree") << QStringLiteral("--info=copy1");
-    // Interim: rsync's local default is --whole-file, which disables the
-    // delta tiers. Keep this in one place so it can be removed when the
-    // patched rsync makes --no-whole-file unnecessary for affected files.
-    // An explicit profile --whole-file still wins.
-    if (!profile.transfer.wholeFile) args << QStringLiteral("--no-whole-file");
   }
   args << commonArguments(profile, filterFile);
   args << QStringLiteral("--") << profile.source.rsyncOperand()
