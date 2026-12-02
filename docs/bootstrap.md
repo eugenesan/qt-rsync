@@ -31,10 +31,11 @@ and /tmp cleanup.
 - **Pre-1.x releases are unstable: no settings/profile migration or legacy
   compatibility is provided. Legacy keys/formats are ignored; do not add shims
   for them.**
-- State at hand-off: all work is local and unpushed. Exact revisions,
-  branch names and ahead/behind counts are a snapshot in the appendix; re-check
-  them with `git` before relying on them. Debian packages are built only at
-  release milestones and appear in `/home/user/Develop/src/*.deb`.
+- State at hand-off: `master` is based on release `0.3.2` with local work not
+  pushed. Exact revisions, branch names and ahead/behind counts are a snapshot
+  in the appendix; re-check them with `git` before relying on them. Debian
+  packages are built only at release milestones and appear in
+  `/home/user/Develop/src/*.deb`.
 
 ## 2. Commands
 
@@ -113,7 +114,7 @@ without agent/askpass".
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (73 cases) and `tests/test_ui.cpp` (128 cases)
+- Tests: `tests/test_core.cpp` (73 cases) and `tests/test_ui.cpp` (134 cases)
   — 207 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
@@ -461,15 +462,16 @@ Snapshot only; re-check with `git status -sb`, `git log --oneline -5` and
 qt-rsync:
   path:      /home/user/Develop/src/qt-rsync
   branch:    master
-  HEAD:      (snapshot; re-check with git log --oneline -1)
+  HEAD:      (snapshot; re-check with git log --oneline -1; release: ab68abb / 0.3.2)
   describe:  (snapshot; re-check with git describe --tags --always)
   upstream:  origin/master [ahead 1], nothing pushed
   branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig
-  tags:      0.2.0, 0.2.1, 0.2.2-b4-cc, 0.2.9-cc-s1
+  tags:      0.2.0, 0.2.1, 0.2.2-b4-cc, 0.2.9-cc-s1, 0.3.2
 
 qpy-rsync (behavioural oracle):
   path:    /home/user/Develop/src/qpy-rsync
   branch:  main
-  HEAD:    a77134f
+  HEAD:    85a1ac3
   version: 0.4.1
+  docs:    docs/qt-backport-queue.md added in two doc-only commits after a77134f
 ```

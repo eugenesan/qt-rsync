@@ -35,7 +35,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   (or built-in defaults) instead of modifying a restored recent profile. The
   real profile is neither locked nor changed, `profile/current_path` is
   untouched, and the temp profile is discarded on exit or promoted on Save As.
-- Test counts: 73 core and 133 UI cases (206).
+- Test counts: 73 core and 134 UI cases (207).
 
 - The journal pane now has a header styled like the overview header:
   "Journal of profile: <name> modified" when the profile or comparison is
