@@ -133,9 +133,13 @@ the journal reports `Tree basis: N match(es) ...` and the blocks-touched
 summary, that UTF-8 names display intact, that no unexpected `*deleting`
 appears without a delete option, and that the destination matches the source.
 A push to the unpatched peer must retry once without the option and still
-complete. Repeat the GUI cases under both a non-reflink root (`/tmp`) and a
-reflink root (`/tmp2`); `moved-edited` is expected to send whole files on
-the former and take delta/clone bases on the latter.
+complete. On non-reflink filesystems a same-size, same-second basis that
+would be linked is verified and linked: the raw log has a provisional
+`found tree basis: ... (verify)` line followed by `verified tree basis: ...
+(link)`, and the journal counts one match once. Repeat the GUI cases under
+both a non-reflink root (`/tmp`) and a reflink root (`/tmp2`); `moved-edited`
+is expected to send whole files on the former and take delta/clone bases on
+the latter.
 
 ## Timing diagnostics
 

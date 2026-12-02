@@ -666,6 +666,8 @@ void UiTest::syncJournalsTreeBasisMatches() {
              "printf '%s\\n' "
              "'found tree basis: old/a.txt => new/a.txt (link)' "
              "'found tree basis: old/b.dat => new/b.dat (delta)' "
+             "'found tree basis: old/c.bin => new/c.bin (verify)' "
+             "'verified tree basis: old/c.bin => new/c.bin (link)' "
              "'Number of 4 KiB logical blocks touched: 3' "
              "'sent 1 bytes  received 1 bytes'\n"
              "exit 0\n");
@@ -708,7 +710,7 @@ void UiTest::syncJournalsTreeBasisMatches() {
   sync->click();
   QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Synchronization complete"), 5000);
   const QString journal = journalText(window);
-  QVERIFY2(journal.contains("Tree basis: 2 match(es) - link 1, copy 0, delta 1"),
+  QVERIFY2(journal.contains("Tree basis: 3 match(es) - link 2, copy 0, delta 1"),
            qPrintable(journal));
   QVERIFY(journal.contains("old/a.txt => new/a.txt (link)"));
   QVERIFY(journal.contains("Number of 4 KiB logical blocks touched: 3"));

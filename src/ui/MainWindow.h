@@ -7,6 +7,7 @@
 #include "app/StartupOptions.h"
 #include "core/Change.h"
 #include "core/Command.h"
+#include "core/Parser.h"
 #include "core/Plan.h"
 #include "ui/SyncDialog.h"
 #include "core/Storage.h"
@@ -64,6 +65,7 @@ class MainWindow : public QMainWindow {
   // capable local binary, preference not Disabled, and either local/pull or
   // an explicit Enabled preference for a push.
   [[nodiscard]] bool fuzzyTreeEnabled() const;
+  void recordTreeBasis(const core::TreeBasis& basis);
   void journalTreeBasisSummary();
   void addFilterPattern(const QString& pattern, const QString& path);
   void useAsLocation(const QString& path);

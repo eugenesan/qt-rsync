@@ -254,8 +254,12 @@ not available without changing the comparison contract.
 qt-rsync passes neither `--whole-file` nor `--no-whole-file`. The patched
 rsync probes reflink support in the destination and uses delta updates on
 local copies only where a basis can be cloned; without reflinks it keeps the
-local whole-file default and says so under `-v`. Smoke tests on tmpfs and
-Btrfs confirmed the expected difference.
+local whole-file default, except that a same-size, same-second basis that
+would be linked is verified block by block and linked. The advisory
+`found tree basis: … (verify)` line is provisional: the receiver emits
+`verified tree basis: … (link|copy)` for the final outcome. `MainWindow`
+counts one match once, superseding the provisional line with the final one.
+Smoke tests on tmpfs and Btrfs confirmed the expected difference.
 
 **Why.** `--version` cannot distinguish a patched rsync, and a push to an
 unpatched receiver fails before transferring anything. Keeping the option out

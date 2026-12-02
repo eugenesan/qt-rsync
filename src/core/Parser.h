@@ -34,11 +34,14 @@ struct SyncProgress {
 std::optional<SyncProgress> parseSyncProgress(const QString& line);
 bool isRsyncSummaryLine(const QString& line);
 
-// Advisory line from patched rsync with --info=copy1:
-//   found tree basis: OLD => NEW (link|copy|delta)
-// It is not an itemized record; itemized changes remain authoritative.
+// Advisory lines from patched rsync with --info=copy1:
+//   found tree basis: OLD => NEW (link|copy|delta|verify)
+//   verified tree basis: OLD => NEW (link|copy)
+// `verify` is provisional: the receiver later reports the final link/copy
+// outcome with the second prefix. Neither is an itemized record; itemized
+// changes remain authoritative.
 struct TreeBasis {
-  enum class Kind { Link, Copy, Delta };
+  enum class Kind { Link, Copy, Delta, Verify };
   QString oldPath;
   QString newPath;
   Kind kind = Kind::Delta;

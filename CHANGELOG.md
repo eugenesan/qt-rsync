@@ -27,6 +27,12 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   tmpfs and Btrfs. The patched rsync now chooses delta updates per file on
   local copies where reflinks work, and qt-rsync passes no conflicting
   whole-file flag.
+- The advisory parser now also handles the patched rsync's provisional
+  `found tree basis: ... (verify)` and final `verified tree basis: ...
+  (link|copy)` lines. One match is counted once: the final outcome supersedes
+  the provisional line in the journal aggregate. Smoke tests on tmpfs and
+  Btrfs confirmed verify-then-link on the former and delta clones on the
+  latter.
 - Added `docs/fuzzy-tree-gui-testing.md`, a step-by-step X11 walkthrough for
   repeating §8 of the rsync fork's extensive-testing plan against the real
   patched binary.

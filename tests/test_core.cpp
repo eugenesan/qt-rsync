@@ -1109,6 +1109,20 @@ void CoreTest::treeBasisAdvisoryLinesParse() {
   QVERIFY(copy.has_value());
   QCOMPARE(copy->kind, TreeBasis::Kind::Copy);
 
+  const auto verify = parseTreeBasisLine(QStringLiteral(
+      "found tree basis: old/a.dat => new/a.dat (verify)"));
+  QVERIFY(verify.has_value());
+  QCOMPARE(verify->kind, TreeBasis::Kind::Verify);
+
+  const auto verified = parseTreeBasisLine(QStringLiteral(
+      "verified tree basis: old/a.dat => new/a.dat (link)"));
+  QVERIFY(verified.has_value());
+  QCOMPARE(verified->kind, TreeBasis::Kind::Link);
+  QCOMPARE(verified->newPath, QStringLiteral("new/a.dat"));
+
+  QVERIFY(!parseTreeBasisLine(
+               QStringLiteral("verified tree basis: a => b (verify)"))
+               .has_value());
   QVERIFY(parseTreeBasisLine(
               QStringLiteral("  found tree basis: a => b (copy)  "))
               .has_value());

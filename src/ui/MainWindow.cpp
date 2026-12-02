@@ -451,6 +451,10 @@ class MainWindow::Private {
   int treeBasisLinks = 0;
   int treeBasisCopies = 0;
   int treeBasisDeltas = 0;
+  // A "(verify)" line is provisional; the receiver later reports the final
+  // link/copy outcome. Track those paths so one match is counted once.
+  int treeBasisVerify = 0;
+  QSet<QString> treeBasisVerifyPaths;
   QStringList treeBasisSamples;
   // --debug enables diagnostics for this launch without writing settings.
   bool debugForLaunch = false;
@@ -1500,21 +1504,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       }
       if (d_->syncing) {
         if (const auto basis = core::parseTreeBasisLine(clean)) {
-          switch (basis->kind) {
-            case core::TreeBasis::Kind::Link: ++d_->treeBasisLinks; break;
-            case core::TreeBasis::Kind::Copy: ++d_->treeBasisCopies; break;
-            case core::TreeBasis::Kind::Delta: ++d_->treeBasisDeltas; break;
-          }
-          if (d_->treeBasisSamples.size() < 3) {
-            d_->treeBasisSamples.append(
-                QStringLiteral("%1 => %2 (%3)")
-                    .arg(basis->oldPath, basis->newPath,
-                         basis->kind == core::TreeBasis::Kind::Link
-                             ? QStringLiteral("link")
-                             : basis->kind == core::TreeBasis::Kind::Copy
-                                   ? QStringLiteral("copy")
-                                   : QStringLiteral("delta")));
-          }
+          recordTreeBasis(*basis);
           continue;
         }
       }
@@ -3031,6 +3021,8 @@ void MainWindow::synchronize() {
   d_->treeBasisLinks = 0;
   d_->treeBasisCopies = 0;
   d_->treeBasisDeltas = 0;
+  d_->treeBasisVerify = 0;
+  d_->treeBasisVerifyPaths.clear();
   d_->treeBasisSamples.clear();
   beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization"), spec);
   setOperationControls(true);
@@ -3070,11 +3062,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
       bool handled = false;
       if (d_->syncing) {
         if (const auto basis = core::parseTreeBasisLine(last)) {
-          switch (basis->kind) {
-            case core::TreeBasis::Kind::Link: ++d_->treeBasisLinks; break;
-            case core::TreeBasis::Kind::Copy: ++d_->treeBasisCopies; break;
-            case core::TreeBasis::Kind::Delta: ++d_->treeBasisDeltas; break;
-          }
+          recordTreeBasis(*basis);
           handled = true;
         }
       }
@@ -4287,15 +4275,55 @@ bool MainWindow::fuzzyTreeEnabled() const {
   return d_->fuzzyPreference == QLatin1String("enabled");
 }
 
+void MainWindow::recordTreeBasis(const core::TreeBasis& basis) {
+  const auto kindText = [](core::TreeBasis::Kind kind) {
+    switch (kind) {
+      case core::TreeBasis::Kind::Link: return QStringLiteral("link");
+      case core::TreeBasis::Kind::Copy: return QStringLiteral("copy");
+      case core::TreeBasis::Kind::Delta: return QStringLiteral("delta");
+      case core::TreeBasis::Kind::Verify: return QStringLiteral("verify");
+    }
+    return QStringLiteral("delta");
+  };
+  const QString sample = QStringLiteral("%1 => %2 (%3)")
+                             .arg(basis.oldPath, basis.newPath,
+                                  kindText(basis.kind));
+  if (basis.kind == core::TreeBasis::Kind::Verify) {
+    ++d_->treeBasisVerify;
+    d_->treeBasisVerifyPaths.insert(basis.newPath);
+    if (d_->treeBasisSamples.size() < 3) d_->treeBasisSamples.append(sample);
+    return;
+  }
+  // A verified final outcome supersedes the provisional "(verify)" line.
+  if (d_->treeBasisVerifyPaths.remove(basis.newPath)) {
+    --d_->treeBasisVerify;
+    const QString provisional = QStringLiteral("%1 => %2 (verify)")
+                                    .arg(basis.oldPath, basis.newPath);
+    for (QString& entry : d_->treeBasisSamples) {
+      if (entry == provisional) entry = sample;
+    }
+  }
+  switch (basis.kind) {
+    case core::TreeBasis::Kind::Link: ++d_->treeBasisLinks; break;
+    case core::TreeBasis::Kind::Copy: ++d_->treeBasisCopies; break;
+    case core::TreeBasis::Kind::Delta: ++d_->treeBasisDeltas; break;
+    case core::TreeBasis::Kind::Verify: break;
+  }
+  if (d_->treeBasisSamples.size() < 3) d_->treeBasisSamples.append(sample);
+}
+
 void MainWindow::journalTreeBasisSummary() {
-  const int total = d_->treeBasisLinks + d_->treeBasisCopies + d_->treeBasisDeltas;
+  // Provisional verifies with no final line were real delta bases: the
+  // receiver wrote the file from them after verification failed.
+  const int deltas = d_->treeBasisDeltas + d_->treeBasisVerify;
+  const int total = d_->treeBasisLinks + d_->treeBasisCopies + deltas;
   if (total > 0) {
     appendJournalLine(
         QStringLiteral("Tree basis: %1 match(es) - link %2, copy %3, delta %4")
             .arg(total)
             .arg(d_->treeBasisLinks)
             .arg(d_->treeBasisCopies)
-            .arg(d_->treeBasisDeltas));
+            .arg(deltas));
     for (const QString& sample : std::as_const(d_->treeBasisSamples)) {
       appendJournalLine(QStringLiteral("  %1").arg(sample));
     }
@@ -4303,6 +4331,8 @@ void MainWindow::journalTreeBasisSummary() {
   d_->treeBasisLinks = 0;
   d_->treeBasisCopies = 0;
   d_->treeBasisDeltas = 0;
+  d_->treeBasisVerify = 0;
+  d_->treeBasisVerifyPaths.clear();
   d_->treeBasisSamples.clear();
 }
 

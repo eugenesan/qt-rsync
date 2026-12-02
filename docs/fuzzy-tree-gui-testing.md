@@ -102,7 +102,8 @@ Without a delete option the old tree must remain byte-for-byte unchanged.
 ## 4. Delta run (`moved-edited`)
 
 Copy the pristine scenario into the working directory again, launch with its
-`src`/`dst`, and repeat the review/sync steps. Expected journal:
+`src`/`dst`, and repeat the review/sync steps. On a reflink root the expected
+journal is:
 
 ```
 Tree basis: 3 match(es) - link 0, copy 0, delta 3
@@ -113,7 +114,9 @@ Literal data: ~4 KB        # for ~6 MB of sparse fixture files
 ```
 
 Check `diff -r` on the new tree and `sha256sum` on an old destination file
-against `$ROOT/moved-edited/dst/...`: the old file must not be modified.
+against `$ROOT/moved-edited/dst/...`: the old file must not be modified. On
+a non-reflink root the default sends these files whole: no basis lines and
+`Literal data` equal to the file sizes (see §7).
 
 ## 5. Mirror run (`dir-move`, deferred deletions)
 
@@ -129,6 +132,23 @@ Expect three `(link)` lines, three `hf+++++++++ NEW => OLD` records, and the
 `*deleting` entries for the old bases/directories **after** them (deferred
 deletion). `Tree basis: 3 … link 3` reaches the journal and
 `diff -r <src> <dst>` is clean — the old tree is gone.
+
+### 5b. Verify-then-link (`file-rename`, Mirror, non-reflink root)
+
+On tmpfs/ext4 class filesystems the patched rsync verifies a same-size,
+same-second basis and hard-links it instead of rewriting the file. Reset the
+`file-rename` fixture, launch with `--mode mirror`, and sync. The raw log
+contains both advisory forms:
+
+```
+found tree basis: OLD => NEW (verify)
+verified tree basis: OLD => NEW (link)
+```
+
+The journal must show `Tree basis: 3 match(es) - link 3, copy 0, delta 0`
+once per file — the provisional `(verify)` line is superseded by the final
+`(link)` line — with `Literal data: 0 bytes` and `blocks touched: 0`. On a
+reflink root the same case reports `(delta)` instead, since cloning wins.
 
 ## 6. Capability gate (unpatched binary)
 
@@ -163,7 +183,10 @@ Expected for `moved-edited`:
 | `/tmp` (tmpfs) | whole files, `-v` notice "missing files without an identical match" | 0 | ~6 MB | 1,536 |
 | `/tmp2` (Btrfs) | delta where a reflink clone is possible | 3 × `(delta)` | ~4 KB | a few hundred |
 
-The exact-match `dir-move` and Mirror cases behave the same on both:
+`file-rename` Mirror differs too: on tmpfs/ext4 the bases are verified and
+linked (`(verify)` then `verified tree basis: … (link)`, 0 blocks), while on
+Btrfs they are cloned as `(delta)`. The journal counts one match per file in
+both cases. The exact-match `dir-move` cases behave the same on both:
 `copy`/`link`, `cf`/`hf`, no `*deleting` without a delete option, and
 deferred `*deleting` at the end of a Mirror run.
 

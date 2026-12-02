@@ -247,8 +247,11 @@ bool isRsyncSummaryLine(const QString& rawLine) {
 }
 
 std::optional<TreeBasis> parseTreeBasisLine(const QString& rawLine) {
-  static const QString prefix = QStringLiteral("found tree basis: ");
+  static const QString found = QStringLiteral("found tree basis: ");
+  static const QString verified = QStringLiteral("verified tree basis: ");
   const QString line = rawLine.trimmed();
+  const bool isVerified = line.startsWith(verified);
+  const QString& prefix = isVerified ? verified : found;
   if (!line.startsWith(prefix) || !line.endsWith(QLatin1Char(')'))) {
     return std::nullopt;
   }
@@ -260,8 +263,10 @@ std::optional<TreeBasis> parseTreeBasisLine(const QString& rawLine) {
     basis.kind = TreeBasis::Kind::Link;
   } else if (kindText == QLatin1String("copy")) {
     basis.kind = TreeBasis::Kind::Copy;
-  } else if (kindText == QLatin1String("delta")) {
+  } else if (!isVerified && kindText == QLatin1String("delta")) {
     basis.kind = TreeBasis::Kind::Delta;
+  } else if (!isVerified && kindText == QLatin1String("verify")) {
+    basis.kind = TreeBasis::Kind::Verify;
   } else {
     return std::nullopt;
   }
