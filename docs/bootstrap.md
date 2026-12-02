@@ -351,6 +351,9 @@ round-trips; see `docs/testing.md`.
   qpy-rsync" section, and a documentation table pointing to qpy-rsync's
   `design.md`, `installation.md`, `debugging.md`, `performance-analysis.md`,
   `native-hybrid/README.md` and `native-qt-model/CONCLUSION.md`.
+- `docs/fuzzy-tree-gui-testing.md` — step-by-step X11 smoke test for the
+  optional patched-rsync `--fuzzy-tree`; mirrors §8 of the rsync fork's
+  extensive-testing plan.
 - `docs/bootstrap.md` — this prompt; the hand-off for a new session.
 - `CHANGELOG.md` — full change history.
 

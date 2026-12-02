@@ -122,6 +122,10 @@ R=$R testing/option-matrix.sh
 R=$R O=$O testing/interop.sh
 ```
 
+A step-by-step X11 walkthrough of the same GUI check, including the review
+dialog, raw-log inspection and expected output, is in
+[`fuzzy-tree-gui-testing.md`](fuzzy-tree-gui-testing.md).
+
 In qt-rsync, select the patched binary with `--rsync-path $R` or Settings →
 Advanced → Rsync program, set Tree-basis detection to Auto (local/pull) or
 Enabled (also push), then compare and synchronize a fixture pair. Check that

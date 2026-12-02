@@ -488,6 +488,7 @@ part of CTest.
 | [`docs/code-map.md`](docs/code-map.md) | where each class, model, dialog and rule lives |
 | [`docs/decisions.md`](docs/decisions.md) | the architecture decisions, including ADR-002 |
 | [`docs/testing.md`](docs/testing.md) | test commands, oracle strategy and deliberate differences |
+| [`docs/fuzzy-tree-gui-testing.md`](docs/fuzzy-tree-gui-testing.md) | repeatable X11 smoke test for the optional patched-rsync `--fuzzy-tree` |
 | [`docs/bootstrap.md`](docs/bootstrap.md) | hand-off prompt for continuing the project in a new session |
 | [`CHANGELOG.md`](CHANGELOG.md) | the history of every change |
 
