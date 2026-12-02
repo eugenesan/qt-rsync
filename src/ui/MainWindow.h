@@ -60,6 +60,11 @@ class MainWindow : public QMainWindow {
   void queueSetting(const QString& key, const QVariant& value);
   void flushSettings();
   void refreshDiagnosticsSettings();
+  // True when the patched --fuzzy-tree option may be added to this sync:
+  // capable local binary, preference not Disabled, and either local/pull or
+  // an explicit Enabled preference for a push.
+  [[nodiscard]] bool fuzzyTreeEnabled() const;
+  void journalTreeBasisSummary();
   void addFilterPattern(const QString& pattern, const QString& path);
   void useAsLocation(const QString& path);
   void runExternalTool(const QString& name, const QString& path, int pane);

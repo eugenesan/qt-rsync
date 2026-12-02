@@ -185,6 +185,9 @@ const QStringList kSummaryPrefixes{
     QStringLiteral("Total transferred file size:"),
     QStringLiteral("Literal data:"),
     QStringLiteral("Matched data:"),
+    // Patched rsync reports receiver writes here; the line is a real summary
+    // and belongs in the journal with the rest of the --stats block.
+    QStringLiteral("Number of 4 KiB logical blocks touched:"),
     QStringLiteral("File list size:"),
     QStringLiteral("File list generation time:"),
     QStringLiteral("File list transfer time:"),
@@ -241,6 +244,34 @@ bool isRsyncSummaryLine(const QString& rawLine) {
     if (line.startsWith(prefix)) return true;
   }
   return false;
+}
+
+std::optional<TreeBasis> parseTreeBasisLine(const QString& rawLine) {
+  static const QString prefix = QStringLiteral("found tree basis: ");
+  const QString line = rawLine.trimmed();
+  if (!line.startsWith(prefix) || !line.endsWith(QLatin1Char(')'))) {
+    return std::nullopt;
+  }
+  const qsizetype tag = line.lastIndexOf(QStringLiteral(" ("));
+  if (tag < static_cast<qsizetype>(prefix.size())) return std::nullopt;
+  const QString kindText = line.mid(tag + 2, line.size() - tag - 3);
+  TreeBasis basis;
+  if (kindText == QLatin1String("link")) {
+    basis.kind = TreeBasis::Kind::Link;
+  } else if (kindText == QLatin1String("copy")) {
+    basis.kind = TreeBasis::Kind::Copy;
+  } else if (kindText == QLatin1String("delta")) {
+    basis.kind = TreeBasis::Kind::Delta;
+  } else {
+    return std::nullopt;
+  }
+  const QString body = line.mid(prefix.size(), tag - prefix.size());
+  const qsizetype arrow = body.lastIndexOf(QStringLiteral(" => "));
+  if (arrow <= 0 || arrow + 4 >= body.size()) return std::nullopt;
+  basis.oldPath = body.left(arrow);
+  basis.newPath = body.mid(arrow + 4);
+  if (basis.oldPath.isEmpty() || basis.newPath.isEmpty()) return std::nullopt;
+  return basis;
 }
 
 QString describeItemized(const QString& code) {

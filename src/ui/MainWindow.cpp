@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
 
+#include "core/RsyncCapabilities.h"
+
 #include <QApplication>
 #include <QCoreApplication>
 #include <QCloseEvent>
@@ -439,6 +441,17 @@ class MainWindow::Private {
   // Local rsync executable: loaded once from Settings, overridden by
   // --rsync-path in applyStartupOptions(). Passed to every command builder.
   QString rsyncProgram = QStringLiteral("rsync");
+  // advanced/fuzzy_tree: disabled (default), auto or enabled.
+  QString fuzzyPreference = QStringLiteral("disabled");
+  bool fuzzyTreeRequested = false;
+  bool fuzzyTreeRetried = false;
+  bool fuzzyTreeUnavailable = false;
+  // Advisory basis matches from the current synchronization, journaled as
+  // one aggregate line when the run ends.
+  int treeBasisLinks = 0;
+  int treeBasisCopies = 0;
+  int treeBasisDeltas = 0;
+  QStringList treeBasisSamples;
   // --debug enables diagnostics for this launch without writing settings.
   bool debugForLaunch = false;
   QString profilePath;
@@ -504,6 +517,12 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     if (d_->rsyncProgram.trimmed().isEmpty()) {
       d_->rsyncProgram = QStringLiteral("rsync");
     }
+    const QString fuzzy =
+        settings.value(QStringLiteral("advanced/fuzzy_tree"),
+                       QStringLiteral("disabled")).toString();
+    d_->fuzzyPreference =
+        (fuzzy == QLatin1String("auto") || fuzzy == QLatin1String("enabled"))
+            ? fuzzy : QStringLiteral("disabled");
   }
 
   auto* root = new QWidget(this);
@@ -904,6 +923,20 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       core::storage::Settings settings;
       d_->soundEnabled =
           settings.value(QStringLiteral("sound/enabled"), true).toBool();
+      const QString program =
+          settings.value(QStringLiteral("advanced/rsync_program"),
+                         QStringLiteral("rsync")).toString();
+      if (program.trimmed() != d_->rsyncProgram) {
+        d_->rsyncProgram = program.trimmed().isEmpty()
+                               ? QStringLiteral("rsync") : program.trimmed();
+        core::capabilities::clearCache();
+      }
+      const QString fuzzy =
+          settings.value(QStringLiteral("advanced/fuzzy_tree"),
+                         QStringLiteral("disabled")).toString();
+      d_->fuzzyPreference =
+          (fuzzy == QLatin1String("auto") || fuzzy == QLatin1String("enabled"))
+              ? fuzzy : QStringLiteral("disabled");
       refreshDiagnosticsSettings();
       d_->externalTools = core::loadExternalTools();
       d_->comparison->setExternalTools(d_->externalTools);
@@ -1464,6 +1497,26 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
           }
         }
         continue;
+      }
+      if (d_->syncing) {
+        if (const auto basis = core::parseTreeBasisLine(clean)) {
+          switch (basis->kind) {
+            case core::TreeBasis::Kind::Link: ++d_->treeBasisLinks; break;
+            case core::TreeBasis::Kind::Copy: ++d_->treeBasisCopies; break;
+            case core::TreeBasis::Kind::Delta: ++d_->treeBasisDeltas; break;
+          }
+          if (d_->treeBasisSamples.size() < 3) {
+            d_->treeBasisSamples.append(
+                QStringLiteral("%1 => %2 (%3)")
+                    .arg(basis->oldPath, basis->newPath,
+                         basis->kind == core::TreeBasis::Kind::Link
+                             ? QStringLiteral("link")
+                             : basis->kind == core::TreeBasis::Kind::Copy
+                                   ? QStringLiteral("copy")
+                                   : QStringLiteral("delta")));
+          }
+          continue;
+        }
       }
       if (core::isRsyncSummaryLine(clean)) appendJournalLine(clean);
     }
@@ -2931,13 +2984,17 @@ void MainWindow::synchronize() {
   d_->filterFile->write(core::decisionFilterText(d_->plan).toUtf8());
   d_->filterFile->flush();
 
+  const bool useFuzzyTree = fuzzyTreeEnabled();
+  d_->fuzzyTreeRequested = useFuzzyTree;
+  d_->fuzzyTreeRetried = false;
   const core::ProcessSpec spec = core::buildSyncSpec(
-      d_->profile, d_->filterFile->fileName(), d_->rsyncProgram);
+      d_->profile, d_->filterFile->fileName(), d_->rsyncProgram, useFuzzyTree);
   if (refuseToStart(spec)) return;
   updateBackupStatus();
 
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
-                    d_->verified, d_->verifiedByDryRun, d_->rsyncProgram);
+                    d_->verified, d_->verifiedByDryRun, d_->rsyncProgram,
+                    useFuzzyTree);
   // Verify lives here. With verification enabled in Settings it is
   // required: Synchronize Now waits for a successful Verify.
   {
@@ -2971,6 +3028,10 @@ void MainWindow::synchronize() {
   d_->operationStdout.clear();
   d_->operationStderr.clear();
   d_->operationLineBuffer.clear();
+  d_->treeBasisLinks = 0;
+  d_->treeBasisCopies = 0;
+  d_->treeBasisDeltas = 0;
+  d_->treeBasisSamples.clear();
   beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization"), spec);
   setOperationControls(true);
   d_->progress->show();
@@ -3005,9 +3066,22 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     if (handler != d_->stdoutHandlers.cend()) (*handler)();
     const QString last = d_->operationLineBuffer.trimmed();
     d_->operationLineBuffer.clear();
-    if (!last.isEmpty() && !core::looksLikeItemizedRecord(last) &&
-        !core::parseSyncProgress(last) && core::isRsyncSummaryLine(last)) {
-      appendJournalLine(last);
+    if (!last.isEmpty()) {
+      bool handled = false;
+      if (d_->syncing) {
+        if (const auto basis = core::parseTreeBasisLine(last)) {
+          switch (basis->kind) {
+            case core::TreeBasis::Kind::Link: ++d_->treeBasisLinks; break;
+            case core::TreeBasis::Kind::Copy: ++d_->treeBasisCopies; break;
+            case core::TreeBasis::Kind::Delta: ++d_->treeBasisDeltas; break;
+          }
+          handled = true;
+        }
+      }
+      if (!handled && !core::looksLikeItemizedRecord(last) &&
+          !core::parseSyncProgress(last) && core::isRsyncSummaryLine(last)) {
+        appendJournalLine(last);
+      }
     }
   }
   {
@@ -3020,6 +3094,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->operationStderr += core::cleanQtNoise(QString::fromLocal8Bit(errorTail));
   }
   endRsyncRun(d_->operationProcess);
+  journalTreeBasisSummary();
   const QString stderr = d_->operationStderr.trimmed();
   const bool ok = status == QProcess::NormalExit && exitCode == 0;
   // What went wrong, like qpy: rsync's exit status explained, then stderr.
@@ -3030,6 +3105,34 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     if (!stderr.isEmpty()) detail += QLatin1Char(' ') + stderr;
     return detail;
   };
+  if (d_->syncing && d_->fuzzyTreeRequested && !d_->fuzzyTreeRetried &&
+      core::capabilities::isFuzzyTreeUnknownOption(exitCode, stderr)) {
+    // The remote receiver rejected the forwarded option before any transfer.
+    // Retry exactly once without it and remember the peer for this session.
+    d_->fuzzyTreeRetried = true;
+    d_->fuzzyTreeUnavailable = true;
+    d_->fuzzyTreeRequested = false;
+    appendJournalLine(QStringLiteral(
+        "Remote rsync does not support tree-basis detection; repeating without it."));
+    setStatus(QStringLiteral(
+        "Remote rsync has no --fuzzy-tree; repeating without it."));
+    const core::ProcessSpec retry = core::buildSyncSpec(
+        d_->profile, d_->filterFile->fileName(), d_->rsyncProgram, false);
+    setProcessEnvironment(retry, d_->operationProcess);
+    d_->operationStdout.clear();
+    d_->operationStderr.clear();
+    d_->operationLineBuffer.clear();
+    d_->syncProgressClock.restart();
+    setOperationControls(true);
+    d_->progress->show();
+    d_->progress->setValue(0);
+    setProgressStatus(QStringLiteral(
+        "Synchronizing... (retry without --fuzzy-tree)"));
+    beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization (retry)"),
+                  retry);
+    startRsyncProcess(d_->operationProcess, retry);
+    return;
+  }
   if (d_->syncing) {
     d_->syncing = false;
     // Writing changes the destination, so this comparison is stale whether
@@ -4166,6 +4269,41 @@ void MainWindow::refreshDiagnosticsSettings() {
       settings.value(QStringLiteral("logging/rsync_output"), false).toBool();
   d_->logSizeWarningMb =
       settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt();
+}
+
+bool MainWindow::fuzzyTreeEnabled() const {
+  if (d_->fuzzyPreference == QLatin1String("disabled") ||
+      d_->fuzzyTreeUnavailable || d_->profile.transfer.wholeFile) {
+    return false;
+  }
+  if (!core::capabilities::supportsFuzzyTree(d_->rsyncProgram)) return false;
+  const bool local = d_->profile.source.kind == core::EndpointKind::Local &&
+                     d_->profile.destination.kind == core::EndpointKind::Local;
+  const bool pull = d_->profile.source.kind == core::EndpointKind::Ssh &&
+                    d_->profile.destination.kind == core::EndpointKind::Local;
+  if (local || pull) return true;
+  // A push forwards the option to the remote receiver, which must be patched
+  // too. Auto never risks it; Enabled does, with a one-retry fallback.
+  return d_->fuzzyPreference == QLatin1String("enabled");
+}
+
+void MainWindow::journalTreeBasisSummary() {
+  const int total = d_->treeBasisLinks + d_->treeBasisCopies + d_->treeBasisDeltas;
+  if (total > 0) {
+    appendJournalLine(
+        QStringLiteral("Tree basis: %1 match(es) - link %2, copy %3, delta %4")
+            .arg(total)
+            .arg(d_->treeBasisLinks)
+            .arg(d_->treeBasisCopies)
+            .arg(d_->treeBasisDeltas));
+    for (const QString& sample : std::as_const(d_->treeBasisSamples)) {
+      appendJournalLine(QStringLiteral("  %1").arg(sample));
+    }
+  }
+  d_->treeBasisLinks = 0;
+  d_->treeBasisCopies = 0;
+  d_->treeBasisDeltas = 0;
+  d_->treeBasisSamples.clear();
 }
 
 void MainWindow::flushSettings() {

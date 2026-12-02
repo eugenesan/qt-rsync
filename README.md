@@ -426,6 +426,12 @@ qpy-rsync hybrid phase and is documented in ADR-002
   are Qt-only additions at qpy 0.4.1; completion sounds and the unchanged-row
   decision rule are shared with qpy's Python view.
 - The test-level N/A list is in [`docs/testing.md`](docs/testing.md).
+- With a patched rsync that supports `--fuzzy-tree`, Settings → Advanced can
+  enable tree-basis detection (Disabled by default). It is used only for the
+  synchronization command, never for Compare or Verify: moves are reported in
+  the journal after the run rather than estimated in the plan. Auto covers
+  local transfers and pulls; Enabled also covers pushes and retries once
+  without the option if the remote rsync is unpatched.
 
 ## Development and debugging
 

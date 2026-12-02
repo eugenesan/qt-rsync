@@ -5,6 +5,30 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29.
 
+## Unreleased
+
+- Added optional support for the patched rsync `--fuzzy-tree` option behind a
+  new Advanced setting, Tree-basis detection (Disabled / Auto / Enabled).
+  Disabled is the default. Auto uses the option for local transfers and pulls
+  when the local rsync advertises it; Enabled also uses it for pushes and
+  retries once without it if the remote reports `--fuzzy-tree: unknown option`.
+  Compare and Verify are deliberately unchanged.
+- The sync command now adds `--info=copy1` with the flag. Advisory
+  `found tree basis: OLD => NEW (link|copy|delta)` lines are counted and
+  journaled as one aggregate with a few example paths; every line still goes
+  to the raw rsync log. The `Number of 4 KiB logical blocks touched:` stats
+  line now reaches the journal too. No pre-sync data-savings estimate is
+  offered.
+- Added `src/core/RsyncCapabilities.cpp` with a cached `--help` capability
+  probe (keyed by resolved path, size and mtime) and the narrow remote
+  fallback signature. Settings acceptance now also reloads the rsync program
+  and the new preference.
+- Interim: `--no-whole-file` is passed with `--fuzzy-tree` so rsync's local
+  default does not disable the delta tiers. It is isolated in
+  `src/core/Command.cpp` and can be removed when the patched rsync handles
+  affected files without it.
+- Test counts: 76 core and 137 UI cases (213).
+
 ## 0.3.2 — 2026-11-29
 
 - Added a regression test for Ctrl+8 / Ctrl+click inversion of Show Unchanged:

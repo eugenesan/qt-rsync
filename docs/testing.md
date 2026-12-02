@@ -15,8 +15,8 @@ ctest --test-dir "$QT_RSYNC_BUILD_DIR" --output-on-failure
 wins over `QT_RSYNC_BUILD_DIR` (default `/tmp/opencode/qt-rsync-build`), and
 every remaining argument is forwarded to CMake. Qt tests use `Qt6::Test`;
 `test.sh` exports `QT_QPA_PLATFORM=offscreen`. CTest has exactly three targets:
-`core` (73 cases), `ui` (134 cases) and `install` (packaging staging check) —
-207 test functions in total, excluding each suite's `initTestCase`. The
+`core` (76 cases), `ui` (137 cases) and `install` (packaging staging check) —
+213 test functions in total, excluding each suite's `initTestCase`. The
 large-tree benchmark is opt-in and **not** registered with CTest.
 
 Single tests / listing functions use the binaries under the build directory:
@@ -101,8 +101,37 @@ edge-case research are kept in the qpy-rsync repository, not duplicated here.
   are Qt-only, so there is no qpy case to port for them.
 
 Add a QtTest case alongside any future behaviour change; update the case
-counts in `docs/testing.md`, `docs/decisions.md` and `docs/bootstrap.md` when
-cases are added (`docs/code-map.md` has no case counts).
+counts in `docs/testing.md`, `docs/code-map.md`, `docs/decisions.md` and
+`docs/bootstrap.md` when cases are added.
+
+## Optional `--fuzzy-tree` integration
+
+The hermetic suite uses a fake `rsync` on `PATH`: it covers the capability
+probe, the sync-only command flag, advisory-line parsing, the journal
+aggregate and the one-retry fallback. Real-backend verification is opt-in and
+uses the patched rsync fork next to this checkout:
+
+```sh
+R=/home/user/Develop/src/rsync/work/live/rsync
+O=/home/user/Develop/src/rsync/work/pristine-build/rsync
+export R O
+cd /home/user/Develop/src/rsync
+ROOT=$(testing/make-fixtures.py --root /tmp/opencode/ft --size-mb 8 --sparse | tail -1 | cut -d= -f2)
+R=$R testing/run-scenarios.sh --size-mb 8
+R=$R testing/option-matrix.sh
+R=$R O=$O testing/interop.sh
+```
+
+In qt-rsync, select the patched binary with `--rsync-path $R` or Settings →
+Advanced → Rsync program, set Tree-basis detection to Auto (local/pull) or
+Enabled (also push), then compare and synchronize a fixture pair. Check that
+the journal reports `Tree basis: N match(es) ...` and the blocks-touched
+summary, that UTF-8 names display intact, that no unexpected `*deleting`
+appears without a delete option, and that the destination matches the source.
+A push to the unpatched peer must retry once without the option and still
+complete. The local `--no-whole-file` added for the initial release is
+interim; remove it from `src/core/Command.cpp` when the patched rsync no
+longer needs it for delta tiers.
 
 ## Timing diagnostics
 

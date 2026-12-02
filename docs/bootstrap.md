@@ -114,8 +114,8 @@ without agent/askpass".
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (73 cases) and `tests/test_ui.cpp` (134 cases)
-  — 207 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (76 cases) and `tests/test_ui.cpp` (137 cases)
+  — 213 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -339,10 +339,13 @@ round-trips; see `docs/testing.md`.
   the passwordless-key-only SSH model and future askpass/terminal options.
   ADR-015 records the log/temp layout: profile-derived `-journal.log` and
   `-rsync.log` in the XDG cache, and one PID temp root for rules, spools,
-  diff staging and mismatch reports.
-- `docs/testing.md` — commands, oracle strategy, current 207-case status
-  (73 core, 134 UI) plus `install`, sandboxing, deliberate N/A differences,
-  diagnostics, benchmark and remote smoke safety.
+  diff staging and mismatch reports. ADR-016 records the optional patched-rsync
+  `--fuzzy-tree` support: sync-only, tri-state preference, one-retry fallback
+  and a post-sync advisory aggregate.
+- `docs/testing.md` — commands, oracle strategy, current 213-case status
+  (76 core, 137 UI) plus `install`, sandboxing, deliberate N/A differences,
+  diagnostics, benchmark, optional patched-rsync integration and remote smoke
+  safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
   hosts, Development and debugging, Troubleshooting, a "Differences from
   qpy-rsync" section, and a documentation table pointing to qpy-rsync's
@@ -385,6 +388,12 @@ for each removal are summarised above.
   command builders take it as a trailing argument
   and never read `QSettings`, and remote runs replace only the argv token after
   `setsid --wait`.
+- `advanced/fuzzy_tree` is Disabled by default; Auto uses a patched local
+  rsync for local transfers and pulls, Enabled also allows pushes with one
+  retry when the remote rejects the option. The flag is sync-only; Compare and
+  Verify are unchanged and no pre-sync saving is estimated. The interim
+  `--no-whole-file` for delta tiers is isolated in `src/core/Command.cpp` and
+  is to be removed when rsync no longer needs it (ADR-016).
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use
@@ -464,7 +473,7 @@ qt-rsync:
   branch:    master
   HEAD:      (snapshot; re-check with git log --oneline -1; release: ab68abb / 0.3.2)
   describe:  (snapshot; re-check with git describe --tags --always)
-  upstream:  origin/master [ahead 1], nothing pushed
+  upstream:  origin/master [ahead, nothing pushed]
   branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig
   tags:      0.2.0, 0.2.1, 0.2.2-b4-cc, 0.2.9-cc-s1, 0.3.2
 

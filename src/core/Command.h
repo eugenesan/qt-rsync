@@ -46,9 +46,12 @@ ProcessSpec buildCompareSpec(const SyncProfile& profile,
 ProcessSpec buildVerifySpec(const SyncProfile& profile,
                             const QString& filterFile = {},
                             const QString& rsyncProgram = QStringLiteral("rsync"));
+// fuzzyTree adds --fuzzy-tree (and the advisory --info=copy1) to the sync
+// command only. Compare and verify keep their stable output contract.
 ProcessSpec buildSyncSpec(const SyncProfile& profile,
                           const QString& filterFile = {},
-                          const QString& rsyncProgram = QStringLiteral("rsync"));
+                          const QString& rsyncProgram = QStringLiteral("rsync"),
+                          bool fuzzyTree = false);
 ProcessSpec buildInventorySpec(
     const SyncProfile& profile, const Endpoint& endpoint,
     const QString& rsyncProgram = QStringLiteral("rsync"));
@@ -58,7 +61,8 @@ ProcessSpec buildFetchSpec(const SyncProfile& profile, const Endpoint& endpoint,
                            const QString& rsyncProgram = QStringLiteral("rsync"));
 QStringList buildSyncArgv(const SyncProfile& profile,
                           const QString& filterFile = {},
-                          const QString& rsyncProgram = QStringLiteral("rsync"));
+                          const QString& rsyncProgram = QStringLiteral("rsync"),
+                          bool fuzzyTree = false);
 QString explainRsyncExit(int code);
 
 }  // namespace qt_rsync::core

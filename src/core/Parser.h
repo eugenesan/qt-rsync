@@ -34,6 +34,17 @@ struct SyncProgress {
 std::optional<SyncProgress> parseSyncProgress(const QString& line);
 bool isRsyncSummaryLine(const QString& line);
 
+// Advisory line from patched rsync with --info=copy1:
+//   found tree basis: OLD => NEW (link|copy|delta)
+// It is not an itemized record; itemized changes remain authoritative.
+struct TreeBasis {
+  enum class Kind { Link, Copy, Delta };
+  QString oldPath;
+  QString newPath;
+  Kind kind = Kind::Delta;
+};
+[[nodiscard]] std::optional<TreeBasis> parseTreeBasisLine(const QString& rawLine);
+
 // A line that is not a record gives no value and no error; a malformed
 // record gives no value and sets `error`.
 std::optional<Change> parseRecord(const QString& line, bool deleteEnabled = true,

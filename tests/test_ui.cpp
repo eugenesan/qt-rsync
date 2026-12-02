@@ -63,6 +63,7 @@
 #include "ui/SyncDialog.h"
 #include "ui/UseAsLocationDialog.h"
 #include "core/Parser.h"
+#include "core/RsyncCapabilities.h"
 #include "core/Storage.h"
 #include "core/Paths.h"
 #include "core/Perf.h"
@@ -194,6 +195,9 @@ class UiTest : public QObject {
   void newComparisonSelectsFirstItem();
   void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
+  void settingsDialogPersistsFuzzyTreePreference();
+  void syncJournalsTreeBasisMatches();
+  void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
   void verifyAndSyncKeepComparisonStale();
   void restoresCachedProfileOnStartup();
   void legacyProfileSchemaIsJournaledWithoutMigration();
@@ -599,6 +603,198 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   }
   core::storage::Settings settings;
   QVERIFY(settings.value(QStringLiteral("logging/timing")).toBool());
+}
+
+void UiTest::settingsDialogPersistsFuzzyTreePreference() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  ui::SettingsDialog dialog;
+  auto* combo = dialog.findChild<QComboBox*>(QStringLiteral("fuzzy-tree-combo"));
+  QVERIFY(combo != nullptr);
+  QCOMPARE(combo->count(), 3);
+  QCOMPARE(combo->currentData().toString(), QStringLiteral("disabled"));
+  QVERIFY(combo->toolTip().contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(combo->toolTip().contains(QStringLiteral("push")));
+  combo->setCurrentIndex(combo->findData(QStringLiteral("auto")));
+  for (QDialogButtonBox* buttons : dialog.findChildren<QDialogButtonBox*>()) {
+    for (QAbstractButton* button : buttons->buttons()) {
+      if (button->text().contains(QStringLiteral("OK"))) {
+        const_cast<QAbstractButton*>(button)->click();
+      }
+    }
+  }
+  {
+    core::storage::Settings settings;
+    QCOMPARE(settings.value(QStringLiteral("advanced/fuzzy_tree")).toString(),
+             QStringLiteral("auto"));
+  }
+  ui::SettingsDialog reopened;
+  auto* again = reopened.findChild<QComboBox*>(QStringLiteral("fuzzy-tree-combo"));
+  QVERIFY(again != nullptr);
+  QCOMPARE(again->currentData().toString(), QStringLiteral("auto"));
+}
+
+void UiTest::syncJournalsTreeBasisMatches() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("advanced/fuzzy_tree"), QStringLiteral("auto"));
+    settings.sync();
+  }
+  QTemporaryDir bin;
+  QFile file(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\n"
+             "case \"$*\" in\n"
+             "  *--help*) echo '--fuzzy-tree'; exit 0 ;;\n"
+             "  *--list-only*) exit 0 ;;\n"
+             "  *--dry-run*) printf '%s\\n' "
+             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "esac\n"
+             "printf '%s\\n' "
+             "'found tree basis: old/a.txt => new/a.txt (link)' "
+             "'found tree basis: old/b.dat => new/b.dat (delta)' "
+             "'Number of 4 KiB logical blocks touched: 3' "
+             "'sent 1 bytes  received 1 bytes'\n"
+             "exit 0\n");
+  file.close();
+  file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                      QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  core::capabilities::clearCache();
+
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
+  QTimer::singleShot(200, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          !dialog->windowTitle().contains("synchronization")) {
+        continue;
+      }
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains("Compare again")) box->setChecked(false);
+      }
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains("Synchronize")) button->click();
+      }
+      return;
+    }
+  });
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Synchronization complete"), 5000);
+  const QString journal = journalText(window);
+  QVERIFY2(journal.contains("Tree basis: 2 match(es) - link 1, copy 0, delta 1"),
+           qPrintable(journal));
+  QVERIFY(journal.contains("old/a.txt => new/a.txt (link)"));
+  QVERIFY(journal.contains("Number of 4 KiB logical blocks touched: 3"));
+  qputenv("PATH", oldPath);
+  core::capabilities::clearCache();
+}
+
+void UiTest::syncRetriesWithoutFuzzyTreeWhenRemoteRejects() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("advanced/fuzzy_tree"), QStringLiteral("enabled"));
+    settings.sync();
+  }
+  QTemporaryDir bin;
+  const QString counter = bin.path() + QStringLiteral("/sync-count");
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write(
+      "#!/bin/sh\n"
+      "case \"$*\" in\n"
+      "  *--help*) echo '--fuzzy-tree'; exit 0 ;;\n"
+      "  *--list-only*) exit 0 ;;\n"
+      "  *--dry-run*) printf '%s\\n' "
+      "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+      "esac\n"
+      "echo x >> '" + counter.toUtf8() + "'\n"
+      "case \"$*\" in\n"
+      "  *--fuzzy-tree*) echo 'rsync: on remote machine: --fuzzy-tree: unknown option' >&2; exit 12 ;;\n"
+      "esac\n"
+      "printf '%s\\n' 'sent 1 bytes  received 1 bytes'\n"
+      "exit 0\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  core::capabilities::clearCache();
+
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")
+      ->setText(QStringLiteral("server:/tmp/qt-rsync-fuzzy-dst"));
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
+  QTimer::singleShot(200, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          !dialog->windowTitle().contains("synchronization")) {
+        continue;
+      }
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains("Compare again")) box->setChecked(false);
+      }
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains("Synchronize")) button->click();
+      }
+      return;
+    }
+  });
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Synchronization complete"), 5000);
+  QFile countFile(counter);
+  QVERIFY(countFile.open(QIODevice::ReadOnly));
+  QCOMPARE(countFile.readAll().count('\n'), 2);
+  const QString journal = journalText(window);
+  QVERIFY(journal.contains("--fuzzy-tree"));
+  QVERIFY(journal.contains("Remote rsync does not support tree-basis detection"));
+  QVERIFY(journal.contains("synchronization (retry)"));
+  qputenv("PATH", oldPath);
+  core::capabilities::clearCache();
 }
 
 void UiTest::verifyAndSyncKeepComparisonStale() {

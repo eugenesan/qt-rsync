@@ -7,6 +7,7 @@
 #include "core/Command.h"
 #include "core/Storage.h"
 #include "core/Parser.h"
+#include "core/RsyncCapabilities.h"
 #include "core/ExternalTools.h"
 #include "core/Paths.h"
 #include "model/DataStore.h"
@@ -112,9 +113,12 @@ class CoreTest : public QObject {
   void sshEndpointsUseSetsidAndRemoteShell();
   void rsyncProgramOverrideAppliesToLocalAndRemoteSpecs();
   void invalidAbsoluteRsyncProgramIsRefused();
+  void fuzzyTreeFlagIsSyncOnly();
+  void fuzzyTreeCapabilityAndFallbackSignature();
 
   // rsync output parser
   void parseItemizedRecords();
+  void treeBasisAdvisoryLinesParse();
 
   // Storage (profiles, settings split, locks)
   void profileJsonRoundTrip();
@@ -998,6 +1002,70 @@ void CoreTest::invalidAbsoluteRsyncProgramIsRefused() {
   QVERIFY(!expanded.error.isEmpty());
 }
 
+void CoreTest::fuzzyTreeFlagIsSyncOnly() {
+  SyncProfile profile = testProfile();
+  const auto plain = buildSyncSpec(profile);
+  QVERIFY(!plain.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(!plain.arguments.contains(QStringLiteral("--info=copy1")));
+  QVERIFY(!plain.arguments.contains(QStringLiteral("--no-whole-file")));
+
+  const auto sync = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
+  QVERIFY(sync.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(sync.arguments.contains(QStringLiteral("--info=copy1")));
+  QVERIFY(sync.arguments.contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(buildSyncArgv(profile, {}, QStringLiteral("rsync"), true)
+              .contains(QStringLiteral("--fuzzy-tree")));
+
+  // An explicit profile whole-file wins over the interim delta flag.
+  profile.transfer.wholeFile = true;
+  const auto whole = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
+  QVERIFY(whole.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(!whole.arguments.contains(QStringLiteral("--no-whole-file")));
+
+  // Compare, verify, listing and diff fetch keep their output contract.
+  for (const QStringList& args :
+       {buildCompareSpec(profile).arguments, buildVerifySpec(profile).arguments,
+        buildInventorySpec(profile, profile.source).arguments,
+        buildFetchSpec(profile, profile.source, QStringLiteral("f"),
+                       QStringLiteral("/tmp/f")).arguments}) {
+    QVERIFY(!args.contains(QStringLiteral("--fuzzy-tree")));
+    QVERIFY(!args.contains(QStringLiteral("--info=copy1")));
+  }
+}
+
+void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
+  using namespace qt_rsync::core::capabilities;
+  clearCache();
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString program = dir.path() + QStringLiteral("/fake-rsync");
+  QFile file(program);
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  file.write("#!/bin/sh\nprintf '%s\\n' '--fuzzy-tree  find a basis'\n");
+  file.close();
+  file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                      QFileDevice::ExeOwner);
+  QVERIFY(supportsFuzzyTree(program));
+  // Cached: the second call must give the same answer without another probe.
+  QVERIFY(supportsFuzzyTree(program));
+
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate));
+  file.write("#!/bin/sh\nprintf '%s\\n' 'rsync 3.5.2'\n");
+  file.close();
+  clearCache();
+  QVERIFY(!supportsFuzzyTree(program));
+  QVERIFY(!supportsFuzzyTree(dir.path() + QStringLiteral("/absent")));
+
+  const QString unknown = QStringLiteral(
+      "rsync: on remote machine: --fuzzy-tree: unknown option");
+  QVERIFY(isFuzzyTreeUnknownOption(12, unknown));
+  QVERIFY(isFuzzyTreeUnknownOption(4, unknown));
+  QVERIFY(!isFuzzyTreeUnknownOption(1, unknown));
+  QVERIFY(!isFuzzyTreeUnknownOption(12, QStringLiteral("connection refused")));
+  QVERIFY(!isFuzzyTreeUnknownOption(4, QStringLiteral("rsync: --append cannot be used with --fuzzy-tree")));
+  clearCache();
+}
+
 void CoreTest::parseItemizedRecords() {
   const QString output = QStringLiteral(
       ">f+++++++++|qpy-rsync|123|qpy-rsync|2026-11-23|qpy-rsync|docs/a.txt\n"
@@ -1016,6 +1084,37 @@ void CoreTest::parseItemizedRecords() {
 
   const ParseResult retained = parseOutput(output, false);
   QCOMPARE(retained.changes.at(1).action, Action::DestinationOnly);
+}
+
+void CoreTest::treeBasisAdvisoryLinesParse() {
+  const auto link = parseTreeBasisLine(QStringLiteral(
+      "found tree basis: old/a.dat => new/a.dat (link)"));
+  QVERIFY(link.has_value());
+  QCOMPARE(link->oldPath, QStringLiteral("old/a.dat"));
+  QCOMPARE(link->newPath, QStringLiteral("new/a.dat"));
+  QCOMPARE(link->kind, TreeBasis::Kind::Link);
+
+  const auto delta = parseTreeBasisLine(QStringLiteral(
+      "found tree basis: oldroot/βήτα.dat => newroot/βήτα.dat (delta)"));
+  QVERIFY(delta.has_value());
+  QCOMPARE(delta->oldPath, QStringLiteral("oldroot/βήτα.dat"));
+  QCOMPARE(delta->kind, TreeBasis::Kind::Delta);
+
+  const auto copy = parseTreeBasisLine(QStringLiteral(
+      "found tree basis: a => b (copy)"));
+  QVERIFY(copy.has_value());
+  QCOMPARE(copy->kind, TreeBasis::Kind::Copy);
+
+  QVERIFY(parseTreeBasisLine(
+              QStringLiteral("  found tree basis: a => b (copy)  "))
+              .has_value());
+  QVERIFY(!parseTreeBasisLine(QStringLiteral("found tree basis: a => b (unknown)")).has_value());
+  QVERIFY(!parseTreeBasisLine(QStringLiteral("found tree basis: a => b")).has_value());
+  QVERIFY(!parseTreeBasisLine(QStringLiteral("*deleting  |qpy-rsync|0|x|a")).has_value());
+
+  QVERIFY(isRsyncSummaryLine(
+      QStringLiteral("Number of 4 KiB logical blocks touched: 1,536")));
+  QVERIFY(!isRsyncSummaryLine(QStringLiteral("found tree basis: a => b (copy)")));
 }
 
 void CoreTest::profileJsonRoundTrip() {

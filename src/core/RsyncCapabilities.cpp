@@ -1,0 +1,57 @@
+#include "core/RsyncCapabilities.h"
+
+#include <QFileInfo>
+#include <QHash>
+#include <QProcess>
+#include <QStandardPaths>
+
+namespace qt_rsync::core::capabilities {
+namespace {
+
+QHash<QString, bool>& cache() {
+  static QHash<QString, bool> values;
+  return values;
+}
+
+QString cacheKey(const QString& program) {
+  QString resolved = program.trimmed();
+  if (!resolved.contains(QLatin1Char('/'))) {
+    const QString found =
+        QStandardPaths::findExecutable(resolved);
+    if (!found.isEmpty()) resolved = found;
+  }
+  const QFileInfo info(resolved);
+  if (!info.exists()) return resolved;
+  return QStringLiteral("%1|%2|%3")
+      .arg(info.absoluteFilePath())
+      .arg(info.size())
+      .arg(info.lastModified().toMSecsSinceEpoch());
+}
+
+}  // namespace
+
+bool supportsFuzzyTree(const QString& program) {
+  const QString key = cacheKey(program);
+  const auto found = cache().constFind(key);
+  if (found != cache().cend()) return found.value();
+
+  bool capable = false;
+  QProcess process;
+  process.setProcessChannelMode(QProcess::MergedChannels);
+  process.start(program, QStringList{QStringLiteral("--help")});
+  if (process.waitForFinished(5000)) {
+    const QString help = QString::fromLocal8Bit(process.readAllStandardOutput());
+    capable = help.contains(QStringLiteral("--fuzzy-tree"));
+  }
+  cache().insert(key, capable);
+  return capable;
+}
+
+void clearCache() { cache().clear(); }
+
+bool isFuzzyTreeUnknownOption(int exitCode, const QString& stderrText) {
+  if (exitCode != 4 && exitCode != 12) return false;
+  return stderrText.contains(QStringLiteral("--fuzzy-tree: unknown option"));
+}
+
+}  // namespace qt_rsync::core::capabilities

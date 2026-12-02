@@ -49,7 +49,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        const core::ExecutionPlan& plan,
                        const QString& filterFilePath, QWidget* parent,
                        bool verified, bool secondDryRun,
-                       const QString& rsyncProgram)
+                       const QString& rsyncProgram, bool fuzzyTree)
     : QDialog(parent), verified_(verified) {
   setWindowTitle(QStringLiteral("Review synchronization"));
   // Wide rather than tall: room for long command and rule lines and for the
@@ -172,8 +172,8 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   command_->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
   command_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   commandLayout->addWidget(command_);
-  syncCommand_ =
-      core::buildSyncSpec(profile, filterFilePath, rsyncProgram).shellCommand();
+  syncCommand_ = core::buildSyncSpec(profile, filterFilePath, rsyncProgram,
+                                     fuzzyTree).shellCommand();
 
   auto* rulesLabel = new QLabel(
       QStringLiteral("Decision rules, used by Verify and Synchronize (%1)")

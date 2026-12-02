@@ -124,13 +124,22 @@ ProcessSpec processSpec(const SyncProfile& profile, QStringList arguments,
   return spec;
 }
 
-QStringList syncArguments(const SyncProfile& profile, const QString& filterFile) {
+QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
+                          bool fuzzyTree) {
   QStringList args{QStringLiteral("--itemize-changes"),
                    QStringLiteral("--info=progress2"),
                    QStringLiteral("--stats"),
                    QStringLiteral("--out-format=") + QLatin1String(outFormat())};
   if (hasRemoteEndpoint(profile)) {
     args << QStringLiteral("-e") << remoteShellArgument();
+  }
+  if (fuzzyTree) {
+    args << QStringLiteral("--fuzzy-tree") << QStringLiteral("--info=copy1");
+    // Interim: rsync's local default is --whole-file, which disables the
+    // delta tiers. Keep this in one place so it can be removed when the
+    // patched rsync makes --no-whole-file unnecessary for affected files.
+    // An explicit profile --whole-file still wins.
+    if (!profile.transfer.wholeFile) args << QStringLiteral("--no-whole-file");
   }
   args << commonArguments(profile, filterFile);
   args << QStringLiteral("--") << profile.source.rsyncOperand()
@@ -240,8 +249,9 @@ ProcessSpec buildVerifySpec(const SyncProfile& profile, const QString& filterFil
 }
 
 ProcessSpec buildSyncSpec(const SyncProfile& profile, const QString& filterFile,
-                          const QString& rsyncProgram) {
-  return processSpec(profile, syncArguments(profile, filterFile), rsyncProgram);
+                          const QString& rsyncProgram, bool fuzzyTree) {
+  return processSpec(profile, syncArguments(profile, filterFile, fuzzyTree),
+                     rsyncProgram);
 }
 
 ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpoint,
@@ -258,8 +268,10 @@ ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpo
 }
 
 QStringList buildSyncArgv(const SyncProfile& profile, const QString& filterFile,
-                          const QString& rsyncProgram) {
-  return processSpec(profile, syncArguments(profile, filterFile), rsyncProgram).argv();
+                          const QString& rsyncProgram, bool fuzzyTree) {
+  return processSpec(profile, syncArguments(profile, filterFile, fuzzyTree),
+                     rsyncProgram)
+      .argv();
 }
 
 QString explainRsyncExit(int code) {

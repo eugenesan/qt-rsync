@@ -45,8 +45,8 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete: **73 core, 134 UI
-(207 test functions, excluding `initTestCase`), plus the `install` CTest
+QtTest is the only test suite; the port is complete: **76 core, 137 UI
+(213 test functions, excluding `initTestCase`), plus the `install` CTest
 target**. CTest has exactly these three targets; the large-tree benchmark is
 opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
 sandbox XDG config/state/cache into a `QTemporaryDir` and use a fake rsync on
@@ -229,3 +229,35 @@ names from one sanitized profile basename makes the logs and reports easy to
 correlate. Raw rsync output has different volume and lifetime from the
 journal, so it must not depend on the journal switch. Pre-1.x names and keys
 are unstable: they are ignored, not migrated (ADR-006).
+
+## ADR-016 — Optional patched-rsync `--fuzzy-tree`
+
+**Decision.** Support the optional `--fuzzy-tree` option of the patched rsync
+fork behind a global tri-state Advanced preference, `advanced/fuzzy_tree`:
+`disabled` (default), `auto` or `enabled`. The local rsync is probed with
+`--help` (cached by resolved path + file identity). In `auto` the flag is
+added only for local transfers and pulls; in `enabled` it is also added to
+pushes, with one retry without the flag when the remote rejects it with the
+`--fuzzy-tree: unknown option` signature. An explicit profile `--whole-file`
+suppresses the flag.
+
+The flag is added **only to `buildSyncSpec()`**. Compare and Verify keep their
+`--out-format` contract: a fuzzy dry run reports links, copies and deltas as
+`hf`/`cf`/`>f` records with `NEW => OLD` in the path field, which would break
+the path-keyed decision store. Advisory `found tree basis: OLD => NEW
+(link|copy|delta)` lines are parsed separately, counted and journaled as one
+aggregate after synchronization; itemized changes remain authoritative. The
+`--stats` line `Number of 4 KiB logical blocks touched:` joins the journal
+summary set. No pre-sync data-savings estimate is offered: the information is
+not available without changing the comparison contract.
+
+For the initial release `--no-whole-file` is added with the flag so rsync's
+local default does not disable the delta tiers. It lives in one place in
+`src/core/Command.cpp` and is to be removed when the patched rsync handles
+those files without it.
+
+**Why.** `--version` cannot distinguish a patched rsync, and a push to an
+unpatched receiver fails before transferring anything. Keeping the option out
+of Compare/Verify preserves qpy parity and the single source of truth, while
+a post-sync aggregate gives the user truthful, rsync-reported information
+without pretending to predict renames before a write.
