@@ -858,13 +858,11 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       connect(clearJournal, &QAction::triggered, button, clearLog);
       QAction* clearRsync = menu->addAction(QStringLiteral("Clear rsync log"));
       clearRsync->setToolTip(QStringLiteral(
-          "Clear only <profile>-rsync.log and keep the journal. The clearing "
-          "dialog shows both sizes before removing anything."));
+          "Clear only <profile>-rsync.log and keep the journal, even after "
+          "raw logging has been disabled. The clearing dialog shows both "
+          "sizes before removing anything."));
       connect(clearRsync, &QAction::triggered, button,
               [showClearLogsDialog]() { showClearLogsDialog(true); });
-      connect(menu, &QMenu::aboutToShow, button, [this, clearRsync]() {
-        clearRsync->setEnabled(d_->rsyncLogEnabledBySettings);
-      });
       menu->addSeparator();
     }
     QAction* configure = menu->addAction(

@@ -864,13 +864,50 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
         checked = true;
       }
     }
-    dialog->close();
+    for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+      if (button->text().contains(QStringLiteral("OK"))) button->click();
+    }
   });
   clearRsync->trigger();
   QVERIFY(checked);
   const QString allLabels = labels.join(QLatin1Char('\n'));
   QVERIFY(allLabels.contains("Session journal"));
   QVERIFY(allLabels.contains("4.0 KiB"));
+  QFile rawFile(cache + QStringLiteral("/session-rsync.log"));
+  QVERIFY(rawFile.open(QIODevice::ReadOnly));
+  QCOMPARE(rawFile.size(), 0);
+  QFile journalFile(cache + QStringLiteral("/session-journal.log"));
+  QVERIFY(journalFile.open(QIODevice::ReadOnly));
+  QCOMPARE(journalFile.size(), 1024);
+
+  // Clearing must remain possible after raw logging is switched off, so a
+  // large stale log can still be removed.
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("logging/enabled"), false);
+    settings.sync();
+  }
+  window.applyStartupOptions(app::StartupOptions());
+  {
+    QFile raw(cache + QStringLiteral("/session-rsync.log"));
+    QVERIFY(raw.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    raw.write(QByteArray(4096, 'r'));
+  }
+  bool clearedAgain = false;
+  QTimer::singleShot(50, [&clearedAgain]() {
+    QWidget* modal = QApplication::activeModalWidget();
+    auto* dialog = dynamic_cast<QDialog*>(modal);
+    if (dialog == nullptr) return;
+    for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+      if (button->text().contains(QStringLiteral("OK"))) button->click();
+    }
+    clearedAgain = true;
+  });
+  clearRsync->trigger();
+  QVERIFY(clearedAgain);
+  QFile rawAgain(cache + QStringLiteral("/session-rsync.log"));
+  QVERIFY(rawAgain.open(QIODevice::ReadOnly));
+  QCOMPARE(rawAgain.size(), 0);
 }
 
 void UiTest::syncDryRunDoesNotWrite() {
@@ -4740,7 +4777,7 @@ void UiTest::toolbarOrderAndLocationStaleness() {
            QStringLiteral("Logging settings..."));
   QMetaObject::invokeMethod(log->menu(), "aboutToShow");
   QVERIFY(!log->menu()->actions().at(1)->isEnabled());
-  QVERIFY(!log->menu()->actions().at(4)->isEnabled());
+  QVERIFY(log->menu()->actions().at(4)->isEnabled());
 
   const auto menuTexts = [profiles]() {
     QMetaObject::invokeMethod(profiles->menu(), "aboutToShow");

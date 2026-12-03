@@ -66,7 +66,8 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   tooltips.
 - The Log menu was reordered and renamed consistently: Open journal log /
   Open rsync log, then Clear journal log / Clear rsync log, then Logging
-  settings....
+  settings.... Clearing remains available after raw logging is switched off,
+  so a large stale rsync log can still be removed.
 - Test counts: 76 core and 145 UI cases (221).
 
 ## 0.3.2 — 2026-11-29

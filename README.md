@@ -150,7 +150,8 @@ and enables raw rsync logging temporarily for that run without changing
 settings. The Log menu groups
 "Open journal log"/"Open rsync log" and "Clear journal log"/"Clear rsync log";
 the clearing dialog shows the journal and rsync-log sizes so either can be
-cleared alone.
+cleared alone. Clearing stays available after raw logging is disabled, so a
+large stale rsync log can still be removed.
 
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 
