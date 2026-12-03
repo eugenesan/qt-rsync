@@ -264,7 +264,7 @@ audio files are bundled with qt-rsync.
 ## Requirements
 
 - Linux
-- Qt 6.4 or newer (Core, GUI, Widgets)
+- Qt 6.4 or newer (Core, GUI, Widgets, DBus)
 - CMake 3.20 or newer, Ninja and a C++20 compiler
 - rsync 3.x
 - OpenSSH for remote endpoints, with a passwordless key or a running ssh-agent

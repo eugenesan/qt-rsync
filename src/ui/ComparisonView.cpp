@@ -1167,6 +1167,10 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
       menu.addAction(QStringLiteral("Open File"), [this, pane, path]() {
         emit openFileRequested(pane, path);
       });
+      menu.addAction(QStringLiteral("Open File in a Directory"),
+                     [this, pane, path]() {
+                       emit openFileInDirectoryRequested(pane, path);
+                     });
     }
     menu.addSeparator();
   }

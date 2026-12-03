@@ -4314,8 +4314,12 @@ void UiTest::contextMenuOpenActionsFollowEndpointKind() {
     return labels;
   };
 
-  QVERIFY(menuAt(QStringLiteral("docs/a.txt"))
-              .contains(QStringLiteral("Open File")));
+  const QStringList fileMenu = menuAt(QStringLiteral("docs/a.txt"));
+  QVERIFY(fileMenu.contains(QStringLiteral("Open File")));
+  const int openFile = fileMenu.indexOf(QStringLiteral("Open File"));
+  QVERIFY(openFile >= 0 && openFile + 1 < fileMenu.size());
+  QCOMPARE(fileMenu.at(openFile + 1),
+           QStringLiteral("Open File in a Directory"));
   QVERIFY(menuAt(QStringLiteral("docs"))
               .contains(QStringLiteral("Open Directory")));
   view.setRootNames(QStringLiteral("src-root"), QStringLiteral("dst-root"),

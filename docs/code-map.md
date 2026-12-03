@@ -40,7 +40,8 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 - `qt_rsync_model` — `src/model/DataStore.cpp`; depends on core + Qt Widgets.
   Note: `DataStore.cpp` is a 6-line namespace stub — **all model logic is inline
   in `src/model/DataStore.h`** (lifted from qpy's native experiment).
-- `qt_rsync_ui` — all `src/ui/*.cpp`; depends on model + core.
+- `qt_rsync_ui` — all `src/ui/*.cpp`; depends on model + core + Qt6::DBus (the
+  compare-pane “Open File in a Directory” action).
 - `qt-rsync` — `src/main.cpp`, `src/app/*.cpp`, `resources/resources.qrc`.
 - Tests: `tests/test_core.cpp` (core + model), `tests/test_ui.cpp` (ui + model +
   core + app), CTest targets `core`, `ui`, `install`. `tests/bench_large.cpp`

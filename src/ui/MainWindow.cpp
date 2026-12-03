@@ -5,6 +5,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusMessage>
 #include <QCloseEvent>
 #include <QStandardPaths>
 #include <QDialogButtonBox>
@@ -235,6 +238,24 @@ void setProcessEnvironment(const core::ProcessSpec& spec, QProcess* process) {
     environment.insert(it.key(), it.value());
   }
   process->setProcessEnvironment(environment);
+}
+
+// Ask the desktop file manager to reveal a file through the freedesktop
+// FileManager1 interface. If the service is unavailable or the call fails,
+// open the parent directory instead.
+void revealFileInFileManager(const QString& filePath) {
+  const QFileInfo info(filePath);
+  const QString uri = QUrl::fromLocalFile(info.absoluteFilePath()).toString();
+  QDBusInterface iface(QStringLiteral("org.freedesktop.FileManager1"),
+                       QStringLiteral("/org/freedesktop/FileManager1"),
+                       QStringLiteral("org.freedesktop.FileManager1"),
+                       QDBusConnection::sessionBus());
+  if (iface.isValid()) {
+    const QDBusMessage reply =
+        iface.call(QStringLiteral("ShowItems"), QStringList{uri}, QString());
+    if (reply.type() != QDBusMessage::ErrorMessage) return;
+  }
+  QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
 }
 
 }  // namespace
@@ -1767,6 +1788,12 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
                                    : d_->profile.source.path;
     QDesktopServices::openUrl(
         QUrl::fromLocalFile(QDir(root).filePath(path)));
+  });
+  connect(d_->comparison, &ComparisonView::openFileInDirectoryRequested, this,
+          [this](int pane, const QString& path) {
+    const QString root = pane == 2 ? d_->profile.destination.path
+                                   : d_->profile.source.path;
+    revealFileInFileManager(QDir(root).filePath(path));
   });
 }
 

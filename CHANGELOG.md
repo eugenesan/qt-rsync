@@ -74,6 +74,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   on every line. This makes the file smaller and easier to search.
 - The rsync out-format field separator changed from `|qpy-rsync|` to
   `|qt-rsync|`, completing the standalone transition.
+- Added **Open File in a Directory** after **Open File** in the compare-pane
+  context menu. It uses the freedesktop FileManager1 D-Bus interface (QtDBus,
+  now a build dependency) to reveal the file, and opens the parent directory
+  when the service is unavailable.
 - Test counts: 76 core and 145 UI cases (221).
 
 ## 0.3.2 — 2026-11-29

@@ -83,6 +83,7 @@ class ComparisonView : public QWidget {
   void diffRequested(const QString& path);
   void openDirectoryRequested(int pane, const QString& path);
   void openFileRequested(int pane, const QString& path);
+  void openFileInDirectoryRequested(int pane, const QString& path);
   void useAsLocationRequested(const QString& path);
   void toolRequested(const QString& name, const QString& path, int pane);
 

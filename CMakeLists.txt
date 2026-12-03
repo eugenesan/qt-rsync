@@ -13,7 +13,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC OFF)  # UIs are constructed in C++; see docs/decisions.md
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets DBus)
 qt_standard_project_setup()
 
 option(QT_RSYNC_BUILD_TESTS "Build the QtTest suite" ON)
@@ -77,7 +77,8 @@ add_library(qt_rsync_ui
     src/ui/NativeDelegate.cpp
 )
 target_include_directories(qt_rsync_ui PUBLIC src)
-target_link_libraries(qt_rsync_ui PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets qt_rsync_model qt_rsync_core)
+target_link_libraries(qt_rsync_ui PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets
+    Qt6::DBus qt_rsync_model qt_rsync_core)
 
 add_executable(qt-rsync
     src/main.cpp
