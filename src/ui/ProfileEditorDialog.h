@@ -2,6 +2,9 @@
 
 #include <QDialog>
 
+#include <QHash>
+#include <QVariant>
+
 #include "core/Profile.h"
 
 class QComboBox;
@@ -20,9 +23,15 @@ class ProfileEditorDialog : public QDialog {
   [[nodiscard]] core::SyncProfile profile() const { return profile_; }
 
  private:
+  // The snapshot instance is built from a default profile to supply the
+  // per-tab Defaults values; it has no Defaults button of its own.
+  ProfileEditorDialog(const core::SyncProfile& profile, QWidget* parent,
+                      const QString& section, bool snapshot);
+
   core::SyncProfile profile_;
   QComboBox* deleteTiming_ = nullptr;
   QComboBox* fuzzy_ = nullptr;
+  QHash<QString, QVariant> widgetDefaults_;
 };
 
 }  // namespace qt_rsync::ui

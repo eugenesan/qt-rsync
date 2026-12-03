@@ -144,11 +144,12 @@ stale until you press Compare, so the journal still shows what the sync did.
 The dialog can also **Dry run before synchronization**: it runs the sync
 command with `--dry-run` first, journals its advisory tree-basis lines and then
 starts the write. This is mainly useful with a profile that selects
-`--fuzzy-tree`; it does not change the plan. **Review the sync log afterwards**
-opens `<profile>-rsync.log` after the transfer and before the post-sync
-comparison. It is never greyed out and enables raw rsync logging temporarily
-for that run without changing settings. The Log button menu has an "Open the
-rsync log" entry that requires the persistent setting.
+`--fuzzy-tree`; it does not change the plan. **Review the rsync log
+afterwards** opens `<profile>-rsync.log` after the transfer and before the
+post-sync comparison. It is never greyed out and enables raw rsync logging
+temporarily for that run without changing settings. The Log menu has "Open the
+rsync log" and "Clear the rsync log" entries; the clearing dialog shows the
+journal and rsync-log sizes so either can be cleared alone.
 
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 

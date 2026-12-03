@@ -197,6 +197,8 @@ class UiTest : public QObject {
   void settingsDialogPersistsDiagnostics();
   void rsyncLogRequiresSessionLogging();
   void profileEditorSelectsFuzzyOption();
+  void profileDefaultsResetOnlyTheCurrentTab();
+  void logMenuCanClearRsyncLogSeparately();
   void syncDialogOffersDryRunAndLogReview();
   void syncDryRunPrecedesTheWriteRun();
   void startupJournalsRsyncProgramAndCapability();
@@ -713,6 +715,100 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   QVERIFY(loggedReview != nullptr);
   QVERIFY(loggedReview->isEnabled());
   QVERIFY(!loggedReview->isChecked());
+}
+
+void UiTest::profileDefaultsResetOnlyTheCurrentTab() {
+  core::SyncProfile profile;
+  profile.transfer.compress = true;
+  profile.preservation.archive = false;
+  profile.backup.directory = QStringLiteral("/tmp/keep-this-backup");
+  ui::ProfileEditorDialog dialog(profile);
+  auto* tabs = dialog.findChild<QTabWidget*>();
+  QVERIFY(tabs != nullptr);
+  QAbstractButton* defaults = nullptr;
+  for (QPushButton* button : dialog.findChildren<QPushButton*>()) {
+    if (button->text() == QLatin1String("Defaults")) defaults = button;
+  }
+  QVERIFY(defaults != nullptr);
+  QCOMPARE(tabs->currentIndex(), 0);
+
+  defaults->click();
+  QVERIFY(!dialog.profile().transfer.compress);
+  QVERIFY(!dialog.profile().preservation.archive);
+  QCOMPARE(dialog.profile().backup.directory,
+           QStringLiteral("/tmp/keep-this-backup"));
+
+  tabs->setCurrentIndex(1);
+  defaults->click();
+  QVERIFY(dialog.profile().preservation.archive);
+  QCOMPARE(dialog.profile().backup.directory,
+           QStringLiteral("/tmp/keep-this-backup"));
+}
+
+void UiTest::logMenuCanClearRsyncLogSeparately() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
+  {
+    QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
+    QVERIFY(settings.open(QIODevice::WriteOnly));
+    settings.write("[logging]\nenabled=true\nrsync_output=true\n");
+  }
+  const QString cache = dir.path() + QStringLiteral("/cache/qt-rsync");
+  QDir().mkpath(cache);
+  {
+    QFile journal(cache + QStringLiteral("/session-journal.log"));
+    QVERIFY(journal.open(QIODevice::WriteOnly));
+    journal.write(QByteArray(1024, 'j'));
+    QFile raw(cache + QStringLiteral("/session-rsync.log"));
+    QVERIFY(raw.open(QIODevice::WriteOnly));
+    raw.write(QByteArray(4096, 'r'));
+  }
+
+  {
+    core::storage::Settings settings;
+    QVERIFY(settings.value(QStringLiteral("logging/enabled")).toBool());
+    QVERIFY(settings.value(QStringLiteral("logging/rsync_output")).toBool());
+  }
+  ui::MainWindow window;
+  window.applyStartupOptions(app::StartupOptions());
+  QToolButton* log = nullptr;
+  for (QToolButton* button : window.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Open the log file")) log = button;
+  }
+  QVERIFY(log != nullptr && log->menu() != nullptr);
+  QAction* clearRsync = nullptr;
+  for (QAction* action : log->menu()->actions()) {
+    if (action->text() == QLatin1String("Clear the rsync log")) clearRsync = action;
+  }
+  QVERIFY(clearRsync != nullptr);
+  log->menu()->aboutToShow();
+  QVERIFY(clearRsync->isEnabled());
+
+  bool checked = false;
+  QStringList labels;
+  QTimer::singleShot(50, [&checked, &labels]() {
+    QWidget* modal = QApplication::activeModalWidget();
+    auto* dialog = dynamic_cast<QDialog*>(modal);
+    if (dialog == nullptr) return;
+    for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+      labels << box->text();
+      if (box->text().contains("Raw rsync log") && box->isChecked()) {
+        checked = true;
+      }
+    }
+    dialog->close();
+  });
+  clearRsync->trigger();
+  QVERIFY(checked);
+  const QString allLabels = labels.join(QLatin1Char('\n'));
+  QVERIFY(allLabels.contains("Session journal"));
+  QVERIFY(allLabels.contains("4.0 KiB"));
 }
 
 void UiTest::syncDryRunPrecedesTheWriteRun() {
@@ -4573,9 +4669,12 @@ void UiTest::toolbarOrderAndLocationStaleness() {
            QStringLiteral("Open the log file"));
   QCOMPARE(log->menu()->actions().at(1)->text(),
            QStringLiteral("Open the rsync log"));
-  QCOMPARE(log->menu()->actions().at(2)->text(), QStringLiteral("Clear Log"));
+  QCOMPARE(log->menu()->actions().at(2)->text(),
+           QStringLiteral("Clear the rsync log"));
+  QCOMPARE(log->menu()->actions().at(3)->text(), QStringLiteral("Clear Log"));
   QMetaObject::invokeMethod(log->menu(), "aboutToShow");
   QVERIFY(!log->menu()->actions().at(1)->isEnabled());
+  QVERIFY(!log->menu()->actions().at(2)->isEnabled());
 
   const auto menuTexts = [profiles]() {
     QMetaObject::invokeMethod(profiles->menu(), "aboutToShow");
@@ -6191,7 +6290,7 @@ void UiTest::journalWarnsWhenLogIsLarge() {
     auto* journal = window.findChild<QPlainTextEdit*>();
     QVERIFY(journal != nullptr);
     QVERIFY(journal->toPlainText().contains(
-        QStringLiteral("Warning: a log file reached 1 MB")));
+        QStringLiteral("Warning: the logs reached 1 MB in total")));
   }
   QFile::remove(logPath);
   settings.setValue(QStringLiteral("logging/size_warning_mb"), 1024);
@@ -6258,7 +6357,7 @@ void UiTest::rsyncLogSizeIsMonitored() {
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
   QVERIFY2(journalText(window).contains(
-               QStringLiteral("Warning: a log file reached 1 MB")),
+               QStringLiteral("Warning: the logs reached 1 MB in total")),
            qPrintable(journalText(window)));
 }
 

@@ -44,15 +44,18 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   mainly with `--fuzzy-tree`) and an optional **Review the rsync log
   afterwards** action that runs before the post-sync comparison. It is never
   greyed out and enables raw rsync logging temporarily for that run without
-  changing settings. The Log button menu also has an "Open the rsync log"
-  entry, grayed out when persistent raw logging is off.
+  changing settings. The Log menu has "Open the rsync log" and a separate
+  "Clear the rsync log" entry, both grayed out when persistent raw logging
+  is off. The clear dialog shows the journal and rsync-log sizes and clears
+  only the selected files.
 - "Log raw rsync output" moved to Settings → Logging next to "Enable logging"
   and now requires it; `--no-log-file` still disables both logs for one
-  launch. The size warning now checks both the journal and the raw rsync log.
+  launch. The size warning triggers on the combined size and names the
+  journal and rsync-log sizes separately in the message.
 - Edit Profile tooltips explain the delete-timing override needed by plain
   `--fuzzy`, and how `--checksum`, `--inplace` and `--sparse` affect
   `--fuzzy-tree`.
-- Test counts: 76 core and 142 UI cases (218).
+- Test counts: 76 core and 144 UI cases (220).
 
 ## 0.3.2 — 2026-11-29
 

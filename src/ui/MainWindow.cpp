@@ -3,6 +3,7 @@
 #include "core/RsyncCapabilities.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QCloseEvent>
 #include <QStandardPaths>
@@ -753,37 +754,58 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     }
     QDesktopServices::openUrl(QUrl::fromLocalFile(d_->profile.backup.directory));
   };
-  const auto clearLog = [this]() {
-    QMessageBox prompt(this);
-    prompt.setIcon(QMessageBox::Question);
-    prompt.setWindowTitle(QStringLiteral("Clear Log"));
-    prompt.setText(QStringLiteral(
-        "Clear the session journal and the raw rsync log? This cannot be undone."));
-    auto* approve = prompt.addButton(QStringLiteral("Approve"),
-                                     QMessageBox::AcceptRole);
-    prompt.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
-    prompt.setDefaultButton(approve);
-    if (prompt.exec() != QDialog::Accepted) return;
-    // Truncate the open handles (so later appends start at offset zero) and
-    // any file on disk that is not currently open.
-    const auto truncateLog = [](QFile*& handle, const QString& path) {
-      if (handle != nullptr && handle->isOpen()) {
-        handle->close();
-        handle->open(QIODevice::WriteOnly | QIODevice::Truncate);
-        handle->close();
-        handle->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text);
-      } else {
-        QFile file(path);
-        if (file.exists() && file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-          file.close();
-        }
+  const auto truncateLog = [](QFile*& handle, const QString& path) {
+    if (handle != nullptr && handle->isOpen()) {
+      handle->close();
+      handle->open(QIODevice::WriteOnly | QIODevice::Truncate);
+      handle->close();
+      handle->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text);
+    } else {
+      QFile file(path);
+      if (file.exists() && file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.close();
       }
-    };
-    truncateLog(d_->logFile, core::paths::appLogPath(d_->logProfile));
-    truncateLog(d_->rsyncLogFile, core::paths::rsyncLogPath(d_->logProfile));
-    d_->logSizeWarned = false;
-    setStatus(QStringLiteral("Log files cleared."));
+    }
   };
+  const auto showClearLogsDialog = [this, truncateLog](bool rsyncOnly) {
+    QDialog prompt(this);
+    prompt.setWindowTitle(QStringLiteral("Clear Logs"));
+    auto* layout = new QVBoxLayout(&prompt);
+    auto* note = new QLabel(
+        QStringLiteral("Choose the logs to clear. This cannot be undone."),
+        &prompt);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    const auto journalPath = core::paths::appLogPath(d_->logProfile);
+    const auto rsyncPath = core::paths::rsyncLogPath(d_->logProfile);
+    auto* journalBox = new QCheckBox(
+        QStringLiteral("Session journal (%1)")
+            .arg(model::qpy_format_size(QFileInfo(journalPath).size())),
+        &prompt);
+    auto* rsyncBox = new QCheckBox(
+        QStringLiteral("Raw rsync log (%1)")
+            .arg(model::qpy_format_size(QFileInfo(rsyncPath).size())),
+        &prompt);
+    journalBox->setChecked(!rsyncOnly);
+    rsyncBox->setChecked(true);
+    layout->addWidget(journalBox);
+    layout->addWidget(rsyncBox);
+    auto* buttons = new QDialogButtonBox(
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &prompt);
+    connect(buttons, &QDialogButtonBox::accepted, &prompt, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &prompt, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (prompt.exec() != QDialog::Accepted) return;
+    if (journalBox->isChecked()) truncateLog(d_->logFile, journalPath);
+    if (rsyncBox->isChecked()) truncateLog(d_->rsyncLogFile, rsyncPath);
+    d_->logSizeWarned = false;
+    QStringList cleared;
+    if (journalBox->isChecked()) cleared << QStringLiteral("journal");
+    if (rsyncBox->isChecked()) cleared << QStringLiteral("rsync log");
+    setStatus(QStringLiteral("Cleared: %1.")
+                  .arg(cleared.join(QStringLiteral(", "))));
+  };
+  const auto clearLog = [showClearLogsDialog]() { showClearLogsDialog(false); };
   const auto configureLocation = [this](bool logging) {
     if (logging) {
       SettingsDialog dialog(this);
@@ -806,6 +828,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   // the other button closes this menu and opens the right one instead of
   // accidentally triggering an action of the open menu.
   const auto configureOpenMenu = [this, openLocation, clearLog,
+                                  showClearLogsDialog,
                                   configureLocation](QToolButton* button,
                                                      bool logging) {
     auto* menu = new QMenu(button);
@@ -827,6 +850,15 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
               [this, openRsync]() {
                 openRsync->setEnabled(d_->rsyncLogEnabledBySettings);
               });
+      QAction* clearRsync = menu->addAction(QStringLiteral("Clear the rsync log"));
+      clearRsync->setToolTip(QStringLiteral(
+          "Clear only <profile>-rsync.log and keep the smaller session "
+          "journal. Shows both log sizes before clearing."));
+      connect(clearRsync, &QAction::triggered, button,
+              [showClearLogsDialog]() { showClearLogsDialog(true); });
+      connect(menu, &QMenu::aboutToShow, button, [this, clearRsync]() {
+        clearRsync->setEnabled(d_->rsyncLogEnabledBySettings);
+      });
       QAction* clear = menu->addAction(QStringLiteral("Clear Log"));
       connect(clear, &QAction::triggered, button, clearLog);
     }
@@ -3088,17 +3120,22 @@ void MainWindow::openRsyncLog() {
 
 void MainWindow::checkLogSizes() {
   if (d_->logSizeWarned || d_->logSizeWarningMb <= 0) return;
+  const auto sizeOf = [](QFile* file) -> qint64 {
+    return file != nullptr && file->isOpen() ? file->size() : 0;
+  };
+  const qint64 journalBytes = sizeOf(d_->logFile);
+  const qint64 rsyncBytes = sizeOf(d_->rsyncLogFile);
   const qint64 limit =
       static_cast<qint64>(d_->logSizeWarningMb) * 1024 * 1024;
-  const auto tooBig = [limit](QFile* file) {
-    return file != nullptr && file->isOpen() && file->size() >= limit;
-  };
-  if (!tooBig(d_->logFile) && !tooBig(d_->rsyncLogFile)) return;
+  if (journalBytes + rsyncBytes < limit) return;
   d_->logSizeWarned = true;
   appendJournalLine(
-      QStringLiteral("Warning: a log file reached %1 MB. Use the Log "
-                     "button's menu to Clear Log.")
-          .arg(d_->logSizeWarningMb));
+      QStringLiteral(
+          "Warning: the logs reached %1 MB in total (journal %2, rsync log "
+          "%3). Use the Log button's menu to clear either log.")
+          .arg(d_->logSizeWarningMb)
+          .arg(model::qpy_format_size(journalBytes),
+               model::qpy_format_size(rsyncBytes)));
 }
 
 void MainWindow::restoreTemporaryRsyncLog() {

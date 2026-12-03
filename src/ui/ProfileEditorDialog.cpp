@@ -33,6 +33,7 @@ QCheckBox* addCheck(QVBoxLayout* layout, const QString& text, bool checked,
                     const std::function<void(bool)>& changed,
                     const QString& tip = {}) {
   auto* box = new QCheckBox(text);
+  box->setObjectName(text);
   box->setChecked(checked);
   if (!tip.isEmpty()) box->setToolTip(tip);
   QObject::connect(box, &QCheckBox::toggled, box, changed);
@@ -47,6 +48,7 @@ void addTip(QWidget* widget, const QString& option, const QString& text) {
 QComboBox* addCombo(QFormLayout* form, const QString& label,
                     const QVector<QPair<QString, int>>& values, int current) {
   auto* combo = new QComboBox;
+  combo->setObjectName(label);
   for (const auto& value : values) combo->addItem(value.first, value.second);
   const int index = combo->findData(current);
   if (index >= 0) combo->setCurrentIndex(index);
@@ -59,7 +61,16 @@ QComboBox* addCombo(QFormLayout* form, const QString& label,
 ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                                          QWidget* parent,
                                          const QString& section)
+    : ProfileEditorDialog(profile, parent, section, false) {}
+
+ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
+                                         QWidget* parent,
+                                         const QString& section, bool snapshot)
     : QDialog(parent), profile_(profile) {
+  if (snapshot) {
+    // Only the widgets are needed for the default-value snapshot.
+    (void)section;
+  }
   setWindowTitle(QStringLiteral("Edit profile"));
   resize(640, 560);
   auto* layout = new QVBoxLayout(this);
@@ -292,6 +303,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   auto* backupLayout = new QVBoxLayout(backup);
   auto* backupRow = new QHBoxLayout();
   auto* backupEdit = new QLineEdit(profile.backup.directory, backup);
+  backupEdit->setObjectName(QStringLiteral("backup-directory"));
   backupEdit->setPlaceholderText(QStringLiteral("Empty disables backups"));
   addTip(backupEdit, QStringLiteral("--backup and --backup-dir=DIRECTORY"),
          QStringLiteral(
@@ -342,6 +354,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   auto* filtersLayout = new QVBoxLayout(filters);
   filtersLayout->setContentsMargins(0, 0, 0, 0);
   auto* filterWidget = new FilterEditorWidget(filters, profile.filterText);
+  filterWidget->editor()->setObjectName(QStringLiteral("filter-editor"));
   filtersLayout->addWidget(filterWidget, 1);
   connect(filterWidget->editor(), &QPlainTextEdit::textChanged, this,
           [this, filterWidget]() {
@@ -350,7 +363,62 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
           });
   tabs->addTab(filters, QStringLiteral("Filters"));
 
-  // Buttons: OK validates the filter text before accepting.
+  if (!snapshot) {
+    // Values from a dialog built from a default profile. Widget object names
+    // are their labels/text, so the same widgets in this dialog can be reset
+    // without touching the other tabs.
+    ProfileEditorDialog defaults(core::SyncProfile(), nullptr,
+                                 QStringLiteral("options"), true);
+    const auto capture = [this](QObject* object) {
+      const QString key = object->objectName();
+      if (key.isEmpty()) return;
+      if (auto* box = qobject_cast<QCheckBox*>(object)) {
+        widgetDefaults_.insert(key, box->isChecked());
+      } else if (auto* combo = qobject_cast<QComboBox*>(object)) {
+        widgetDefaults_.insert(key, combo->currentIndex());
+      } else if (auto* edit = qobject_cast<QLineEdit*>(object)) {
+        widgetDefaults_.insert(key, edit->text());
+      } else if (auto* edit = qobject_cast<QPlainTextEdit*>(object)) {
+        widgetDefaults_.insert(key, edit->toPlainText());
+      }
+    };
+    for (QCheckBox* box : defaults.findChildren<QCheckBox*>()) capture(box);
+    for (QComboBox* combo : defaults.findChildren<QComboBox*>()) capture(combo);
+    for (QLineEdit* edit : defaults.findChildren<QLineEdit*>()) capture(edit);
+    for (QPlainTextEdit* edit : defaults.findChildren<QPlainTextEdit*>()) {
+      capture(edit);
+    }
+  }
+
+  // Buttons: Defaults resets only the current tab, OK validates the filters.
+  auto* buttonRow = new QHBoxLayout();
+  if (!snapshot) {
+    auto* defaultsButton = new QPushButton(QStringLiteral("Defaults"), this);
+    defaultsButton->setToolTip(
+        QStringLiteral("Restore the built-in values of the current tab only. "
+                       "Other tabs keep their edits; OK applies, Cancel "
+                       "discards."));
+    buttonRow->addWidget(defaultsButton);
+    connect(defaultsButton, &QPushButton::clicked, this, [this, tabs]() {
+      const auto restore = [this](QObject* object) {
+        const QVariant value = widgetDefaults_.value(object->objectName());
+        if (!value.isValid()) return;
+        if (auto* box = qobject_cast<QCheckBox*>(object)) {
+          box->setChecked(value.toBool());
+        } else if (auto* combo = qobject_cast<QComboBox*>(object)) {
+          combo->setCurrentIndex(value.toInt());
+        } else if (auto* edit = qobject_cast<QLineEdit*>(object)) {
+          edit->setText(value.toString());
+        } else if (auto* edit = qobject_cast<QPlainTextEdit*>(object)) {
+          edit->setPlainText(value.toString());
+        }
+      };
+      QWidget* current = tabs->currentWidget();
+      restore(current);
+      for (QObject* child : current->findChildren<QObject*>()) restore(child);
+    });
+  }
+  buttonRow->addStretch(1);
   auto* buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
   connect(buttons, &QDialogButtonBox::accepted, this,
@@ -369,7 +437,8 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             accept();
           });
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-  layout->addWidget(buttons);
+  buttonRow->addWidget(buttons);
+  layout->addLayout(buttonRow);
 
   if (section == QLatin1String("backup")) {
     tabs->setCurrentWidget(backup);

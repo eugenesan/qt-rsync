@@ -518,16 +518,17 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   advancedLayout->addWidget(timing_);
   auto* logSizeRow = new QHBoxLayout();
   logSizeRow->addWidget(new QLabel(
-      QStringLiteral("Warn when the journal grows above:"), advanced));
+      QStringLiteral("Warn when the logs together grow above:"), advanced));
   logSizeWarning_ = new QSpinBox(advanced);
   logSizeWarning_->setRange(1, 1000000);
   logSizeWarning_->setSuffix(QStringLiteral(" MB"));
   logSizeWarning_->setValue(
       settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt());
   logSizeWarning_->setToolTip(QStringLiteral(
-      "Write one warning to the journal when the session log reaches this "
-      "size. The warning appears once per session; use the Log button's menu "
-      "to Clear Log. Default: 1024 MB."));
+      "Write one warning when the journal and the raw rsync log together "
+      "reach this size; the warning names both files separately. It appears "
+      "once per session; use the Log button's menu to clear either log. "
+      "Default: 1024 MB."));
   logSizeRow->addWidget(logSizeWarning_);
   logSizeRow->addStretch(1);
   advancedLayout->addLayout(logSizeRow);
