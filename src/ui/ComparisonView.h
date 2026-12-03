@@ -89,6 +89,9 @@ class ComparisonView : public QWidget {
 
  public slots:
   void showContextMenu(int pane, const QPoint& position);
+  // Opens the context menu for the current row of the focused (or first)
+  // comparison pane; Ctrl+T and the Menu key use this.
+  void showContextMenuForCurrent();
   void showHeaderMenu(int pane, const QPoint& position);
 
  private slots:

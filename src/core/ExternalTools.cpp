@@ -48,6 +48,8 @@ QVector<ExternalTool> loadExternalTools() {
     tool.options = settings.value(prefix + QStringLiteral("options")).toString();
     tool.enabled =
         settings.value(prefix + QStringLiteral("enabled"), true).toBool();
+    tool.directories =
+        settings.value(prefix + QStringLiteral("directories"), false).toBool();
     if (!tool.name.isEmpty() && !tool.command.isEmpty()) tools.append(tool);
   }
   return tools;
@@ -68,6 +70,7 @@ void saveExternalTools(const QVector<ExternalTool>& tools) {
     settings.setValue(prefix + QStringLiteral("command"), tool.command);
     settings.setValue(prefix + QStringLiteral("options"), tool.options);
     settings.setValue(prefix + QStringLiteral("enabled"), tool.enabled);
+    settings.setValue(prefix + QStringLiteral("directories"), tool.directories);
   }
   settings.sync();
 }

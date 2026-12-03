@@ -34,6 +34,7 @@ struct ExternalTool {
   QString command;
   QString options;
   bool enabled = true;
+  bool directories = false;
 };
 
 QJsonObject toolToJson(const ExternalTool& tool) {
@@ -42,6 +43,7 @@ QJsonObject toolToJson(const ExternalTool& tool) {
   object.insert(QStringLiteral("command"), tool.command);
   object.insert(QStringLiteral("options"), tool.options);
   object.insert(QStringLiteral("enabled"), tool.enabled);
+  object.insert(QStringLiteral("directories"), tool.directories);
   return object;
 }
 
@@ -51,6 +53,7 @@ ExternalTool toolFromJson(const QJsonObject& object) {
   tool.command = object.value(QStringLiteral("command")).toString();
   tool.options = object.value(QStringLiteral("options")).toString();
   tool.enabled = object.value(QStringLiteral("enabled")).toBool(true);
+  tool.directories = object.value(QStringLiteral("directories")).toBool(false);
   return tool;
 }
 
@@ -79,6 +82,13 @@ class ExternalToolDialog : public QDialog {
         QStringLiteral("Offer the tool in the context menu"), this);
     enabled_->setChecked(true);
     layout->addWidget(enabled_);
+    directories_ = new QCheckBox(
+        QStringLiteral("Allow the tool on directories"), this);
+    directories_->setToolTip(
+        QStringLiteral("Off by default: the tool is only offered for files. "
+                       "Turn on for tools such as a terminal or file manager "
+                       "that also accept a directory."));
+    layout->addWidget(directories_);
     // Live warning for a placeholder the tool command does not know.
     warning_ = new QLabel(this);
     warning_->setObjectName(QStringLiteral("tool-placeholder-warning"));
@@ -117,6 +127,7 @@ class ExternalToolDialog : public QDialog {
       command_->setText(tool->command);
       options_->setText(tool->options);
       enabled_->setChecked(tool->enabled);
+      directories_->setChecked(tool->directories);
     }
     connect(command_, &QLineEdit::textChanged, this, [this](const QString& text) {
       QStringList unknown = core::unknownPlaceholders(text);
@@ -129,7 +140,8 @@ class ExternalToolDialog : public QDialog {
 
   ExternalTool tool() const {
     return {name_->text().trimmed(), command_->text().trimmed(),
-            options_->text().trimmed(), enabled_->isChecked()};
+            options_->text().trimmed(), enabled_->isChecked(),
+            directories_->isChecked()};
   }
 
  private:
@@ -137,6 +149,7 @@ class ExternalToolDialog : public QDialog {
   QLineEdit* command_ = nullptr;
   QLineEdit* options_ = nullptr;
   QCheckBox* enabled_ = nullptr;
+  QCheckBox* directories_ = nullptr;
   QLabel* warning_ = nullptr;
 };
 
@@ -325,10 +338,11 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       QStringLiteral("Tools that the context menu offers on an item:"), tools);
   toolsCaption->setWordWrap(true);
   toolsLayout->addWidget(toolsCaption);
-  tools_ = new QTableWidget(0, 4, tools);
+  tools_ = new QTableWidget(0, 5, tools);
   tools_->setHorizontalHeaderLabels(
       {QStringLiteral("Name"), QStringLiteral("Command"),
-       QStringLiteral("Options"), QStringLiteral("Enabled")});
+       QStringLiteral("Options"), QStringLiteral("Enabled"),
+       QStringLiteral("Directories")});
   tools_->setSelectionBehavior(QAbstractItemView::SelectRows);
   tools_->verticalHeader()->setVisible(false);
   tools_->horizontalHeader()->setSectionResizeMode(
@@ -338,6 +352,8 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       2, QHeaderView::ResizeToContents);
   tools_->horizontalHeader()->setSectionResizeMode(
       3, QHeaderView::ResizeToContents);
+  tools_->horizontalHeader()->setSectionResizeMode(
+      4, QHeaderView::ResizeToContents);
   toolsLayout->addWidget(tools_, 1);
   auto* toolButtons = new QHBoxLayout();
   auto* addTool = new QPushButton(QStringLiteral("Add..."), tools);
@@ -372,6 +388,11 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
                         Qt::ItemIsUserCheckable);
       enabled->setCheckState(tool.enabled ? Qt::Checked : Qt::Unchecked);
       tools_->setItem(row, 3, enabled);
+      auto* directories = new QTableWidgetItem;
+      directories->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
+                            Qt::ItemIsUserCheckable);
+      directories->setCheckState(tool.directories ? Qt::Checked : Qt::Unchecked);
+      tools_->setItem(row, 4, directories);
     }
   };
   const auto tableTools = [this]() {
@@ -383,6 +404,8 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       tool.options = tools_->item(row, 2)->text();
       tool.enabled = tools_->item(row, 3) != nullptr &&
                      tools_->item(row, 3)->checkState() == Qt::Checked;
+      tool.directories = tools_->item(row, 4) != nullptr &&
+                         tools_->item(row, 4)->checkState() == Qt::Checked;
       result.append(tool);
     }
     return result;
@@ -395,6 +418,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     tool.command = stored.command;
     tool.options = stored.options;
     tool.enabled = stored.enabled;
+    tool.directories = stored.directories;
     loadedTools.append(tool);
   }
   if (loadedTools.isEmpty()) {
@@ -672,6 +696,8 @@ void SettingsDialog::save() {
     tool.options = tools_->item(row, 2)->text();
     tool.enabled = tools_->item(row, 3) != nullptr &&
                    tools_->item(row, 3)->checkState() == Qt::Checked;
+    tool.directories = tools_->item(row, 4) != nullptr &&
+                       tools_->item(row, 4)->checkState() == Qt::Checked;
     tools.append(tool);
     commands << tool.command;
   }

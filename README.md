@@ -217,10 +217,15 @@ meld %D %d
 scp %d/%f %U%V%R%W%D/%F
 ```
 
-The same page holds the command of the diff tool. An empty field keeps the
-tool that the system offers, with the preference of Git. While editing a tool
-command, an *Unknown placeholder(s)* warning names any placeholder the app
-does not recognise.
+Each tool also has **Allowed on directories**, off by default; tools without
+it are hidden for folder rows. The same page holds the command of the diff
+tool. An empty field keeps the tool that the system offers, with the
+preference of Git. While editing a tool command, an *Unknown placeholder(s)*
+warning names any placeholder the app does not recognise.
+
+The context menu lists up to nine tools directly as **Open with TOOL** with
+the keys 1–9; any further tools go into an **Open with ...** submenu. The
+diff tool is the first entry.
 
 ### Sounds
 
@@ -251,6 +256,7 @@ audio files are bundled with qt-rsync.
 | Ctrl+[ / Ctrl+] | focus the Source / Destination location field (Esc ends editing) |
 | Alt / Ctrl+1..6, 8, 9 | click / invert Excluded, the five actions, Show unchanged, the directory filter (there is no 7) |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous layout |
+| Ctrl+T / Menu | open the item context menu |
 | Ctrl+, | the settings |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo a decision |
 | Space | exclude the selected item |
@@ -260,6 +266,13 @@ audio files are bundled with qt-rsync.
 | Ctrl+click | invert the decision filter |
 | Esc | clear the filter field, or end editing in a location field |
 | Ctrl+Q | quit |
+
+Inside the context menu: **C** copy path, **F** copy filename, **P** copy
+relative path, **O** open file, **D** open directory / file location,
+**Del** open the delete submenu, **X** collapse all, **E** expand all, and
+**1–9** run the corresponding **Open with** tool. **Esc** closes the menu.
+**Esc** on its own does not open the menu because it already clears the filter
+field and ends location editing.
 
 ## Requirements
 

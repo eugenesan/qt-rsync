@@ -58,6 +58,44 @@ class NavigationKeyFilter : public QObject {
   QHash<QObject*, int> panes_;
 };
 
+// Single-key navigation inside the context menu. QAction shortcuts with
+// unmodified keys do not reliably fire on popup menus, so the menu handles the
+// keys itself.
+class ContextMenu : public QMenu {
+ public:
+  using QMenu::QMenu;
+
+  void bindKey(int key, QAction* action) { actions_.insert(key, action); }
+
+ protected:
+  void keyPressEvent(QKeyEvent* event) override {
+    if (event->key() == Qt::Key_Escape) {
+      close();
+      event->accept();
+      return;
+    }
+    const auto found = actions_.constFind(event->key());
+    if (found != actions_.cend() && found.value() != nullptr &&
+        found.value()->isEnabled()) {
+      QAction* action = found.value();
+      if (action->menu() != nullptr) {
+        setActiveAction(action);
+        QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+        QMenu::keyPressEvent(&right);
+      } else {
+        action->trigger();
+        close();
+      }
+      event->accept();
+      return;
+    }
+    QMenu::keyPressEvent(event);
+  }
+
+ private:
+  QHash<int, QAction*> actions_;
+};
+
 class DecisionTableView : public QTableView {
  public:
   using QTableView::QTableView;
@@ -1130,8 +1168,21 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
   QTableView* view = views_[pane];
   const QModelIndex index = view->indexAt(position);
   const QString path = index.data(Qt::UserRole).toString();
-  QMenu menu(view);
+  ContextMenu menu(view);
   menu.setToolTipsVisible(true);
+  const auto found = store_.path_to_id.find(path.toStdString());
+  const bool isDirectory =
+      found != store_.path_to_id.end() &&
+      found->second < static_cast<int>(store_.is_dir.size()) &&
+      store_.is_dir[found->second] != 0;
+  const auto addKeyed = [&menu](const QString& text, Qt::Key key,
+                                const std::function<void()>& slot) {
+    QAction* action = menu.addAction(
+        text + QLatin1Char('\t') + QKeySequence(key).toString());
+    QObject::connect(action, &QAction::triggered, action, slot);
+    menu.bindKey(key, action);
+    return action;
+  };
   if (!path.isEmpty()) {
     auto* heading = menu.addAction(path);
     heading->setEnabled(false);
@@ -1139,13 +1190,13 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
   }
 
   // Clipboard: full path, filename and path relative to the pane root.
-  menu.addAction(QStringLiteral("Copy Path"), [path]() {
+  addKeyed(QStringLiteral("Copy Path"), Qt::Key_C, [path]() {
     QApplication::clipboard()->setText(path);
   });
-  menu.addAction(QStringLiteral("Copy Filename"), [path]() {
+  addKeyed(QStringLiteral("Copy Filename"), Qt::Key_F, [path]() {
     QApplication::clipboard()->setText(path.section('/', -1));
   });
-  menu.addAction(QStringLiteral("Copy Relative Path"), [path]() {
+  addKeyed(QStringLiteral("Copy Relative Path"), Qt::Key_P, [path]() {
     QString relative = path;
     while (relative.startsWith('/')) relative.remove(0, 1);
     QApplication::clipboard()->setText(relative);
@@ -1154,47 +1205,75 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
   // Local endpoints can open the item in the file manager.
   const bool paneLocal = pane == 2 ? destinationLocal_ : sourceLocal_;
   if (paneLocal && !path.isEmpty()) {
-    const auto found = store_.path_to_id.find(path.toStdString());
-    const bool isDirectory =
-        found != store_.path_to_id.end() &&
-        found->second < static_cast<int>(store_.is_dir.size()) &&
-        store_.is_dir[found->second] != 0;
+    menu.addSeparator();
     if (isDirectory) {
-      menu.addAction(QStringLiteral("Open Directory"), [this, pane, path]() {
+      addKeyed(QStringLiteral("Open Directory"), Qt::Key_D, [this, pane, path]() {
         emit openDirectoryRequested(pane, path);
       });
     } else {
-      menu.addAction(QStringLiteral("Open File"), [this, pane, path]() {
+      addKeyed(QStringLiteral("Open File"), Qt::Key_O, [this, pane, path]() {
         emit openFileRequested(pane, path);
       });
-      menu.addAction(QStringLiteral("Open File in a Directory"),
-                     [this, pane, path]() {
-                       emit openFileInDirectoryRequested(pane, path);
-                     });
+      addKeyed(QStringLiteral("Open File in a Directory"), Qt::Key_D,
+               [this, pane, path]() {
+                 emit openFileInDirectoryRequested(pane, path);
+               });
     }
-    menu.addSeparator();
   }
 
-  // Diff tool: key 1.
-  menu.addAction(QStringLiteral("Open in Diff Tool\t1"), [this, path]() {
-    emit diffRequested(path);
-  });
-
-  // External tools submenu: keys 2-9.
-  QVector<core::ExternalTool> enabledTools;
+  // Diff tool and external tools: up to 9 directly in the menu, the rest in
+  // a submenu. Tools without directory support are hidden for folders.
+  struct ToolEntry {
+    QString name;
+    bool diff = false;
+  };
+  QVector<ToolEntry> tools;
+  if (!path.isEmpty() && !isDirectory) {
+    tools.append({QStringLiteral("Diff Tool"), true});
+  }
   for (const core::ExternalTool& tool : externalTools_) {
-    if (tool.enabled) enabledTools.append(tool);
+    if (!tool.enabled) continue;
+    if (isDirectory && !tool.directories) continue;
+    tools.append({tool.name, false});
   }
-  if (!path.isEmpty() && !enabledTools.isEmpty()) {
+  if (!tools.isEmpty()) {
     menu.addSeparator();
-    auto* toolMenu = menu.addMenu(QStringLiteral("Open with"));
-    for (int index = 0; index < enabledTools.size() && index < 8; ++index) {
-      const core::ExternalTool& tool = enabledTools.at(index);
-      QAction* action = toolMenu->addAction(tool.name);
-      action->setShortcut(QKeySequence(QString::number(index + 2)));
-      action->setToolTip(QStringLiteral("Shortcut: %1").arg(index + 2));
-      // Tool actions carry {name, path, pane} in QAction::data().
-      action->setData(QStringList{tool.name, path, QString::number(pane)});
+    constexpr int kDirectTools = 9;
+    QMenu* more = nullptr;
+    for (int position = 0; position < tools.size(); ++position) {
+      const ToolEntry& tool = tools.at(position);
+      const bool direct = position < kDirectTools;
+      QMenu* target = &menu;
+      if (!direct) {
+        if (more == nullptr) more = menu.addMenu(QStringLiteral("Open with ..."));
+        target = more;
+      }
+      QString text = QStringLiteral("Open with ") + tool.name;
+      if (direct) {
+        const Qt::Key key =
+            static_cast<Qt::Key>(static_cast<int>(Qt::Key_1) + position);
+        text += QLatin1Char('\t') + QKeySequence(key).toString();
+        QAction* action = target->addAction(text);
+        QObject::connect(action, &QAction::triggered, action,
+                         [this, path, pane, tool]() {
+                           if (tool.diff) {
+                             emit diffRequested(path);
+                           } else {
+                             emit toolRequested(tool.name, path, pane);
+                           }
+                         });
+        menu.bindKey(key, action);
+      } else {
+        QAction* action = target->addAction(text);
+        QObject::connect(action, &QAction::triggered, action,
+                         [this, path, pane, tool]() {
+                           if (tool.diff) {
+                             emit diffRequested(path);
+                           } else {
+                             emit toolRequested(tool.name, path, pane);
+                           }
+                         });
+      }
     }
   }
   menu.addSeparator();
@@ -1238,6 +1317,10 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
       });
     }
     auto* deleteMenu = menu.addMenu(QStringLiteral("Delete on Destination"));
+    deleteMenu->menuAction()->setText(
+        QStringLiteral("Delete on Destination\t") +
+        QKeySequence(Qt::Key_Delete).toString());
+    menu.bindKey(Qt::Key_Delete, deleteMenu->menuAction());
     for (const core::FilterPhrase& phrase :
          core::deletePhrasesFor(path, isDirectory)) {
       deleteMenu->addAction(phrase.label, [this, phrase, path]() {
@@ -1269,28 +1352,38 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
     }
 
     // Collapse / expand this folder or the whole tree.
-    auto* fold = menu.addMenu(QStringLiteral("Collapse / Expand"));
+    menu.addSeparator();
     if (isDirectory) {
-      fold->addAction(store_.is_collapsed(it->second)
-                          ? QStringLiteral("Expand Folder")
-                          : QStringLiteral("Collapse Folder"),
-                      [this, pane, it]() {
-                        foldCurrent(pane, !store_.is_collapsed(it->second));
-                      });
-      fold->addSeparator();
+      menu.addAction(store_.is_collapsed(it->second)
+                         ? QStringLiteral("Expand Folder")
+                         : QStringLiteral("Collapse Folder"),
+                     [this, pane, it]() {
+                       foldCurrent(pane, !store_.is_collapsed(it->second));
+                     });
     }
-    fold->addAction(QStringLiteral("Collapse All Folders"),
-                    [this]() { foldAll(true); });
-    fold->addAction(QStringLiteral("Expand All Folders"),
-                    [this]() { foldAll(false); });
+    addKeyed(QStringLiteral("Collapse All Folders"), Qt::Key_X,
+             [this]() { foldAll(true); });
+    addKeyed(QStringLiteral("Expand All Folders"), Qt::Key_E,
+             [this]() { foldAll(false); });
   }
-  QAction* chosen = menu.exec(view->viewport()->mapToGlobal(position));
-  if (chosen != nullptr && chosen->data().isValid()) {
-    const QStringList data = chosen->data().toStringList();
-    if (data.size() == 3) {
-      emit toolRequested(data.at(0), data.at(1), data.at(2).toInt());
+  menu.exec(view->viewport()->mapToGlobal(position));
+}
+
+void ComparisonView::showContextMenuForCurrent() {
+  int pane = 0;
+  for (int candidate = 0; candidate < views_.size(); ++candidate) {
+    if (views_.at(candidate)->hasFocus() ||
+        views_.at(candidate)->viewport()->hasFocus()) {
+      pane = candidate;
+      break;
     }
   }
+  QTableView* view = views_.at(pane);
+  QModelIndex current = view->currentIndex();
+  if (!current.isValid()) return;
+  current = view->model()->index(current.row(), 0);
+  view->scrollTo(current);
+  showContextMenu(pane, view->visualRect(current).center());
 }
 
 void ComparisonView::showHeaderMenu(int pane, const QPoint& position) {

@@ -1527,6 +1527,7 @@ void CoreTest::fetchSpecAndToolPersistence() {
   tool.name = QStringLiteral("Kate");
   tool.command = QStringLiteral("kate %d/%f");
   tool.options = QStringLiteral("--wait");
+  tool.directories = true;
   tools.append(tool);
   saveExternalTools(tools);
   const auto loaded = loadExternalTools();
@@ -1534,6 +1535,7 @@ void CoreTest::fetchSpecAndToolPersistence() {
   QCOMPARE(loaded.first().name, QStringLiteral("Kate"));
   QCOMPARE(loaded.first().command, QStringLiteral("kate %d/%f"));
   QCOMPARE(loaded.first().options, QStringLiteral("--wait"));
+  QVERIFY(loaded.first().directories);
 
   // Tool settings are plain INI scalars, editable and sync-friendly.
   storage::Settings settings;

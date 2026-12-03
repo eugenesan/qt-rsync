@@ -18,6 +18,7 @@ struct ExternalTool {
   QString command;
   QString options;
   bool enabled = true;
+  bool directories = false;
 };
 
 QVector<ExternalTool> loadExternalTools();

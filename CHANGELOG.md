@@ -78,6 +78,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   context menu. It uses the freedesktop FileManager1 D-Bus interface (QtDBus,
   now a build dependency) to reveal the file, and opens the parent directory
   when the service is unavailable.
+- Context menu clean-up: external tools have an **Allowed on directories**
+  option and are hidden for folders unless enabled; the diff tool is hidden
+  for folders. Up to nine tools are listed directly as **Open with TOOL**
+  with keys 1–9, the rest in an **Open with ...** submenu. The menu opens with
+  Ctrl+T or the Menu key and supports C/F/P/O/D/Del/X/E/Esc internally.
 - Test counts: 76 core and 145 UI cases (221).
 
 ## 0.3.2 — 2026-11-29

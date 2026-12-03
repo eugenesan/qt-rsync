@@ -589,9 +589,10 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QVERIFY(journalNoteFound);
   bool toolsTableFound = false;
   for (QTableWidget* table : dialog.findChildren<QTableWidget*>()) {
-    if (table->columnCount() == 4 &&
+    if (table->columnCount() == 5 &&
         table->horizontalHeaderItem(0) != nullptr &&
-        table->horizontalHeaderItem(0)->text() == QLatin1String("Name")) {
+        table->horizontalHeaderItem(0)->text() == QLatin1String("Name") &&
+        table->horizontalHeaderItem(4)->text() == QLatin1String("Directories")) {
       toolsTableFound = true;
     }
   }
@@ -4112,14 +4113,15 @@ void UiTest::staleRootTooltipAndContextMenuActions() {
   });
   QVERIFY(QMetaObject::invokeMethod(
       &view, "showContextMenu", Q_ARG(int, 0), Q_ARG(QPoint, QPoint(30, 30))));
-  for (const QString& expected : {QStringLiteral("Copy Path"),
-                                  QStringLiteral("Copy Filename"),
-                                  QStringLiteral("Copy Relative Path"),
-                                  QStringLiteral("Open Directory"),
+  for (const QString& expected : {QStringLiteral("Copy Path\tC"),
+                                  QStringLiteral("Copy Filename\tF"),
+                                  QStringLiteral("Copy Relative Path\tP"),
+                                  QStringLiteral("Open Directory\tD"),
                                   QStringLiteral("Use as Source/Destination..."),
                                   QStringLiteral("Exclude via Filter"),
-                                  QStringLiteral("Delete on Destination"),
-                                  QStringLiteral("Collapse / Expand")}) {
+                                  QStringLiteral("Delete on Destination\tDel"),
+                                  QStringLiteral("Collapse All Folders\tX"),
+                                  QStringLiteral("Expand All Folders\tE")}) {
     QVERIFY2(labels.contains(expected), qPrintable(expected));
   }
 }
@@ -4315,19 +4317,19 @@ void UiTest::contextMenuOpenActionsFollowEndpointKind() {
   };
 
   const QStringList fileMenu = menuAt(QStringLiteral("docs/a.txt"));
-  QVERIFY(fileMenu.contains(QStringLiteral("Open File")));
-  const int openFile = fileMenu.indexOf(QStringLiteral("Open File"));
+  QVERIFY(fileMenu.contains(QStringLiteral("Open File\tO")));
+  const int openFile = fileMenu.indexOf(QStringLiteral("Open File\tO"));
   QVERIFY(openFile >= 0 && openFile + 1 < fileMenu.size());
   QCOMPARE(fileMenu.at(openFile + 1),
-           QStringLiteral("Open File in a Directory"));
+           QStringLiteral("Open File in a Directory\tD"));
   QVERIFY(menuAt(QStringLiteral("docs"))
-              .contains(QStringLiteral("Open Directory")));
+              .contains(QStringLiteral("Open Directory\tD")));
   view.setRootNames(QStringLiteral("src-root"), QStringLiteral("dst-root"),
                     false, true);
   QVERIFY(!menuAt(QStringLiteral("docs"))
-               .contains(QStringLiteral("Open Directory")));
+               .contains(QStringLiteral("Open Directory\tD")));
   QVERIFY(!menuAt(QStringLiteral("docs/a.txt"))
-               .contains(QStringLiteral("Open File")));
+               .contains(QStringLiteral("Open File\tO")));
 }
 
 void UiTest::cellRolesAndPresenceMatchPython() {
@@ -4554,29 +4556,49 @@ void UiTest::overviewKeepsExpandedFoldersAcrossDecisions() {
 
 void UiTest::contextMenuOffersExternalTools() {
   ui::ComparisonView view;
-  view.setChanges(fileChanges({QStringLiteral("docs/a.txt")}));
-  core::ExternalTool tool;
-  tool.name = QStringLiteral("Kate");
-  tool.command = QStringLiteral("kate %d/%f");
-  tool.enabled = true;
-  view.setExternalTools({tool});
+  core::Change file;
+  file.path = QStringLiteral("docs/a.txt");
+  file.action = core::Action::Create;
+  file.kind = core::Kind::File;
+  core::Change folder;
+  folder.path = QStringLiteral("docs");
+  folder.action = core::Action::Create;
+  folder.kind = core::Kind::Directory;
+  view.setChanges({file, folder});
+  core::ExternalTool kate;
+  kate.name = QStringLiteral("Kate");
+  kate.command = QStringLiteral("kate %d/%f");
+  kate.enabled = true;
+  core::ExternalTool terminal;
+  terminal.name = QStringLiteral("Terminal");
+  terminal.command = QStringLiteral("xterm -e sh -c 'cd %d'");
+  terminal.enabled = true;
+  terminal.directories = true;
+  view.setExternalTools({kate, terminal});
 
-  QStringList submenuLabels;
-  QTimer::singleShot(15, [&submenuLabels]() {
-    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-    if (menu == nullptr) return;
-    for (QMenu* submenu : menu->findChildren<QMenu*>()) {
-      if (submenu->title() != QStringLiteral("Open with")) continue;
-      for (QAction* action : submenu->actions()) {
-        submenuLabels.append(action->text());
-        QVERIFY2(!action->shortcut().isEmpty(), qPrintable(action->text()));
-      }
-    }
-    menu->close();
-  });
-  QVERIFY(QMetaObject::invokeMethod(&view, "showContextMenu", Q_ARG(int, 0),
-                                    Q_ARG(QPoint, QPoint(30, 30))));
-  QVERIFY(submenuLabels.contains(QStringLiteral("Kate")));
+  const auto menuAt = [&view, &store = view.store()](const QString& path) {
+    QStringList labels;
+    QTimer::singleShot(15, [&labels]() {
+      auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+      if (menu == nullptr) return;
+      for (QAction* action : menu->actions()) labels.append(action->text());
+      menu->close();
+    });
+    const auto it = store.path_to_id.find(path.toStdString());
+    const int row = it == store.path_to_id.end() ? 0 : store.row_of_id.at(it->second);
+    QMetaObject::invokeMethod(&view, "showContextMenu", Q_ARG(int, 0),
+                              Q_ARG(QPoint, QPoint(30, row * 22 + 11)));
+    return labels;
+  };
+
+  const QStringList fileMenu = menuAt(QStringLiteral("docs/a.txt"));
+  QVERIFY(fileMenu.contains(QStringLiteral("Open with Diff Tool\t1")));
+  QVERIFY(fileMenu.contains(QStringLiteral("Open with Kate\t2")));
+  QVERIFY(fileMenu.contains(QStringLiteral("Open with Terminal\t3")));
+  const QStringList dirMenu = menuAt(QStringLiteral("docs"));
+  QVERIFY(!dirMenu.contains(QStringLiteral("Open with Diff Tool\t1")));
+  QVERIFY(!dirMenu.contains(QStringLiteral("Open with Kate\t1")));
+  QVERIFY(dirMenu.contains(QStringLiteral("Open with Terminal\t1")));
 }
 
 void UiTest::foldingRefreshesViewsAndOverview() {
