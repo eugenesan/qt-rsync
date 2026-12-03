@@ -36,6 +36,10 @@ class NavigationKeyFilter : public QObject {
     auto it = panes_.constFind(watched);
     if (it == panes_.cend()) return false;
     const int keyValue = key->key();
+    if (keyValue == Qt::Key_Return || keyValue == Qt::Key_Enter) {
+      view_->showContextMenuForCurrent();
+      return true;
+    }
     if (keyValue == Qt::Key_Home || keyValue == Qt::Key_End) {
       view_->jumpToEdge(it.value(), keyValue == Qt::Key_End);
       return true;
@@ -1190,13 +1194,13 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
   }
 
   // Clipboard: full path, filename and path relative to the pane root.
-  addKeyed(QStringLiteral("Copy Path"), Qt::Key_C, [path]() {
+  addKeyed(QStringLiteral("Copy Path"), Qt::Key_P, [path]() {
     QApplication::clipboard()->setText(path);
   });
   addKeyed(QStringLiteral("Copy Filename"), Qt::Key_F, [path]() {
     QApplication::clipboard()->setText(path.section('/', -1));
   });
-  addKeyed(QStringLiteral("Copy Relative Path"), Qt::Key_P, [path]() {
+  addKeyed(QStringLiteral("Copy Relative Path"), Qt::Key_R, [path]() {
     QString relative = path;
     while (relative.startsWith('/')) relative.remove(0, 1);
     QApplication::clipboard()->setText(relative);
@@ -1311,6 +1315,10 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
 
     // Filter and delete phrase menus are built from the item path.
     auto* excludeMenu = menu.addMenu(QStringLiteral("Exclude via Filter"));
+    excludeMenu->menuAction()->setText(
+        QStringLiteral("Exclude via Filter\t") +
+        QKeySequence(Qt::Key_X).toString());
+    menu.bindKey(Qt::Key_X, excludeMenu->menuAction());
     for (const core::FilterPhrase& phrase : core::phrasesFor(path, isDirectory)) {
       excludeMenu->addAction(phrase.label, [this, phrase, path]() {
         emit filterRequested(phrase.pattern, path);
@@ -1361,7 +1369,7 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
                        foldCurrent(pane, !store_.is_collapsed(it->second));
                      });
     }
-    addKeyed(QStringLiteral("Collapse All Folders"), Qt::Key_X,
+    addKeyed(QStringLiteral("Collapse All Folders"), Qt::Key_C,
              [this]() { foldAll(true); });
     addKeyed(QStringLiteral("Expand All Folders"), Qt::Key_E,
              [this]() { foldAll(false); });

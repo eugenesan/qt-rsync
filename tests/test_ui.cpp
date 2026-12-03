@@ -4113,14 +4113,14 @@ void UiTest::staleRootTooltipAndContextMenuActions() {
   });
   QVERIFY(QMetaObject::invokeMethod(
       &view, "showContextMenu", Q_ARG(int, 0), Q_ARG(QPoint, QPoint(30, 30))));
-  for (const QString& expected : {QStringLiteral("Copy Path\tC"),
+  for (const QString& expected : {QStringLiteral("Copy Path\tP"),
                                   QStringLiteral("Copy Filename\tF"),
-                                  QStringLiteral("Copy Relative Path\tP"),
+                                  QStringLiteral("Copy Relative Path\tR"),
                                   QStringLiteral("Open Directory\tD"),
                                   QStringLiteral("Use as Source/Destination..."),
-                                  QStringLiteral("Exclude via Filter"),
+                                  QStringLiteral("Exclude via Filter\tX"),
                                   QStringLiteral("Delete on Destination\tDel"),
-                                  QStringLiteral("Collapse All Folders\tX"),
+                                  QStringLiteral("Collapse All Folders\tC"),
                                   QStringLiteral("Expand All Folders\tE")}) {
     QVERIFY2(labels.contains(expected), qPrintable(expected));
   }
@@ -4599,6 +4599,20 @@ void UiTest::contextMenuOffersExternalTools() {
   QVERIFY(!dirMenu.contains(QStringLiteral("Open with Diff Tool\t1")));
   QVERIFY(!dirMenu.contains(QStringLiteral("Open with Kate\t1")));
   QVERIFY(dirMenu.contains(QStringLiteral("Open with Terminal\t1")));
+
+  // Enter opens the same menu for the current row.
+  view.selectPath(QStringLiteral("docs/a.txt"));
+  QTableView* table = view.findChild<QTableView*>();
+  QVERIFY(table != nullptr);
+  bool enterOpened = false;
+  QTimer::singleShot(15, [&enterOpened]() {
+    if (QApplication::activePopupWidget() == nullptr) return;
+    enterOpened = true;
+    QApplication::activePopupWidget()->close();
+  });
+  table->setFocus();
+  QTest::keyClick(table, Qt::Key_Return);
+  QVERIFY(enterOpened);
 }
 
 void UiTest::foldingRefreshesViewsAndOverview() {

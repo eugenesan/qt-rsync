@@ -82,7 +82,8 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   option and are hidden for folders unless enabled; the diff tool is hidden
   for folders. Up to nine tools are listed directly as **Open with TOOL**
   with keys 1–9, the rest in an **Open with ...** submenu. The menu opens with
-  Ctrl+T or the Menu key and supports C/F/P/O/D/Del/X/E/Esc internally.
+  Enter or Alt+Enter on a comparison view and supports P/F/R/O/D/Del/X/C/E/Esc
+  internally (P copy path, R relative path, X exclude filter, C collapse all).
 - Test counts: 76 core and 145 UI cases (221).
 
 ## 0.3.2 — 2026-11-29

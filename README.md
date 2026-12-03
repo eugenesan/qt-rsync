@@ -256,7 +256,7 @@ audio files are bundled with qt-rsync.
 | Ctrl+[ / Ctrl+] | focus the Source / Destination location field (Esc ends editing) |
 | Alt / Ctrl+1..6, 8, 9 | click / invert Excluded, the five actions, Show unchanged, the directory filter (there is no 7) |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous layout |
-| Ctrl+T / Menu | open the item context menu |
+| Enter / Alt+Enter | open the item context menu |
 | Ctrl+, | the settings |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo a decision |
 | Space | exclude the selected item |
@@ -267,12 +267,11 @@ audio files are bundled with qt-rsync.
 | Esc | clear the filter field, or end editing in a location field |
 | Ctrl+Q | quit |
 
-Inside the context menu: **C** copy path, **F** copy filename, **P** copy
+Inside the context menu: **P** copy path, **F** copy filename, **R** copy
 relative path, **O** open file, **D** open directory / file location,
-**Del** open the delete submenu, **X** collapse all, **E** expand all, and
-**1–9** run the corresponding **Open with** tool. **Esc** closes the menu.
-**Esc** on its own does not open the menu because it already clears the filter
-field and ends location editing.
+**Del** open the delete submenu, **X** open the exclude-via-filter submenu,
+**C** collapse all, **E** expand all, and **1–9** run the corresponding
+**Open with** tool. **Esc** closes the menu.
 
 ## Requirements
 

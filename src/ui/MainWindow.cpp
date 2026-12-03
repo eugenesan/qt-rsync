@@ -1648,12 +1648,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     d_->mode->setCurrentIndex((d_->mode->currentIndex() + 1) %
                               d_->mode->count());
   });
-  addKey(QKeySequence(QStringLiteral("Ctrl+T")), [this]() {
-    d_->comparison->showContextMenuForCurrent();
-  });
-  addKey(QKeySequence(Qt::Key_Menu), [this]() {
-    d_->comparison->showContextMenuForCurrent();
-  });
+
   const auto cycleLayout = [this](int direction) {
     const QStringList modes{QStringLiteral("normal"), QStringLiteral("focus"),
                             QStringLiteral("wide")};
