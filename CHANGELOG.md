@@ -57,9 +57,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   `--fuzzy-tree`.
 - Settings → Defaults now resets only the current tab, matching the new
   Profile → Defaults button. Other tabs keep their edits until OK or Cancel.
-- The Decisions tooltip now names every metadata change rsync reports
-  (permissions, owner, group, ACL, xattrs, size, time, checksum), not only the
-  two timestamps.
+- The Decisions tooltip now shows the item name once, prefixed status
+  ("Status: …"), and names every metadata change rsync reports (permissions,
+  owner, group, ACL, xattrs, size, time, checksum). Long names use up to 40%
+  of the window width and two lines before eliding, like the other compare
+  tooltips.
 - The Log menu was reordered and renamed consistently: Open journal log /
   Open rsync log, then Clear journal log / Clear rsync log, then Logging
   settings....

@@ -10,6 +10,7 @@
 #include <QFontMetrics>
 #include <QIcon>
 #include <QVector>
+#include <QWidget>
 
 namespace qt_rsync::model {
 inline const char* const kStaleHelpText =
@@ -17,31 +18,47 @@ inline const char* const kStaleHelpText =
     "open tools and add more filters. Decisions are disabled and "
     "synchronization is unavailable until you run Compare again.";
 
-inline QString wrapTooltipPath(const QString& path) {
-  if (path.isEmpty()) return {};
+inline int tooltipWidth() {
+  QWidget* window = QApplication::activeWindow();
+  const int base = window != nullptr ? window->width() : 800;
+  return qBound(240, base * 2 / 5, 1600);
+}
+
+inline QString wrapTooltipText(const QString& text, int maxLines = 2) {
+  if (text.isEmpty()) return {};
   const QFontMetrics metrics(QApplication::font());
-  constexpr int width = 256;
-  QString remaining = path;
+  const int width = tooltipWidth();
+  QString remaining = text.trimmed();
   QStringList lines;
-  for (int line = 0; line < 1; ++line) {
-    if (metrics.horizontalAdvance(remaining) <= width) break;
-    int best = -1;
-    for (int i = 0; i < remaining.size(); ++i) {
-      if (metrics.horizontalAdvance(remaining.left(i + 1)) > width) break;
-      if (remaining.at(i) == QLatin1Char('/') ||
-          remaining.at(i) == QLatin1Char('\\')) {
-        best = i + 1;
-      }
+  while (!remaining.isEmpty() && lines.size() < maxLines) {
+    int take = remaining.size();
+    while (take > 0 &&
+           metrics.horizontalAdvance(remaining.left(take)) > width) {
+      --take;
     }
-    if (best <= 0) break;
-    lines.append(remaining.left(best));
-    remaining = remaining.mid(best).trimmed();
-  }
-  if (!remaining.isEmpty()) {
-    lines.append(metrics.elidedText(remaining, Qt::TextElideMode::ElideMiddle, width));
+    if (take <= 0) take = 1;
+    if (take < remaining.size()) {
+      int best = take;
+      for (int i = take; i > 0; --i) {
+        const QChar c = remaining.at(i - 1);
+        if (c.isSpace() || c == QLatin1Char('/') || c == QLatin1Char('\\')) {
+          best = i;
+          break;
+        }
+      }
+      take = best;
+    }
+    lines.append(remaining.left(take).trimmed());
+    remaining = remaining.mid(take).trimmed();
+    if (lines.size() == maxLines && !remaining.isEmpty()) {
+      lines.last() = metrics.elidedText(
+          lines.last() + QLatin1Char(' ') + remaining, Qt::TextElideMode::ElideRight,
+          width);
+    }
   }
   return lines.join(QLatin1Char('\n'));
 }
+
 }  // namespace qt_rsync::model
 
 #include "core/Change.h"
@@ -1291,15 +1308,13 @@ class TableModel : public QAbstractTableModel {
         return store_->stale ? QString::fromLatin1(kStaleHelpText)
                              : QStringLiteral("Compared folder");
       }
-      const QString shown = wrapTooltipPath(QString::fromStdString(path));
       if (index.column() == 4) {
         const bool isDir = id < static_cast<int>(store_->is_dir.size()) &&
                            store_->is_dir[id];
         if (isDir) {
           const long long inside = id < static_cast<int>(store_->dir_items.size())
                                        ? store_->dir_items[id] : 0;
-          QString tip = QStringLiteral("Source: ") + shown +
-                        QStringLiteral("\nDestination: ") + shown;
+          QString tip = wrapTooltipText(QString::fromStdString(path));
           if (inside > 0) {
             tip += QStringLiteral("\n%1 changed item(s) inside").arg(inside);
           }
@@ -1311,9 +1326,9 @@ class TableModel : public QAbstractTableModel {
             store_->decisions[id] == DeleteRequest) {
           action = Delete;
         }
-        QString tip = QStringLiteral("Source: ") + shown +
-                      QStringLiteral("\nDestination: ") + shown + QLatin1Char('\n') +
-                      QString::fromStdString(action_label(action));
+        QString tip = wrapTooltipText(QString::fromStdString(path));
+        tip += QStringLiteral("\nStatus: ") +
+               QString::fromStdString(action_label(action));
         if (id < static_cast<int>(store_->codes.size()) &&
             !store_->codes[id].empty()) {
           const QString reasons =
@@ -1339,7 +1354,7 @@ class TableModel : public QAbstractTableModel {
         }
         return tip;
       }
-      return shown;
+      return wrapTooltipText(QString::fromStdString(path));
     }
 
     if (role == Qt::ForegroundRole) {

@@ -3737,9 +3737,8 @@ void UiTest::decisionsTooltipIsInformative() {
   model::TableModel decisions(&store, 1);
   const QModelIndex index = decisions.index(store.row_of_id.at(id), 4);
   const QString tip = decisions.data(index, Qt::ToolTipRole).toString();
-  QVERIFY(tip.contains(QStringLiteral("Source:")));
-  QVERIFY(tip.contains(QStringLiteral("Destination:")));
-  QVERIFY(tip.contains(QStringLiteral("metadata")));
+  QCOMPARE(tip.count(QStringLiteral("docs/a.txt")), 1);
+  QVERIFY(tip.contains(QStringLiteral("Status: metadata")));
   QVERIFY(tip.contains(QStringLiteral("Changed: permissions")));
   QVERIFY(tip.contains(QStringLiteral("Modified:")));
   QVERIFY(tip.contains(QStringLiteral("source 2026-11-23-11:23:22")));
