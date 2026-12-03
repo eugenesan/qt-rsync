@@ -36,7 +36,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - Added `docs/fuzzy-tree-gui-testing.md`, a step-by-step X11 walkthrough for
   repeating §8 of the rsync fork's extensive-testing plan against the real
   patched binary.
-- Test counts: 76 core and 137 UI cases (213).
+- Startup now journals the resolved rsync binary path and whether it
+  advertises `--fuzzy-tree` (`Rsync program: …`, `rsync --fuzzy-tree:
+  supported|not supported`). The same lines are written when Settings
+  changes the program or preference.
+- Test counts: 76 core and 138 UI cases (214).
 
 ## 0.3.2 — 2026-11-29
 

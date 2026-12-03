@@ -10,6 +10,10 @@ namespace qt_rsync::core::capabilities {
 // Results are cached by resolved path + file identity; clearCache() is for
 // tests and for a program replaced while the application is running.
 [[nodiscard]] bool supportsFuzzyTree(const QString& program);
+// Absolute path of the executable that would be run: PATH is searched for a
+// bare name, an explicit path is made absolute. Unresolvable input is
+// returned unchanged.
+[[nodiscard]] QString resolvedProgram(const QString& program);
 void clearCache();
 
 // A remote receiver without the patch rejects the forwarded flag before any

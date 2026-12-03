@@ -941,6 +941,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       d_->fuzzyPreference =
           (fuzzy == QLatin1String("auto") || fuzzy == QLatin1String("enabled"))
               ? fuzzy : QStringLiteral("disabled");
+      reportRsyncProgram();
       refreshDiagnosticsSettings();
       d_->externalTools = core::loadExternalTools();
       d_->comparison->setExternalTools(d_->externalTools);
@@ -1757,6 +1758,7 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
   // CLI wins over the setting read in the constructor; an empty value means
   // the option was not given.
   if (!options.rsyncPath.isEmpty()) d_->rsyncProgram = options.rsyncPath;
+  reportRsyncProgram();
   // "update" is the default value, so it overrides only when given; any
   // other mode was given explicitly.
   if (options.modeSet || options.mode != QLatin1String("update")) {
@@ -4334,6 +4336,16 @@ void MainWindow::journalTreeBasisSummary() {
   d_->treeBasisVerify = 0;
   d_->treeBasisVerifyPaths.clear();
   d_->treeBasisSamples.clear();
+}
+
+void MainWindow::reportRsyncProgram() {
+  const QString path = core::capabilities::resolvedProgram(d_->rsyncProgram);
+  appendJournalLine(QStringLiteral("Rsync program: %1").arg(path));
+  appendJournalLine(
+      QStringLiteral("rsync --fuzzy-tree: %1")
+          .arg(core::capabilities::supportsFuzzyTree(d_->rsyncProgram)
+                   ? QStringLiteral("supported")
+                   : QStringLiteral("not supported")));
 }
 
 void MainWindow::flushSettings() {

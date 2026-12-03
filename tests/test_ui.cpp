@@ -196,6 +196,7 @@ class UiTest : public QObject {
   void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
   void settingsDialogPersistsFuzzyTreePreference();
+  void startupJournalsRsyncProgramAndCapability();
   void syncJournalsTreeBasisMatches();
   void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
   void verifyAndSyncKeepComparisonStale();
@@ -638,6 +639,59 @@ void UiTest::settingsDialogPersistsFuzzyTreePreference() {
   auto* again = reopened.findChild<QComboBox*>(QStringLiteral("fuzzy-tree-combo"));
   QVERIFY(again != nullptr);
   QCOMPARE(again->currentData().toString(), QStringLiteral("auto"));
+}
+
+void UiTest::startupJournalsRsyncProgramAndCapability() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  EnvGuard pathEnv("PATH");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  const QString capable = dir.path() + QStringLiteral("/capable-rsync");
+  QFile script(capable);
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write("#!/bin/sh\n[ \"$1\" = '--help' ] && echo '--fuzzy-tree'\nexit 0\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  qputenv("PATH", (dir.path() + QLatin1Char(':') +
+                   QString::fromLocal8Bit(qgetenv("PATH"))).toLocal8Bit());
+  QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
+  QFile settingsFile(dir.path() +
+                     QStringLiteral("/config/qt-rsync/settingsrc"));
+  QVERIFY(settingsFile.open(QIODevice::WriteOnly | QIODevice::Text));
+  settingsFile.write("[advanced]\nrsync_program=" + capable.toUtf8() + "\n");
+  settingsFile.close();
+  core::capabilities::clearCache();
+
+  ui::MainWindow window;
+  // app::run() calls this after construction; do the same in the test.
+  window.applyStartupOptions(app::StartupOptions());
+  QString journal = journalText(window);
+  QVERIFY2(journal.contains(QStringLiteral("Rsync program: ") + capable),
+           qPrintable(journal));
+  QVERIFY(journal.contains(QStringLiteral("rsync --fuzzy-tree: supported")));
+
+  const QString plain = dir.path() + QStringLiteral("/plain-rsync");
+  QFile other(plain);
+  QVERIFY(other.open(QIODevice::WriteOnly | QIODevice::Text));
+  other.write("#!/bin/sh\nexit 0\n");
+  other.close();
+  other.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                       QFileDevice::ExeOwner);
+  core::capabilities::clearCache();
+  app::StartupOptions options;
+  options.rsyncPath = plain;
+  window.applyStartupOptions(options);
+  journal = journalText(window);
+  QVERIFY(journal.contains(QStringLiteral("Rsync program: ") + plain));
+  QVERIFY(journal.contains(QStringLiteral("rsync --fuzzy-tree: not supported")));
+  core::capabilities::clearCache();
 }
 
 void UiTest::syncJournalsTreeBasisMatches() {

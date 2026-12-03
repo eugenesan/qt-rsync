@@ -1052,6 +1052,9 @@ void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
   QVERIFY(supportsFuzzyTree(program));
   // Cached: the second call must give the same answer without another probe.
   QVERIFY(supportsFuzzyTree(program));
+  QCOMPARE(resolvedProgram(program), program);
+  QCOMPARE(resolvedProgram(QStringLiteral("qt-rsync-no-such-rsync")),
+           QStringLiteral("qt-rsync-no-such-rsync"));
 
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate));
   file.write("#!/bin/sh\nprintf '%s\\n' 'rsync 3.5.2'\n");

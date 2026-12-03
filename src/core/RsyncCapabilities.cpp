@@ -13,13 +13,22 @@ QHash<QString, bool>& cache() {
   return values;
 }
 
-QString cacheKey(const QString& program) {
+}  // namespace
+
+QString resolvedProgram(const QString& program) {
   QString resolved = program.trimmed();
   if (!resolved.contains(QLatin1Char('/'))) {
-    const QString found =
-        QStandardPaths::findExecutable(resolved);
+    const QString found = QStandardPaths::findExecutable(resolved);
     if (!found.isEmpty()) resolved = found;
   }
+  const QFileInfo info(resolved);
+  return info.exists() ? info.absoluteFilePath() : resolved;
+}
+
+namespace {
+
+QString cacheKey(const QString& program) {
+  const QString resolved = resolvedProgram(program);
   const QFileInfo info(resolved);
   if (!info.exists()) return resolved;
   return QStringLiteral("%1|%2|%3")

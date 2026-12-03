@@ -67,6 +67,7 @@ class MainWindow : public QMainWindow {
   [[nodiscard]] bool fuzzyTreeEnabled() const;
   void recordTreeBasis(const core::TreeBasis& basis);
   void journalTreeBasisSummary();
+  void reportRsyncProgram();
   void addFilterPattern(const QString& pattern, const QString& path);
   void useAsLocation(const QString& path);
   void runExternalTool(const QString& name, const QString& path, int pane);

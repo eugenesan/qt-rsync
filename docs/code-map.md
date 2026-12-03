@@ -79,7 +79,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | `Storage.h/.cpp` | `FileLock` (PID file, stale takeover), `Settings` (two INI backends via `isConfigKey()` prefixes — config: `logging/ sound/ verification/ decisions/ advanced/ tools/ colours/ comparison/backup comparison/filter-directories profile/current_path`, state: `main-window/*`, `comparison/flat-*` etc.; `statePath()`), `profileToJson/profileFromJson` (current JSON profile format only; optional out-param reports a non-current `schema_version` or a parse failure without converting anything), `saveProfile/loadProfile/listProfiles` (newest mtime first, max 10), `encodeIntList/decodeIntList` (geometry/splitters). **No b64, no qpy import, no legacy/migration shims.** |
 | `ExternalTools.h/.cpp` | `loadExternalTools/saveExternalTools` (`tools/external/count`, `tools/external/N/...`), `placeholderValues`, `expandPlaceholders`, `unknownPlaceholders`, `buildToolCommand` (quote-aware), `resolveDiffTool` (Git config then installed tools), `itemContext`. |
 | `Paths.h/.cpp` | XDG helpers: `stateHome` (`$XDG_STATE_HOME`, default `~/.local/state`), `configSettingsPath` (`$XDG_CONFIG_HOME/qt-rsync/settingsrc`), `settingsPath` (`$XDG_STATE_HOME/qt-rsyncstaterc`), `profilesDirectory`, `cacheHome`/`logDirectory`, `sanitizeProfileName`, `appLogPath` (`<profile>-journal.log`), `rsyncLogPath` (`<profile>-rsync.log`), `tempRootPath` (`<temp>/qt-rsync.<PID>`), `planRulesPath`, `rsyncSpoolPath`, `diffDirectory`, `mismatchReportPath`. No dead `statePath()` alias (ADR-015). |
-| `RsyncCapabilities.h/.cpp` | Optional patched-rsync support: cached `--help` probe for `--fuzzy-tree` (resolved path + size + mtime) and the remote `unknown option` fallback signature. No QSettings. |
+| `RsyncCapabilities.h/.cpp` | Optional patched-rsync support: `resolvedProgram()`, cached `--help` probe for `--fuzzy-tree` (resolved path + size + mtime) and the remote `unknown option` fallback signature. No QSettings. |
 | `Parser.h/.cpp` | Also `parseTreeBasisLine()` for rsync's advisory `found tree basis: OLD => NEW (link|copy|delta|verify)` and `verified tree basis: OLD => NEW (link|copy)` lines; itemized records remain authoritative. |
 | `Perf.h` | `ScopedPerf` RAII probe, `perfFlag`, opt-in via Settings → Advanced → "Include diagnostics in the session log" (`logging/timing`) or `--debug` for one launch. Phases named `ui.setChanges.*`, `ui.decision.*`, `addDirs.*`, `overview.build.*`, `compare.*`. |
 
@@ -140,7 +140,9 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   Run helpers: `beginRsyncRun`/`endRsyncRun`, `recordRsyncOutput`, and
   `reportListingProgress`/`takeListingText` for streamed listing text;
   `setProgressStatus` owns the status bar; `sessionLogTimestamp` formats log
-  times. `startInventory`/`completeUnchangedItems` handle unchanged items;
+  times; `reportRsyncProgram` journals the resolved rsync path and its
+  `--fuzzy-tree` capability at startup and after Settings changes.
+  `startInventory`/`completeUnchangedItems` handle unchanged items;
   `refreshStaleness` and `updateStateIcons` keep the verified/stale state and
   toolbar marks (Preserve/Inventory green check + blue badge) in sync.
   `applyLoadedProfile` journals at most one load diagnostic for an unsupported
@@ -225,7 +227,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  76 core and 137 UI cases (213) plus the `install` CTest target.
+  76 core and 138 UI cases (214) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.
