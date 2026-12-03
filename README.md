@@ -147,9 +147,10 @@ starts the write. This is mainly useful with a profile that selects
 `--fuzzy-tree`; it does not change the plan. **Review the rsync log
 afterwards** opens `<profile>-rsync.log` after the transfer and before the
 post-sync comparison. It is never greyed out and enables raw rsync logging
-temporarily for that run without changing settings. The Log menu has "Open the
-rsync log" and "Clear the rsync log" entries; the clearing dialog shows the
-journal and rsync-log sizes so either can be cleared alone.
+temporarily for that run without changing settings. The Log menu groups
+"Open journal log"/"Open rsync log" and "Clear journal log"/"Clear rsync log";
+the clearing dialog shows the journal and rsync-log sizes so either can be
+cleared alone.
 
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 

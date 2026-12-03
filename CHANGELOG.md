@@ -55,7 +55,15 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - Edit Profile tooltips explain the delete-timing override needed by plain
   `--fuzzy`, and how `--checksum`, `--inplace` and `--sparse` affect
   `--fuzzy-tree`.
-- Test counts: 76 core and 144 UI cases (220).
+- Settings → Defaults now resets only the current tab, matching the new
+  Profile → Defaults button. Other tabs keep their edits until OK or Cancel.
+- The Decisions tooltip now names every metadata change rsync reports
+  (permissions, owner, group, ACL, xattrs, size, time, checksum), not only the
+  two timestamps.
+- The Log menu was reordered and renamed consistently: Open journal log /
+  Open rsync log, then Clear journal log / Clear rsync log, then Logging
+  settings....
+- Test counts: 76 core and 145 UI cases (221).
 
 ## 0.3.2 — 2026-11-29
 

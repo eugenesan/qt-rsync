@@ -159,7 +159,8 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   core::storage::Settings settings;
 
   auto* layout = new QVBoxLayout(this);
-  auto* tabs = new QTabWidget(this);
+  tabs_ = new QTabWidget(this);
+  auto* tabs = tabs_;
   tabs_ = tabs;
   layout->addWidget(tabs);
 
@@ -557,24 +558,46 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   connect(buttons, &QDialogButtonBox::rejected, this, &SettingsDialog::reject);
   buttonRow->addWidget(buttons);
   layout->addLayout(buttonRow);
+  const auto resetGeneral = [this, defaultColours]() {
+    sound_->setChecked(true);
+    for (int row = 0; row < defaultColours.size(); ++row) {
+      const QString colour = defaultColours.at(row).second;
+      colours_->item(row, 1)->setText(colour);
+      colours_->item(row, 1)->setBackground(QColor(colour));
+      colours_->item(row, 2)->setCheckState(Qt::Checked);
+    }
+  };
+  const auto resetLogging = [this]() {
+    sessionLogging_->setChecked(true);
+    rawRsync_->setEnabled(true);
+    rawRsync_->setChecked(false);
+  };
+  const auto resetTools = [this]() {
+    tools_->setRowCount(0);
+    diffCommand_->clear();
+  };
+  const auto resetAdvanced = [this]() {
+    verification_->setChecked(false);
+    verificationRsync_->setChecked(false);
+    detectInherited_->setChecked(false);
+    twoPass_->setChecked(false);
+    inventoryPreload_->setChecked(false);
+    rsyncProgram_->setText(QStringLiteral("rsync"));
+    timing_->setChecked(false);
+    logSizeWarning_->setValue(1024);
+  };
+  defaults->setToolTip(
+      QStringLiteral("Restore the built-in values of the current tab only. "
+                     "Other tabs keep their edits; OK applies, Cancel "
+                     "discards."));
   connect(defaults, &QPushButton::clicked, this,
-          [this, defaultColours]() {
-            sound_->setChecked(true);
-            sessionLogging_->setChecked(true);
-            verification_->setChecked(false);
-            verificationRsync_->setChecked(false);
-            detectInherited_->setChecked(false);
-            rawRsync_->setChecked(false);
-            twoPass_->setChecked(false);
-            inventoryPreload_->setChecked(false);
-            rsyncProgram_->setText(QStringLiteral("rsync"));
-            timing_->setChecked(false);
-            logSizeWarning_->setValue(1024);
-            for (int row = 0; row < defaultColours.size(); ++row) {
-              const QString colour = defaultColours.at(row).second;
-              colours_->item(row, 1)->setText(colour);
-              colours_->item(row, 1)->setBackground(QColor(colour));
-              colours_->item(row, 2)->setCheckState(Qt::Checked);
+          [tabs, resetGeneral, resetLogging, resetTools, resetAdvanced]() {
+            switch (tabs->currentIndex()) {
+              case 0: resetGeneral(); break;
+              case 1: resetLogging(); break;
+              case 2: resetTools(); break;
+              case 3: resetAdvanced(); break;
+              default: break;
             }
           });
 }

@@ -89,7 +89,7 @@ The lifted native store deliberately keeps `snake_case` and plain enums — this
 is a ported boundary, not a style inconsistency to "fix" casually.
 
 - `struct DataStore` — columnar arrays (`paths`, `actions`, `kinds`, `sizes`,
-  `times`, `decisions`) plus derived view state (`parents`, `depth`, `synthetic`,
+  `times`, `codes`, `decisions`) plus derived view state (`parents`, `depth`, `synthetic`,
   `collapsed`, `folded_*`, `visible`, `row_of_id`, `dir_items/dir_size`,
   `dest_metadata`, icon caches).
   - Load/structure: `generate` (test fixture), `load_direct`, `append_direct`,
@@ -229,7 +229,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  76 core and 144 UI cases (220) plus the `install` CTest target.
+  76 core and 145 UI cases (221) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.

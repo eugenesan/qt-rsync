@@ -833,12 +833,12 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
                                                      bool logging) {
     auto* menu = new QMenu(button);
     QAction* open = menu->addAction(
-        logging ? QStringLiteral("Open the log file")
-                : QStringLiteral("Open the backup directory"));
+        logging ? QStringLiteral("Open journal log")
+                : QStringLiteral("Open backup directory"));
     connect(open, &QAction::triggered, button,
             [openLocation, logging]() { openLocation(logging); });
     if (logging) {
-      QAction* openRsync = menu->addAction(QStringLiteral("Open the rsync log"));
+      QAction* openRsync = menu->addAction(QStringLiteral("Open rsync log"));
       openRsync->setToolTip(QStringLiteral(
           "Open <profile>-rsync.log with the default text viewer. Requires "
           "Enable logging and Log raw rsync output in Settings > Logging; "
@@ -850,19 +850,23 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
               [this, openRsync]() {
                 openRsync->setEnabled(d_->rsyncLogEnabledBySettings);
               });
-      QAction* clearRsync = menu->addAction(QStringLiteral("Clear the rsync log"));
+      menu->addSeparator();
+      QAction* clearJournal = menu->addAction(QStringLiteral("Clear journal log"));
+      connect(clearJournal, &QAction::triggered, button, clearLog);
+      QAction* clearRsync = menu->addAction(QStringLiteral("Clear rsync log"));
       clearRsync->setToolTip(QStringLiteral(
-          "Clear only <profile>-rsync.log and keep the smaller session "
-          "journal. Shows both log sizes before clearing."));
+          "Clear only <profile>-rsync.log and keep the journal. The clearing "
+          "dialog shows both sizes before removing anything."));
       connect(clearRsync, &QAction::triggered, button,
               [showClearLogsDialog]() { showClearLogsDialog(true); });
       connect(menu, &QMenu::aboutToShow, button, [this, clearRsync]() {
         clearRsync->setEnabled(d_->rsyncLogEnabledBySettings);
       });
-      QAction* clear = menu->addAction(QStringLiteral("Clear Log"));
-      connect(clear, &QAction::triggered, button, clearLog);
+      menu->addSeparator();
     }
-    QAction* configure = menu->addAction(QStringLiteral("Configure..."));
+    QAction* configure = menu->addAction(
+        logging ? QStringLiteral("Logging settings...")
+                : QStringLiteral("Backup settings..."));
     connect(configure, &QAction::triggered, button,
             [configureLocation, logging]() { configureLocation(logging); });
     button->setMenu(menu);
@@ -957,8 +961,8 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   auto* logButton = new MenuToolButton(toolbarRow);
   d_->logButton = logButton;
   logButton->setIcon(icons::toolbarIcon(QStringLiteral("log")));
-  logButton->setAccessibleName(QStringLiteral("Open the log file"));
-  logButton->setToolTip(QStringLiteral("Open the log file"));
+  logButton->setAccessibleName(QStringLiteral("Open the journal log"));
+  logButton->setToolTip(QStringLiteral("Open the journal log"));
   styleTool(logButton);
   configureOpenMenu(logButton, true);
   toolbarLayout->addWidget(logButton);
@@ -2874,7 +2878,7 @@ void MainWindow::updateOpenButtonStates() {
   if (d_->logButton != nullptr) {
     const bool configured = !d_->logPath.isEmpty();
     d_->logButton->setToolTip(
-        configured ? QStringLiteral("Open the log file\nRight-click for more options.")
+        configured ? QStringLiteral("Open the journal log\nRight-click for more options.")
                    : QStringLiteral("Configure logging\nRight-click for more options."));
   }
 }

@@ -195,6 +195,7 @@ class UiTest : public QObject {
   void newComparisonSelectsFirstItem();
   void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
+  void settingsDefaultsResetOnlyCurrentTab();
   void rsyncLogRequiresSessionLogging();
   void profileEditorSelectsFuzzyOption();
   void profileDefaultsResetOnlyTheCurrentTab();
@@ -612,6 +613,45 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QVERIFY(settings.value(QStringLiteral("logging/timing")).toBool());
 }
 
+void UiTest::settingsDefaultsResetOnlyCurrentTab() {
+  ui::SettingsDialog dialog;
+  auto* tabs = dialog.findChild<QTabWidget*>();
+  QVERIFY(tabs != nullptr);
+  const auto findBox = [&dialog](const QString& text) {
+    for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+      if (box->text().contains(text)) return box;
+    }
+    return static_cast<QCheckBox*>(nullptr);
+  };
+  auto* sound = findBox(QStringLiteral("Play a sound"));
+  auto* raw = findBox(QStringLiteral("Log raw rsync output"));
+  auto* verification = findBox(QStringLiteral("Require verification"));
+  QVERIFY(sound && raw && verification);
+  sound->setChecked(false);
+  raw->setChecked(true);
+  verification->setChecked(true);
+  QPushButton* defaults = nullptr;
+  for (QPushButton* button : dialog.findChildren<QPushButton*>()) {
+    if (button->text() == QLatin1String("Defaults")) defaults = button;
+  }
+  QVERIFY(defaults != nullptr);
+
+  tabs->setCurrentIndex(0);
+  defaults->click();
+  QVERIFY(sound->isChecked());
+  QVERIFY(raw->isChecked());
+  QVERIFY(verification->isChecked());
+
+  tabs->setCurrentIndex(1);
+  defaults->click();
+  QVERIFY(!raw->isChecked());
+  QVERIFY(verification->isChecked());
+
+  tabs->setCurrentIndex(3);
+  defaults->click();
+  QVERIFY(!verification->isChecked());
+}
+
 void UiTest::rsyncLogRequiresSessionLogging() {
   QTemporaryDir dir;
   EnvGuard configEnv("XDG_CONFIG_HOME");
@@ -779,12 +819,12 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
   window.applyStartupOptions(app::StartupOptions());
   QToolButton* log = nullptr;
   for (QToolButton* button : window.findChildren<QToolButton*>()) {
-    if (button->accessibleName() == QLatin1String("Open the log file")) log = button;
+    if (button->accessibleName() == QLatin1String("Open the journal log")) log = button;
   }
   QVERIFY(log != nullptr && log->menu() != nullptr);
   QAction* clearRsync = nullptr;
   for (QAction* action : log->menu()->actions()) {
-    if (action->text() == QLatin1String("Clear the rsync log")) clearRsync = action;
+    if (action->text() == QLatin1String("Clear rsync log")) clearRsync = action;
   }
   QVERIFY(clearRsync != nullptr);
   log->menu()->aboutToShow();
@@ -3678,9 +3718,10 @@ void UiTest::decisionsTooltipIsInformative() {
   QVector<core::Change> changes;
   core::Change change;
   change.path = QStringLiteral("docs/a.txt");
-  change.action = core::Action::Create;
+  change.action = core::Action::UpdateMetadata;
   change.kind = core::Kind::File;
   change.size = 1024;
+  change.itemizedCode = QStringLiteral(".f...p.....");
   change.modifiedTime = QStringLiteral("2026-11-23-11:23:22");
   changes.append(change);
 
@@ -3698,7 +3739,8 @@ void UiTest::decisionsTooltipIsInformative() {
   const QString tip = decisions.data(index, Qt::ToolTipRole).toString();
   QVERIFY(tip.contains(QStringLiteral("Source:")));
   QVERIFY(tip.contains(QStringLiteral("Destination:")));
-  QVERIFY(tip.contains(QStringLiteral("new")));
+  QVERIFY(tip.contains(QStringLiteral("metadata")));
+  QVERIFY(tip.contains(QStringLiteral("Changed: permissions")));
   QVERIFY(tip.contains(QStringLiteral("Modified:")));
   QVERIFY(tip.contains(QStringLiteral("source 2026-11-23-11:23:22")));
   QVERIFY(tip.contains(QStringLiteral("destination 2026-11-24-10:10:10")));
@@ -4650,7 +4692,7 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QToolButton* profiles = byAccessibleName(QStringLiteral("Manage Profiles"));
   QToolButton* editProfile = byAccessibleName(QStringLiteral("Edit Profile"));
   QToolButton* filters = byAccessibleName(QStringLiteral("Filters"));
-  QToolButton* log = byAccessibleName(QStringLiteral("Open the log file"));
+  QToolButton* log = byAccessibleName(QStringLiteral("Open the journal log"));
   QVERIFY(profiles != nullptr && editProfile != nullptr && filters != nullptr &&
           log != nullptr);
   QVERIFY(profiles->x() < editProfile->x());
@@ -4666,15 +4708,20 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QVERIFY(editProfile->toolTip().startsWith(QStringLiteral("Edit profile:")));
   QCOMPARE(log->popupMode(), QToolButton::InstantPopup);
   QCOMPARE(log->menu()->actions().first()->text(),
-           QStringLiteral("Open the log file"));
+           QStringLiteral("Open journal log"));
   QCOMPARE(log->menu()->actions().at(1)->text(),
-           QStringLiteral("Open the rsync log"));
-  QCOMPARE(log->menu()->actions().at(2)->text(),
-           QStringLiteral("Clear the rsync log"));
-  QCOMPARE(log->menu()->actions().at(3)->text(), QStringLiteral("Clear Log"));
+           QStringLiteral("Open rsync log"));
+  QVERIFY(log->menu()->actions().at(2)->isSeparator());
+  QCOMPARE(log->menu()->actions().at(3)->text(),
+           QStringLiteral("Clear journal log"));
+  QCOMPARE(log->menu()->actions().at(4)->text(),
+           QStringLiteral("Clear rsync log"));
+  QVERIFY(log->menu()->actions().at(5)->isSeparator());
+  QCOMPARE(log->menu()->actions().at(6)->text(),
+           QStringLiteral("Logging settings..."));
   QMetaObject::invokeMethod(log->menu(), "aboutToShow");
   QVERIFY(!log->menu()->actions().at(1)->isEnabled());
-  QVERIFY(!log->menu()->actions().at(2)->isEnabled());
+  QVERIFY(!log->menu()->actions().at(4)->isEnabled());
 
   const auto menuTexts = [profiles]() {
     QMetaObject::invokeMethod(profiles->menu(), "aboutToShow");

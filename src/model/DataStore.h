@@ -4,6 +4,7 @@
 
 #include <QAbstractItemModel>
 #include "core/Perf.h"
+#include "core/Parser.h"
 #include <QApplication>
 #include <QColor>
 #include <QFontMetrics>
@@ -101,6 +102,7 @@ struct DataStore {
   std::vector<int> kinds;
   std::vector<long long> sizes;
   std::vector<std::string> times;
+  std::vector<std::string> codes;
   std::vector<int> decisions;
   // Volatile view state owned by native.
   std::vector<int> parents;
@@ -241,13 +243,15 @@ struct DataStore {
                    std::vector<int> kinds_,
                    std::vector<long long> sizes_,
                    std::vector<int> decisions_,
-                   std::vector<std::string> times_) {
+                   std::vector<std::string> times_,
+                   std::vector<std::string> codes_ = {}) {
     ++structure_generation;
     paths = std::move(paths_);
     actions = std::move(actions_);
     kinds = std::move(kinds_);
     sizes = std::move(sizes_);
     times = std::move(times_);
+    codes = std::move(codes_);
     decisions = std::move(decisions_);
     const int count = static_cast<int>(paths.size());
     parents.resize(count);
@@ -1310,6 +1314,14 @@ class TableModel : public QAbstractTableModel {
         QString tip = QStringLiteral("Source: ") + shown +
                       QStringLiteral("\nDestination: ") + shown + QLatin1Char('\n') +
                       QString::fromStdString(action_label(action));
+        if (id < static_cast<int>(store_->codes.size()) &&
+            !store_->codes[id].empty()) {
+          const QString reasons =
+              core::describeItemized(QString::fromStdString(store_->codes[id]));
+          if (!reasons.isEmpty()) {
+            tip += QStringLiteral("\nChanged: ") + reasons;
+          }
+        }
         const QString sourceTime = id < static_cast<int>(store_->times.size())
                                        ? QString::fromStdString(store_->times[id])
                                        : QString();
@@ -1925,12 +1937,14 @@ inline void loadChanges(DataStore& store, const QVector<core::Change>& changes) 
   std::vector<long long> sizes;
   std::vector<int> decisions;
   std::vector<std::string> times;
+  std::vector<std::string> codes;
   paths.reserve(changes.size());
   actions.reserve(changes.size());
   kinds.reserve(changes.size());
   sizes.reserve(changes.size());
   decisions.reserve(changes.size());
   times.reserve(changes.size());
+  codes.reserve(changes.size());
   for (const core::Change& change : changes) {
     QStringView path(change.path);
     while (path.endsWith(u'/') && path.size() > 1) path.chop(1);
@@ -1947,11 +1961,13 @@ inline void loadChanges(DataStore& store, const QVector<core::Change>& changes) 
     sizes.push_back(change.size.value_or(0));
     decisions.push_back(Inherit);
     times.push_back(change.modifiedTime.toStdString());
+    codes.push_back(change.itemizedCode.toStdString());
   }
   {
     core::ScopedPerf perf("loadChanges.load_direct");
     store.load_direct(std::move(paths), std::move(actions), std::move(kinds),
-                      std::move(sizes), std::move(decisions), std::move(times));
+                      std::move(sizes), std::move(decisions), std::move(times),
+                      std::move(codes));
   }
   {
     core::ScopedPerf perf("loadChanges.add_directories");
