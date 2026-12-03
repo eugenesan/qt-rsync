@@ -46,8 +46,10 @@ ProcessSpec buildCompareSpec(const SyncProfile& profile,
 ProcessSpec buildVerifySpec(const SyncProfile& profile,
                             const QString& filterFile = {},
                             const QString& rsyncProgram = QStringLiteral("rsync"));
-// fuzzyTree adds --fuzzy-tree (and the advisory --info=copy1) to the sync
-// command only. Compare and verify keep their stable output contract.
+// Fuzzy options are profile transfer options and are added only to the sync
+// command: --fuzzy when the profile requests it, and --fuzzy-tree (plus
+// --info=copy1) when the profile requests it and the local rsync is capable.
+// Compare and verify keep their stable output contract.
 ProcessSpec buildSyncSpec(const SyncProfile& profile,
                           const QString& filterFile = {},
                           const QString& rsyncProgram = QStringLiteral("rsync"),

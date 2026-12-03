@@ -12,7 +12,7 @@ variant is write-capable and deletes destination-only files.
 
 ```sh
 QT_RSYNC_BUILD_DIR=/home/user/Develop/src/qt-rsync/build ./build.sh
-R=/home/user/Develop/src/rsync/work/live/rsync
+R=/home/user/Develop/src/rsync/build/rsync-3.5.2+ds1/rsync
 O=/home/user/Develop/src/rsync/work/pristine-build/rsync   # capability check only
 command -v xdotool import                                   # X11 automation + screenshots
 DISPLAY=:50 xdotool getdisplaygeometry                      # :50 or :0 on this machine
@@ -37,12 +37,16 @@ mkdir -p /tmp/opencode/qt-ft/env/config/qt-rsync \
          /tmp/opencode/qt-ft/env/cache \
          /tmp/opencode/qt-ft/env/state
 cat > /tmp/opencode/qt-ft/env/config/qt-rsync/settingsrc <<'EOF'
-[advanced]
-fuzzy_tree=auto
 [logging]
 enabled=true
 rsync_output=true
 EOF
+
+In the GUI, open **Edit Profile** (F4) → Transfer options → Fuzzy basis and
+select `--fuzzy-tree` (or Both). Alternatively write a profile JSON under
+`<XDG_CONFIG_HOME>/qt-rsync/profiles/` with `transfer.fuzzy_tree: true` and
+load it. The startup journal prints the resolved rsync path, version and
+whether `--fuzzy-tree` is supported.
 ```
 
 `rsync_output=true` is needed only to inspect itemized `hf`/`cf`/`*deleting`
@@ -152,10 +156,11 @@ reflink root the same case reports `(delta)` instead, since cloning wins.
 
 ## 6. Capability gate (unpatched binary)
 
-Set `fuzzy_tree=enabled` in `settingsrc`, relaunch with
-`--rsync-path "$O"`, compare, and open the review dialog. The command must
-**not** contain `--fuzzy-tree` or `--info=copy1`. This is the guard that
-keeps pushes to ordinary rsync servers working.
+Keep the profile's `--fuzzy-tree` choice, relaunch with
+`--rsync-path "$O"`, and inspect the startup journal: it should report
+`rsync --fuzzy-tree: not supported`. Compare and open the review dialog; the
+command must **not** contain `--fuzzy-tree` or `--info=copy1`. This is the
+guard that keeps pushes to ordinary rsync servers working.
 
 A push to an unpatched remote with a patched local client is covered by the
 hermetic UI case `syncRetriesWithoutFuzzyTreeWhenRemoteRejects`: it must
@@ -172,7 +177,7 @@ The rsync-level difference is confirmed with:
 
 ```sh
 cd /home/user/Develop/src/rsync
-R=/home/user/Develop/src/rsync/work/live/rsync \
+R=/home/user/Develop/src/rsync/build/rsync-3.5.2+ds1/rsync \
   R=$R testing/local-default.sh /tmp /tmp2
 ```
 

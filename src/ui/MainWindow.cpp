@@ -441,8 +441,6 @@ class MainWindow::Private {
   // Local rsync executable: loaded once from Settings, overridden by
   // --rsync-path in applyStartupOptions(). Passed to every command builder.
   QString rsyncProgram = QStringLiteral("rsync");
-  // advanced/fuzzy_tree: disabled (default), auto or enabled.
-  QString fuzzyPreference = QStringLiteral("disabled");
   bool fuzzyTreeRequested = false;
   bool fuzzyTreeRetried = false;
   bool fuzzyTreeUnavailable = false;
@@ -521,12 +519,6 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     if (d_->rsyncProgram.trimmed().isEmpty()) {
       d_->rsyncProgram = QStringLiteral("rsync");
     }
-    const QString fuzzy =
-        settings.value(QStringLiteral("advanced/fuzzy_tree"),
-                       QStringLiteral("disabled")).toString();
-    d_->fuzzyPreference =
-        (fuzzy == QLatin1String("auto") || fuzzy == QLatin1String("enabled"))
-            ? fuzzy : QStringLiteral("disabled");
   }
 
   auto* root = new QWidget(this);
@@ -935,12 +927,6 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
                                ? QStringLiteral("rsync") : program.trimmed();
         core::capabilities::clearCache();
       }
-      const QString fuzzy =
-          settings.value(QStringLiteral("advanced/fuzzy_tree"),
-                         QStringLiteral("disabled")).toString();
-      d_->fuzzyPreference =
-          (fuzzy == QLatin1String("auto") || fuzzy == QLatin1String("enabled"))
-              ? fuzzy : QStringLiteral("disabled");
       reportRsyncProgram();
       refreshDiagnosticsSettings();
       d_->externalTools = core::loadExternalTools();
@@ -4262,19 +4248,14 @@ void MainWindow::refreshDiagnosticsSettings() {
 }
 
 bool MainWindow::fuzzyTreeEnabled() const {
-  if (d_->fuzzyPreference == QLatin1String("disabled") ||
-      d_->fuzzyTreeUnavailable || d_->profile.transfer.wholeFile) {
+  if (!d_->profile.transfer.fuzzyTree || d_->fuzzyTreeUnavailable ||
+      d_->profile.transfer.wholeFile) {
     return false;
   }
-  if (!core::capabilities::supportsFuzzyTree(d_->rsyncProgram)) return false;
-  const bool local = d_->profile.source.kind == core::EndpointKind::Local &&
-                     d_->profile.destination.kind == core::EndpointKind::Local;
-  const bool pull = d_->profile.source.kind == core::EndpointKind::Ssh &&
-                    d_->profile.destination.kind == core::EndpointKind::Local;
-  if (local || pull) return true;
-  // A push forwards the option to the remote receiver, which must be patched
-  // too. Auto never risks it; Enabled does, with a one-retry fallback.
-  return d_->fuzzyPreference == QLatin1String("enabled");
+  // The profile is an explicit request; the local binary must still support
+  // the option. A push to an unpatched remote is handled by the one-retry
+  // fallback in onOperationFinished().
+  return core::capabilities::supportsFuzzyTree(d_->rsyncProgram);
 }
 
 void MainWindow::recordTreeBasis(const core::TreeBasis& basis) {
@@ -4341,6 +4322,10 @@ void MainWindow::journalTreeBasisSummary() {
 void MainWindow::reportRsyncProgram() {
   const QString path = core::capabilities::resolvedProgram(d_->rsyncProgram);
   appendJournalLine(QStringLiteral("Rsync program: %1").arg(path));
+  const QString version = core::capabilities::versionLine(d_->rsyncProgram);
+  if (!version.isEmpty()) {
+    appendJournalLine(QStringLiteral("rsync version: %1").arg(version));
+  }
   appendJournalLine(
       QStringLiteral("rsync --fuzzy-tree: %1")
           .arg(core::capabilities::supportsFuzzyTree(d_->rsyncProgram)

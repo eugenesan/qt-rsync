@@ -340,7 +340,7 @@ round-trips; see `docs/testing.md`.
   ADR-015 records the log/temp layout: profile-derived `-journal.log` and
   `-rsync.log` in the XDG cache, and one PID temp root for rules, spools,
   diff staging and mismatch reports. ADR-016 records the optional patched-rsync
-  `--fuzzy-tree` support: sync-only, tri-state preference, one-retry fallback
+  `--fuzzy-tree` support: sync-only per-profile option, one-retry fallback
   and a post-sync advisory aggregate.
 - `docs/testing.md` — commands, oracle strategy, current 214-case status
   (76 core, 138 UI) plus `install`, sandboxing, deliberate N/A differences,
@@ -391,12 +391,12 @@ for each removal are summarised above.
   command builders take it as a trailing argument
   and never read `QSettings`, and remote runs replace only the argv token after
   `setsid --wait`.
-- `advanced/fuzzy_tree` is Disabled by default; Auto uses a patched local
-  rsync for local transfers and pulls, Enabled also allows pushes with one
-  retry when the remote rejects the option. The flag is sync-only; Compare and
-  Verify are unchanged and no pre-sync saving is estimated. Neither
-  `--whole-file` nor `--no-whole-file` is passed: the patched rsync chooses
-  delta updates per file where reflinks work (ADR-016).
+- Fuzzy bases are per-profile options in Edit Profile → Transfer options:
+  Off (default), `--fuzzy`, `--fuzzy-tree` or Both. Both flags are sync-only;
+  Compare and Verify are unchanged and no pre-sync saving is estimated. The
+  startup journal reports the resolved rsync path, version and capability.
+  Neither `--whole-file` nor `--no-whole-file` is passed: the patched rsync
+  chooses delta updates per file where reflinks work (ADR-016).
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use

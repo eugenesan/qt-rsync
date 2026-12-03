@@ -3,7 +3,6 @@
 #include "core/ExternalTools.h"
 
 #include <QCheckBox>
-#include <QComboBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -422,38 +421,6 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   rsyncProgram_->setToolTip(rsyncProgramTip);
   advancedLayout->addWidget(rsyncProgram_);
 
-  const QString fuzzyTreeTip = QStringLiteral(
-      "Tree-basis detection (patched rsync --fuzzy-tree): Disabled (default), "
-      "Auto or Enabled.\n\n"
-      "Disabled never adds the option. Auto adds it for local transfers and "
-      "pulls from a remote Source when the LOCAL rsync advertises it; it is "
-      "not added to a push, whose remote receiver must also be patched. "
-      "Enabled also uses it for pushes and retries once without it if the "
-      "remote rejects the option.\n\n"
-      "Compare and Verify are unchanged, so moves are reported after a "
-      "synchronization, not estimated in the plan. The patched rsync chooses "
-      "delta updates per file on local copies where reflinks work; qt-rsync "
-      "does not add --whole-file or --no-whole-file. Use --rsync-path or "
-      "Rsync program above to select a patched binary.");
-  auto* fuzzyRow = new QHBoxLayout();
-  fuzzyRow->addWidget(new QLabel(
-      QStringLiteral("Tree-basis detection (--fuzzy-tree):"), advanced));
-  fuzzyTree_ = new QComboBox(advanced);
-  fuzzyTree_->setObjectName(QStringLiteral("fuzzy-tree-combo"));
-  fuzzyTree_->addItem(QStringLiteral("Disabled"), QStringLiteral("disabled"));
-  fuzzyTree_->addItem(QStringLiteral("Auto"), QStringLiteral("auto"));
-  fuzzyTree_->addItem(QStringLiteral("Enabled"), QStringLiteral("enabled"));
-  const QString fuzzyValue =
-      settings.value(QStringLiteral("advanced/fuzzy_tree"),
-                     QStringLiteral("disabled")).toString();
-  const int fuzzyIndex = fuzzyTree_->findData(fuzzyValue);
-  fuzzyTree_->setCurrentIndex(fuzzyIndex < 0 ? 0 : fuzzyIndex);
-  fuzzyRow->addWidget(fuzzyTree_);
-  fuzzyRow->addStretch(1);
-  advancedLayout->addLayout(fuzzyRow);
-  fuzzyTree_->setToolTip(fuzzyTreeTip);
-  qobject_cast<QLabel*>(fuzzyRow->itemAt(0)->widget())->setToolTip(fuzzyTreeTip);
-
   verification_ = new QCheckBox(
       QStringLiteral("Require verification before synchronizing"), advanced);
   verification_->setChecked(
@@ -598,7 +565,6 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
             twoPass_->setChecked(false);
             inventoryPreload_->setChecked(false);
             rsyncProgram_->setText(QStringLiteral("rsync"));
-            fuzzyTree_->setCurrentIndex(0);
             timing_->setChecked(false);
             logSizeWarning_->setValue(1024);
             for (int row = 0; row < defaultColours.size(); ++row) {
@@ -653,8 +619,6 @@ void SettingsDialog::save() {
   const QString program = rsyncProgram_->text().trimmed();
   settings.setValue(QStringLiteral("advanced/rsync_program"),
                     program.isEmpty() ? QStringLiteral("rsync") : program);
-  settings.setValue(QStringLiteral("advanced/fuzzy_tree"),
-                    fuzzyTree_->currentData().toString());
   settings.sync();
 }
 

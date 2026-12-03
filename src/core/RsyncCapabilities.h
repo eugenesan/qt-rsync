@@ -10,6 +10,9 @@ namespace qt_rsync::core::capabilities {
 // Results are cached by resolved path + file identity; clearCache() is for
 // tests and for a program replaced while the application is running.
 [[nodiscard]] bool supportsFuzzyTree(const QString& program);
+// First line of `rsync --version`, e.g. "rsync  version 3.5.2  protocol
+// version 33". Cached like the capability probe; empty when it cannot run.
+[[nodiscard]] QString versionLine(const QString& program);
 // Absolute path of the executable that would be run: PATH is searched for a
 // bare name, an explicit path is made absolute. Unresolvable input is
 // returned unchanged.

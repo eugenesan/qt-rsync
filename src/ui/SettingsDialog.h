@@ -2,7 +2,6 @@
 
 #include <QDialog>
 
-class QComboBox;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
@@ -39,7 +38,6 @@ class SettingsDialog : public QDialog {
   QCheckBox* twoPass_ = nullptr;
   QCheckBox* inventoryPreload_ = nullptr;
   QLineEdit* rsyncProgram_ = nullptr;
-  QComboBox* fuzzyTree_ = nullptr;
   QTableWidget* colours_ = nullptr;
 };
 

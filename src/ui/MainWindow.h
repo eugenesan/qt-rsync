@@ -61,9 +61,8 @@ class MainWindow : public QMainWindow {
   void queueSetting(const QString& key, const QVariant& value);
   void flushSettings();
   void refreshDiagnosticsSettings();
-  // True when the patched --fuzzy-tree option may be added to this sync:
-  // capable local binary, preference not Disabled, and either local/pull or
-  // an explicit Enabled preference for a push.
+  // True when the profile requests --fuzzy-tree and the local rsync supports
+  // it (a remote push is covered by the one-retry fallback).
   [[nodiscard]] bool fuzzyTreeEnabled() const;
   void recordTreeBasis(const core::TreeBasis& basis);
   void journalTreeBasisSummary();

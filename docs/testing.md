@@ -112,7 +112,7 @@ aggregate and the one-retry fallback. Real-backend verification is opt-in and
 uses the patched rsync fork next to this checkout:
 
 ```sh
-R=/home/user/Develop/src/rsync/work/live/rsync
+R=/home/user/Develop/src/rsync/build/rsync-3.5.2+ds1/rsync
 O=/home/user/Develop/src/rsync/work/pristine-build/rsync
 export R O
 cd /home/user/Develop/src/rsync
@@ -127,8 +127,8 @@ dialog, raw-log inspection and expected output, is in
 [`fuzzy-tree-gui-testing.md`](fuzzy-tree-gui-testing.md).
 
 In qt-rsync, select the patched binary with `--rsync-path $R` or Settings →
-Advanced → Rsync program, set Tree-basis detection to Auto (local/pull) or
-Enabled (also push), then compare and synchronize a fixture pair. Check that
+Advanced → Rsync program, choose `--fuzzy-tree` (or Both) in Edit Profile →
+Transfer options, then compare and synchronize a fixture pair. Check that
 the journal reports `Tree basis: N match(es) ...` and the blocks-touched
 summary, that UTF-8 names display intact, that no unexpected `*deleting`
 appears without a delete option, and that the destination matches the source.

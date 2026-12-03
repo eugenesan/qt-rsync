@@ -232,14 +232,15 @@ are unstable: they are ignored, not migrated (ADR-006).
 
 ## ADR-016 — Optional patched-rsync `--fuzzy-tree`
 
-**Decision.** Support the optional `--fuzzy-tree` option of the patched rsync
-fork behind a global tri-state Advanced preference, `advanced/fuzzy_tree`:
-`disabled` (default), `auto` or `enabled`. The local rsync is probed with
-`--help` (cached by resolved path + file identity). In `auto` the flag is
-added only for local transfers and pulls; in `enabled` it is also added to
-pushes, with one retry without the flag when the remote rejects it with the
-`--fuzzy-tree: unknown option` signature. An explicit profile `--whole-file`
-suppresses the flag.
+**Decision.** Fuzzy bases are per-profile choices in Edit Profile → Transfer
+options: Off, `--fuzzy`, `--fuzzy-tree` (the patched rsync fork) or Both. The
+profile stores `fuzzy` and `fuzzy_tree` booleans. The local rsync is probed
+with `--help`/`--version` (cached by resolved path + file identity), and the
+startup journal reports the resolved path, version and capability. A profile
+requesting `--fuzzy-tree` is honoured when the local binary supports it; a
+push to an unpatched remote is retried once without the flag when stderr has
+the `--fuzzy-tree: unknown option` signature. An explicit profile
+`--whole-file` suppresses the flag.
 
 The flag is added **only to `buildSyncSpec()`**. Compare and Verify keep their
 `--out-format` contract: a fuzzy dry run reports links, copies and deltas as

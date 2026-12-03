@@ -220,6 +220,7 @@ QString SyncProfile::fingerprint() const {
   parts << QString::number(static_cast<int>(transfer.mode));
   parts << QString::number(static_cast<int>(transfer.deleteTiming));
   parts << QString::number(transfer.fuzzy ? 1 : 0);
+  parts << QString::number(transfer.fuzzyTree ? 1 : 0);
   parts << QString::number(transfer.copyLinks ? 1 : 0);
   parts << QString::number(transfer.wholeFile ? 1 : 0);
   parts << QString::number(transfer.relative ? 1 : 0);

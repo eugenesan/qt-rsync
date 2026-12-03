@@ -606,6 +606,7 @@ void CoreTest::profileFileKeepsEveryProperty() {
   profile.transfer.mode = SyncMode::Mirror;
   profile.transfer.deleteTiming = DeleteTiming::Delay;
   profile.transfer.fuzzy = true;
+  profile.transfer.fuzzyTree = true;
   profile.transfer.copyLinks = true;
   profile.transfer.wholeFile = true;
   profile.transfer.relative = true;
@@ -648,6 +649,8 @@ void CoreTest::profileFileKeepsEveryProperty() {
   ok &= same("transfer.mode", loaded.transfer.mode, profile.transfer.mode);
   ok &= same("transfer.deleteTiming", loaded.transfer.deleteTiming, profile.transfer.deleteTiming);
   ok &= same("transfer.fuzzy", loaded.transfer.fuzzy, profile.transfer.fuzzy);
+  ok &= same("transfer.fuzzyTree", loaded.transfer.fuzzyTree,
+             profile.transfer.fuzzyTree);
   ok &= same("transfer.copyLinks", loaded.transfer.copyLinks, profile.transfer.copyLinks);
   ok &= same("transfer.wholeFile", loaded.transfer.wholeFile, profile.transfer.wholeFile);
   ok &= same("transfer.relative", loaded.transfer.relative, profile.transfer.relative);
@@ -898,7 +901,10 @@ void CoreTest::mirrorAndFuzzyChangeDeleteTiming() {
   profile.transfer.fuzzy = true;
   QVERIFY(buildCompareSpec(profile).arguments.contains(
       QStringLiteral("--delete-after")));
-  QVERIFY(buildCompareSpec(profile).arguments.contains(QStringLiteral("--fuzzy")));
+  // Fuzzy options are sync-only: the comparison output contract is stable.
+  QVERIFY(!buildCompareSpec(profile).arguments.contains(
+      QStringLiteral("--fuzzy")));
+  QVERIFY(buildSyncSpec(profile).arguments.contains(QStringLiteral("--fuzzy")));
 }
 
 void CoreTest::nestedBackupAddsProtectionRules() {
@@ -1009,6 +1015,13 @@ void CoreTest::fuzzyTreeFlagIsSyncOnly() {
   QVERIFY(!plain.arguments.contains(QStringLiteral("--info=copy1")));
   QVERIFY(!plain.arguments.contains(QStringLiteral("--no-whole-file")));
 
+  // The plain --fuzzy option is also a profile choice, sync-only.
+  profile.transfer.fuzzy = true;
+  QVERIFY(buildSyncSpec(profile).arguments.contains(QStringLiteral("--fuzzy")));
+  QVERIFY(!buildCompareSpec(profile).arguments.contains(QStringLiteral("--fuzzy")));
+  profile.transfer.fuzzy = false;
+
+  profile.transfer.fuzzyTree = true;
   const auto sync = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
   QVERIFY(sync.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(sync.arguments.contains(QStringLiteral("--info=copy1")));
@@ -1016,6 +1029,8 @@ void CoreTest::fuzzyTreeFlagIsSyncOnly() {
   // work; qt-rsync does not force --no-whole-file (or --whole-file).
   QVERIFY(!sync.arguments.contains(QStringLiteral("--no-whole-file")));
   QVERIFY(!sync.arguments.contains(QStringLiteral("--whole-file")));
+  QVERIFY(!buildSyncSpec(profile, {}, QStringLiteral("rsync"), false)
+               .arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(buildSyncArgv(profile, {}, QStringLiteral("rsync"), true)
               .contains(QStringLiteral("--fuzzy-tree")));
 
@@ -1045,13 +1060,20 @@ void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
   const QString program = dir.path() + QStringLiteral("/fake-rsync");
   QFile file(program);
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
-  file.write("#!/bin/sh\nprintf '%s\\n' '--fuzzy-tree  find a basis'\n");
+  file.write("#!/bin/sh\n"
+             "if [ \"$1\" = '--version' ]; then\n"
+             "  printf '%s\\n' 'rsync  version 3.5.2  protocol version 33'\n"
+             "elif [ \"$1\" = '--help' ]; then\n"
+             "  printf '%s\\n' '--fuzzy-tree  find a basis'\n"
+             "fi\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
   QVERIFY(supportsFuzzyTree(program));
   // Cached: the second call must give the same answer without another probe.
   QVERIFY(supportsFuzzyTree(program));
+  QCOMPARE(versionLine(program),
+           QStringLiteral("rsync  version 3.5.2  protocol version 33"));
   QCOMPARE(resolvedProgram(program), program);
   QCOMPARE(resolvedProgram(QStringLiteral("qt-rsync-no-such-rsync")),
            QStringLiteral("qt-rsync-no-such-rsync"));

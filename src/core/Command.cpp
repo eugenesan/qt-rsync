@@ -41,7 +41,6 @@ QStringList commonArguments(const SyncProfile& profile, const QString& filterFil
   if (transfer.oneFileSystem) args << QStringLiteral("--one-file-system");
   if (transfer.sparse) args << QStringLiteral("--sparse");
   if (transfer.ignoreTimes) args << QStringLiteral("--ignore-times");
-  if (transfer.fuzzy) args << QStringLiteral("--fuzzy");
 
   if (transfer.mirrorEnabled()) {
     const DeleteTiming timing = transfer.fuzzy ? DeleteTiming::After
@@ -133,7 +132,8 @@ QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
   if (hasRemoteEndpoint(profile)) {
     args << QStringLiteral("-e") << remoteShellArgument();
   }
-  if (fuzzyTree) {
+  if (profile.transfer.fuzzy) args << QStringLiteral("--fuzzy");
+  if (fuzzyTree && profile.transfer.fuzzyTree) {
     args << QStringLiteral("--fuzzy-tree") << QStringLiteral("--info=copy1");
   }
   args << commonArguments(profile, filterFile);

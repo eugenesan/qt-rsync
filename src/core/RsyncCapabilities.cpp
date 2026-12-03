@@ -13,6 +13,11 @@ QHash<QString, bool>& cache() {
   return values;
 }
 
+QHash<QString, QString>& versionCache() {
+  static QHash<QString, QString> values;
+  return values;
+}
+
 }  // namespace
 
 QString resolvedProgram(const QString& program) {
@@ -56,7 +61,27 @@ bool supportsFuzzyTree(const QString& program) {
   return capable;
 }
 
-void clearCache() { cache().clear(); }
+QString versionLine(const QString& program) {
+  const QString key = cacheKey(program);
+  const auto found = versionCache().constFind(key);
+  if (found != versionCache().cend()) return found.value();
+
+  QString line;
+  QProcess process;
+  process.setProcessChannelMode(QProcess::MergedChannels);
+  process.start(program, QStringList{QStringLiteral("--version")});
+  if (process.waitForFinished(5000)) {
+    const QString text = QString::fromLocal8Bit(process.readAllStandardOutput());
+    line = text.section(QLatin1Char('\n'), 0, 0).trimmed();
+  }
+  versionCache().insert(key, line);
+  return line;
+}
+
+void clearCache() {
+  cache().clear();
+  versionCache().clear();
+}
 
 bool isFuzzyTreeUnknownOption(int exitCode, const QString& stderrText) {
   if (exitCode != 4 && exitCode != 12) return false;

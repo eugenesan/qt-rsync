@@ -195,7 +195,7 @@ class UiTest : public QObject {
   void newComparisonSelectsFirstItem();
   void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
-  void settingsDialogPersistsFuzzyTreePreference();
+  void profileEditorSelectsFuzzyOption();
   void startupJournalsRsyncProgramAndCapability();
   void syncJournalsTreeBasisMatches();
   void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
@@ -606,39 +606,36 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QVERIFY(settings.value(QStringLiteral("logging/timing")).toBool());
 }
 
-void UiTest::settingsDialogPersistsFuzzyTreePreference() {
-  QTemporaryDir dir;
-  EnvGuard configEnv("XDG_CONFIG_HOME");
-  EnvGuard stateEnv("XDG_STATE_HOME");
-  EnvGuard cacheEnv("XDG_CACHE_HOME");
-  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
-  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
-  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
-
-  ui::SettingsDialog dialog;
-  auto* combo = dialog.findChild<QComboBox*>(QStringLiteral("fuzzy-tree-combo"));
+void UiTest::profileEditorSelectsFuzzyOption() {
+  core::SyncProfile profile;
+  ui::ProfileEditorDialog dialog(profile);
+  auto* combo = dialog.findChild<QComboBox*>(QStringLiteral("fuzzy-combo"));
   QVERIFY(combo != nullptr);
-  QCOMPARE(combo->count(), 3);
-  QCOMPARE(combo->currentData().toString(), QStringLiteral("disabled"));
+  QCOMPARE(combo->count(), 4);
+  QCOMPARE(combo->currentData().toInt(), 0);
   QVERIFY(combo->toolTip().contains(QStringLiteral("--fuzzy-tree")));
-  QVERIFY(combo->toolTip().contains(QStringLiteral("push")));
-  combo->setCurrentIndex(combo->findData(QStringLiteral("auto")));
-  for (QDialogButtonBox* buttons : dialog.findChildren<QDialogButtonBox*>()) {
-    for (QAbstractButton* button : buttons->buttons()) {
-      if (button->text().contains(QStringLiteral("OK"))) {
-        const_cast<QAbstractButton*>(button)->click();
-      }
-    }
-  }
-  {
-    core::storage::Settings settings;
-    QCOMPARE(settings.value(QStringLiteral("advanced/fuzzy_tree")).toString(),
-             QStringLiteral("auto"));
-  }
-  ui::SettingsDialog reopened;
-  auto* again = reopened.findChild<QComboBox*>(QStringLiteral("fuzzy-tree-combo"));
-  QVERIFY(again != nullptr);
-  QCOMPARE(again->currentData().toString(), QStringLiteral("auto"));
+
+  combo->setCurrentIndex(combo->findData(1));
+  QVERIFY(dialog.profile().transfer.fuzzy);
+  QVERIFY(!dialog.profile().transfer.fuzzyTree);
+
+  core::SyncProfile tree;
+  ui::ProfileEditorDialog treeDialog(tree);
+  auto* treeCombo =
+      treeDialog.findChild<QComboBox*>(QStringLiteral("fuzzy-combo"));
+  QVERIFY(treeCombo != nullptr);
+  treeCombo->setCurrentIndex(treeCombo->findData(2));
+  QVERIFY(!treeDialog.profile().transfer.fuzzy);
+  QVERIFY(treeDialog.profile().transfer.fuzzyTree);
+
+  core::SyncProfile both;
+  ui::ProfileEditorDialog bothDialog(both);
+  auto* bothCombo =
+      bothDialog.findChild<QComboBox*>(QStringLiteral("fuzzy-combo"));
+  QVERIFY(bothCombo != nullptr);
+  bothCombo->setCurrentIndex(bothCombo->findData(3));
+  QVERIFY(bothDialog.profile().transfer.fuzzy);
+  QVERIFY(bothDialog.profile().transfer.fuzzyTree);
 }
 
 void UiTest::startupJournalsRsyncProgramAndCapability() {
@@ -655,7 +652,11 @@ void UiTest::startupJournalsRsyncProgramAndCapability() {
   const QString capable = dir.path() + QStringLiteral("/capable-rsync");
   QFile script(capable);
   QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
-  script.write("#!/bin/sh\n[ \"$1\" = '--help' ] && echo '--fuzzy-tree'\nexit 0\n");
+  script.write("#!/bin/sh\n"
+               "if [ \"$1\" = '--help' ]; then echo '--fuzzy-tree'; fi\n"
+               "if [ \"$1\" = '--version' ]; then echo "
+               "'rsync  version 3.5.2  protocol version 33'; fi\n"
+               "exit 0\n");
   script.close();
   script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                         QFileDevice::ExeOwner);
@@ -676,6 +677,8 @@ void UiTest::startupJournalsRsyncProgramAndCapability() {
   QVERIFY2(journal.contains(QStringLiteral("Rsync program: ") + capable),
            qPrintable(journal));
   QVERIFY(journal.contains(QStringLiteral("rsync --fuzzy-tree: supported")));
+  QVERIFY(journal.contains(
+      QStringLiteral("rsync version: rsync  version 3.5.2  protocol version 33")));
 
   const QString plain = dir.path() + QStringLiteral("/plain-rsync");
   QFile other(plain);
@@ -702,11 +705,14 @@ void UiTest::syncJournalsTreeBasisMatches() {
   qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
   qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
   qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
-  {
-    core::storage::Settings settings;
-    settings.setValue(QStringLiteral("advanced/fuzzy_tree"), QStringLiteral("auto"));
-    settings.sync();
-  }
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("fuzzy-journal-ui");
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
+  profile.transfer.fuzzyTree = true;
+  const QString profilePath = core::paths::profilesDirectory() +
+                              QStringLiteral("/fuzzy-journal-ui.json");
+  core::storage::saveProfile(profilePath, profile);
   QTemporaryDir bin;
   QFile file(bin.path() + QStringLiteral("/rsync"));
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
@@ -733,6 +739,8 @@ void UiTest::syncJournalsTreeBasisMatches() {
   core::capabilities::clearCache();
 
   ui::MainWindow window;
+  QMetaObject::invokeMethod(&window, "loadProfileFile",
+                            Q_ARG(QString, profilePath));
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
   window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   QAbstractButton* compare = nullptr;
@@ -780,11 +788,15 @@ void UiTest::syncRetriesWithoutFuzzyTreeWhenRemoteRejects() {
   qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
   qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
   qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
-  {
-    core::storage::Settings settings;
-    settings.setValue(QStringLiteral("advanced/fuzzy_tree"), QStringLiteral("enabled"));
-    settings.sync();
-  }
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("fuzzy-fallback-ui");
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(
+      QStringLiteral("server:/tmp/qt-rsync-fuzzy-dst"));
+  profile.transfer.fuzzyTree = true;
+  const QString profilePath = core::paths::profilesDirectory() +
+                              QStringLiteral("/fuzzy-fallback-ui.json");
+  core::storage::saveProfile(profilePath, profile);
   QTemporaryDir bin;
   const QString counter = bin.path() + QStringLiteral("/sync-count");
   QFile script(bin.path() + QStringLiteral("/rsync"));
@@ -811,6 +823,8 @@ void UiTest::syncRetriesWithoutFuzzyTreeWhenRemoteRejects() {
   core::capabilities::clearCache();
 
   ui::MainWindow window;
+  QMetaObject::invokeMethod(&window, "loadProfileFile",
+                            Q_ARG(QString, profilePath));
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
   window.findChild<QLineEdit*>("destination-edit")
       ->setText(QStringLiteral("server:/tmp/qt-rsync-fuzzy-dst"));

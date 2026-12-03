@@ -7,12 +7,13 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 
 ## Unreleased
 
-- Added optional support for the patched rsync `--fuzzy-tree` option behind a
-  new Advanced setting, Tree-basis detection (Disabled / Auto / Enabled).
-  Disabled is the default. Auto uses the option for local transfers and pulls
-  when the local rsync advertises it; Enabled also uses it for pushes and
-  retries once without it if the remote reports `--fuzzy-tree: unknown option`.
-  Compare and Verify are deliberately unchanged.
+- Fuzzy bases are now per-profile choices in Edit Profile → Transfer options:
+  Off (default), `--fuzzy`, `--fuzzy-tree` or Both. The former global Advanced
+  setting is gone; profiles store `fuzzy` and `fuzzy_tree` booleans. Both flags
+  are sync-only and a remote push to an unpatched receiver is retried once
+  without `--fuzzy-tree`. Compare and Verify are deliberately unchanged.
+- Startup journaling now includes the first line of `rsync --version`
+  (`rsync version: …`) alongside the resolved program path and capability.
 - The sync command now adds `--info=copy1` with the flag. Advisory
   `found tree basis: OLD => NEW (link|copy|delta)` lines are counted and
   journaled as one aggregate with a few example paths; every line still goes

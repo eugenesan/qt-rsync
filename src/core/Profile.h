@@ -33,6 +33,7 @@ struct TransferOptions {
   SyncMode mode = SyncMode::Update;
   DeleteTiming deleteTiming = DeleteTiming::During;
   bool fuzzy = false;
+  bool fuzzyTree = false;
   bool copyLinks = false;
   bool wholeFile = false;
   bool relative = false;

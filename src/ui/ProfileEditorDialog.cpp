@@ -136,11 +136,32 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            [this](bool on) { profile_.transfer.inplace = on; },
            QStringLiteral("--inplace\nWrite updated files directly instead "
                           "of replacing them."));
-  addCheck(behaviours, QStringLiteral("Use fuzzy transfers"),
-           profile.transfer.fuzzy,
-           [this](bool on) { profile_.transfer.fuzzy = on; },
-           QStringLiteral("--fuzzy\nUse a similar local file as the transfer "
-                          "basis."));
+  auto* fuzzyRow = new QHBoxLayout();
+  fuzzyRow->addWidget(new QLabel(QStringLiteral("Fuzzy basis:"), options));
+  auto* fuzzy = new QComboBox(options);
+  fuzzy->setObjectName(QStringLiteral("fuzzy-combo"));
+  fuzzy->addItem(QStringLiteral("Off"), 0);
+  fuzzy->addItem(QStringLiteral("--fuzzy (same directory)"), 1);
+  fuzzy->addItem(QStringLiteral("--fuzzy-tree (whole destination)"), 2);
+  fuzzy->addItem(QStringLiteral("Both (tree first, fuzzy fallback)"), 3);
+  const int fuzzyCurrent = profile.transfer.fuzzyTree
+                               ? (profile.transfer.fuzzy ? 3 : 2)
+                               : (profile.transfer.fuzzy ? 1 : 0);
+  fuzzy->setCurrentIndex(fuzzy->findData(fuzzyCurrent));
+  fuzzy->setToolTip(QStringLiteral(
+      "--fuzzy looks only in the file's own directory. --fuzzy-tree searches "
+      "the whole destination tree and needs a patched rsync; the startup "
+      "journal reports whether the selected binary supports it. With Both, "
+      "--fuzzy only serves files left without a tree basis."));
+  connect(fuzzy, qOverload<int>(&QComboBox::currentIndexChanged), this,
+          [this, fuzzy](int) {
+            const int choice = fuzzy->currentData().toInt();
+            profile_.transfer.fuzzy = (choice == 1 || choice == 3);
+            profile_.transfer.fuzzyTree = (choice == 2 || choice == 3);
+          });
+  fuzzyRow->addWidget(fuzzy);
+  fuzzyRow->addStretch(1);
+  behaviours->addLayout(fuzzyRow);
   addCheck(behaviours, QStringLiteral("Use whole-file transfers"),
            profile.transfer.wholeFile,
            [this](bool on) { profile_.transfer.wholeFile = on; },
