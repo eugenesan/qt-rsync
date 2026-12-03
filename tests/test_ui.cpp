@@ -196,6 +196,8 @@ class UiTest : public QObject {
   void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
   void profileEditorSelectsFuzzyOption();
+  void syncDialogOffersDryRunAndLogReview();
+  void syncDryRunPrecedesTheWriteRun();
   void startupJournalsRsyncProgramAndCapability();
   void syncJournalsTreeBasisMatches();
   void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
@@ -636,6 +638,111 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   bothCombo->setCurrentIndex(bothCombo->findData(3));
   QVERIFY(bothDialog.profile().transfer.fuzzy);
   QVERIFY(bothDialog.profile().transfer.fuzzyTree);
+}
+
+void UiTest::syncDialogOffersDryRunAndLogReview() {
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(QStringLiteral("/src/"));
+  profile.destination = core::parseEndpoint(QStringLiteral("/dst/"));
+  QVector<core::Change> changes(1);
+  changes[0].path = QStringLiteral("a.txt");
+  changes[0].action = core::Action::Create;
+  changes[0].kind = core::Kind::File;
+  const core::ExecutionPlan plan =
+      core::buildExecutionPlan(profile, changes, core::Decisions());
+  const auto findBox = [](QWidget& dialog, const QString& text) {
+    for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+      if (box->text().contains(text)) return box;
+    }
+    return static_cast<QCheckBox*>(nullptr);
+  };
+
+  ui::SyncDialog dialog(profile, plan, QStringLiteral("/tmp/rules"));
+  auto* dry = findBox(dialog, QStringLiteral("Dry run before"));
+  QVERIFY(dry != nullptr);
+  QVERIFY(dry->isEnabled());
+  QVERIFY(dry->toolTip().contains(QStringLiteral("--fuzzy-tree")));
+  auto* review = findBox(dialog, QStringLiteral("Review the sync log"));
+  QVERIFY(review != nullptr);
+  QVERIFY(!review->isEnabled());
+  QVERIFY(!review->isChecked());
+  QVERIFY(review->toolTip().contains(QStringLiteral("Log raw rsync output")));
+
+  ui::SyncDialog logged(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
+                        false, false, QStringLiteral("rsync"), false, true);
+  auto* loggedReview = findBox(logged, QStringLiteral("Review the sync log"));
+  QVERIFY(loggedReview != nullptr);
+  QVERIFY(loggedReview->isEnabled());
+  QVERIFY(loggedReview->isChecked());
+}
+
+void UiTest::syncDryRunPrecedesTheWriteRun() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  QTemporaryDir bin;
+  const QString counter = bin.path() + QStringLiteral("/writes");
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write("#!/bin/sh\n"
+               "case \"$*\" in\n"
+               "  *--list-only*) exit 0 ;;\n"
+               "  *--dry-run*) printf '%s\\n' "
+               "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+               "esac\n"
+               "echo write >> '" + counter.toUtf8() + "'\n"
+               "printf '%s\\n' 'sent 1 bytes  received 1 bytes'\n"
+               "exit 0\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
+  QTimer::singleShot(200, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          !dialog->windowTitle().contains("synchronization")) {
+        continue;
+      }
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains("Dry run before")) box->setChecked(true);
+        if (box->text().contains("Compare again")) box->setChecked(false);
+      }
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains("Synchronize")) button->click();
+      }
+      return;
+    }
+  });
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Synchronization complete"), 8000);
+  QFile writes(counter);
+  QVERIFY(writes.open(QIODevice::ReadOnly));
+  QCOMPARE(writes.readAll().count("write"), 1);
+  const QString journal = journalText(window);
+  QVERIFY(journal.contains("Synchronization dry run complete"));
+  QVERIFY(journal.contains("--dry-run"));
+  qputenv("PATH", oldPath);
 }
 
 void UiTest::startupJournalsRsyncProgramAndCapability() {
@@ -4425,7 +4532,11 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QCOMPARE(log->popupMode(), QToolButton::InstantPopup);
   QCOMPARE(log->menu()->actions().first()->text(),
            QStringLiteral("Open the log file"));
-  QCOMPARE(log->menu()->actions().at(1)->text(), QStringLiteral("Clear Log"));
+  QCOMPARE(log->menu()->actions().at(1)->text(),
+           QStringLiteral("Open the rsync log"));
+  QCOMPARE(log->menu()->actions().at(2)->text(), QStringLiteral("Clear Log"));
+  QMetaObject::invokeMethod(log->menu(), "aboutToShow");
+  QVERIFY(!log->menu()->actions().at(1)->isEnabled());
 
   const auto menuTexts = [profiles]() {
     QMetaObject::invokeMethod(profiles->menu(), "aboutToShow");

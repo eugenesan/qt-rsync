@@ -443,6 +443,11 @@ class MainWindow::Private {
   QString rsyncProgram = QStringLiteral("rsync");
   bool fuzzyTreeRequested = false;
   bool fuzzyTreeRetried = false;
+  // Optional preview run started from the review dialog. On success the real
+  // synchronization follows with the stored spec.
+  bool syncDryRun = false;
+  core::ProcessSpec pendingSyncSpec;
+  bool reviewSyncLog = false;
   bool fuzzyTreeUnavailable = false;
   // Advisory basis matches from the current synchronization, journaled as
   // one aggregate line when the run ends.
@@ -807,6 +812,16 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     connect(open, &QAction::triggered, button,
             [openLocation, logging]() { openLocation(logging); });
     if (logging) {
+      QAction* openRsync = menu->addAction(QStringLiteral("Open the rsync log"));
+      openRsync->setToolTip(QStringLiteral(
+          "Open <profile>-rsync.log with the default text viewer. Requires "
+          "Settings > Advanced > Log raw rsync output; --no-log-file disables "
+          "it for the launch."));
+      connect(openRsync, &QAction::triggered, button, [this]() {
+        openRsyncLog();
+      });
+      connect(menu, &QMenu::aboutToShow, button,
+              [this, openRsync]() { openRsync->setEnabled(d_->rawRsyncLogging); });
       QAction* clear = menu->addAction(QStringLiteral("Clear Log"));
       connect(clear, &QAction::triggered, button, clearLog);
     }
@@ -1489,7 +1504,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
         }
         continue;
       }
-      if (d_->syncing) {
+      if (d_->syncing || d_->syncDryRun) {
         if (const auto basis = core::parseTreeBasisLine(clean)) {
           recordTreeBasis(*basis);
           continue;
@@ -2972,7 +2987,7 @@ void MainWindow::synchronize() {
 
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
                     d_->verified, d_->verifiedByDryRun, d_->rsyncProgram,
-                    useFuzzyTree);
+                    useFuzzyTree, d_->rawRsyncLogging);
   // Verify lives here. With verification enabled in Settings it is
   // required: Synchronize Now waits for a successful Verify.
   {
@@ -2997,6 +3012,41 @@ void MainWindow::synchronize() {
   d_->syncDialog = nullptr;
   if (result != QDialog::Accepted) return;
   d_->compareAfterSync = dialog.compareAfterSync();
+  d_->reviewSyncLog = dialog.reviewLogRequested();
+  if (dialog.dryRunRequested()) {
+    core::ProcessSpec dry = spec;
+    dry.arguments.prepend(QStringLiteral("--dry-run"));
+    d_->pendingSyncSpec = spec;
+    d_->syncDryRun = true;
+    d_->syncing = false;
+    d_->verifying = false;
+    d_->cancelled = false;
+    d_->syncProgressClock.restart();
+    d_->operationStdout.clear();
+    d_->operationStderr.clear();
+    d_->operationLineBuffer.clear();
+    d_->treeBasisLinks = 0;
+    d_->treeBasisCopies = 0;
+    d_->treeBasisDeltas = 0;
+    d_->treeBasisVerify = 0;
+    d_->treeBasisVerifyPaths.clear();
+    d_->treeBasisSamples.clear();
+    setProcessEnvironment(dry, d_->operationProcess);
+    clearCommandPreview();
+    beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization dry run"),
+                  dry);
+    setOperationControls(true);
+    d_->progress->show();
+    d_->progress->setValue(0);
+    setProgressStatus(QStringLiteral("Synchronization dry run..."));
+    startRsyncProcess(d_->operationProcess, dry);
+    return;
+  }
+  startSynchronization(spec);
+}
+
+void MainWindow::startSynchronization(const core::ProcessSpec& spec) {
+  d_->syncDryRun = false;
   setProcessEnvironment(spec, d_->operationProcess);
   clearCommandPreview();
   d_->syncing = true;
@@ -3020,6 +3070,19 @@ void MainWindow::synchronize() {
   startRsyncProcess(d_->operationProcess, spec);
 }
 
+void MainWindow::openRsyncLog() {
+  if (!d_->rawRsyncLogging) {
+    setStatus(QStringLiteral("Raw rsync logging is disabled in Settings."));
+    return;
+  }
+  const QString path = core::paths::rsyncLogPath(d_->logProfile);
+  if (!QFile::exists(path)) {
+    setStatus(QStringLiteral("The rsync log has no records yet."));
+    return;
+  }
+  QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
 void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) {
   setOperationControls(false);
   d_->pauseButton->setChecked(false);
@@ -3029,12 +3092,15 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
       notifyVerification(SyncDialog::Outcome::Cancelled,
                          QStringLiteral("Verification stopped."), true);
     }
+    const bool wasDryRun = d_->syncDryRun;
     d_->syncing = false;
     d_->verifying = false;
+    d_->syncDryRun = false;
     d_->progress->hide();
     d_->spools[d_->operationProcess].detach();
     endRsyncRun(d_->operationProcess);
-    setStatus(QStringLiteral("Operation cancelled"));
+    setStatus(wasDryRun ? QStringLiteral("Synchronization dry run cancelled")
+                        : QStringLiteral("Operation cancelled"));
     return;
   }
   d_->progress->hide();
@@ -3048,7 +3114,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->operationLineBuffer.clear();
     if (!last.isEmpty()) {
       bool handled = false;
-      if (d_->syncing) {
+      if (d_->syncing || d_->syncDryRun) {
         if (const auto basis = core::parseTreeBasisLine(last)) {
           recordTreeBasis(*basis);
           handled = true;
@@ -3109,6 +3175,20 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     startRsyncProcess(d_->operationProcess, retry);
     return;
   }
+  if (d_->syncDryRun) {
+    if (!ok) {
+      appendJournalLine(QStringLiteral("Synchronization dry run failed: ") +
+                        failure());
+      setStatus(QStringLiteral("Synchronization dry run failed: %1")
+                    .arg(failure()));
+      return;
+    }
+    appendJournalLine(QStringLiteral(
+        "Synchronization dry run complete; starting the write run."));
+    setStatus(QStringLiteral("Dry run complete; synchronizing..."));
+    startSynchronization(d_->pendingSyncSpec);
+    return;
+  }
   if (d_->syncing) {
     d_->syncing = false;
     // Writing changes the destination, so this comparison is stale whether
@@ -3139,6 +3219,9 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
                   : QStringLiteral(
                         "Synchronization complete: click Compare to refresh results."));
     playCompletionSound(QStringLiteral("success"));
+    // Reviewing the raw log comes before the post-sync comparison when both
+    // were chosen in the review dialog.
+    if (d_->reviewSyncLog) openRsyncLog();
     if (d_->compareAfterSync) startCompare();
     return;
   }
@@ -4320,6 +4403,10 @@ void MainWindow::journalTreeBasisSummary() {
 }
 
 void MainWindow::reportRsyncProgram() {
+  appendJournalLine(
+      QStringLiteral("qt-rsync %1: %2")
+          .arg(QCoreApplication::applicationVersion(),
+               QCoreApplication::applicationFilePath()));
   const QString path = core::capabilities::resolvedProgram(d_->rsyncProgram);
   appendJournalLine(QStringLiteral("Rsync program: %1").arg(path));
   const QString version = core::capabilities::versionLine(d_->rsyncProgram);

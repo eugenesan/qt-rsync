@@ -45,8 +45,8 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete: **76 core, 138 UI
-(214 test functions, excluding `initTestCase`), plus the `install` CTest
+QtTest is the only test suite; the port is complete: **76 core, 140 UI
+(216 test functions, excluding `initTestCase`), plus the `install` CTest
 target**. CTest has exactly these three targets; the large-tree benchmark is
 opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
 sandbox XDG config/state/cache into a `QTemporaryDir` and use a fake rsync on
@@ -249,8 +249,10 @@ the path-keyed decision store. Advisory `found tree basis: OLD => NEW
 (link|copy|delta)` lines are parsed separately, counted and journaled as one
 aggregate after synchronization; itemized changes remain authoritative. The
 `--stats` line `Number of 4 KiB logical blocks touched:` joins the journal
-summary set. No pre-sync data-savings estimate is offered: the information is
-not available without changing the comparison contract.
+summary set. No pre-sync data-savings estimate is offered by the comparison:
+it would change the contract. The review dialog can instead run an optional
+dry run of the sync command and journal its advisory basis lines; it remains
+advisory and never enters the plan.
 
 qt-rsync passes neither `--whole-file` nor `--no-whole-file`. The patched
 rsync probes reflink support in the destination and uses delta updates on

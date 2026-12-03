@@ -141,6 +141,14 @@ confirm, a write-capable `rsync` runs with the plan. **Compare again after
 synchronization** is on by default; if you leave it off the comparison stays
 stale until you press Compare, so the journal still shows what the sync did.
 
+The dialog can also **Dry run before synchronization**: it runs the sync
+command with `--dry-run` first, journals its advisory tree-basis lines and then
+starts the write. This is mainly useful with a profile that selects
+`--fuzzy-tree`; it does not change the plan. **Review the sync log afterwards**
+opens `<profile>-rsync.log` after the transfer and before the post-sync
+comparison; it is greyed out unless *Log raw rsync output* is enabled. The Log
+button menu has the same "Open the rsync log" entry.
+
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 
 ### Overview

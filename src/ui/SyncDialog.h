@@ -32,7 +32,7 @@ class SyncDialog : public QDialog {
       const QString& filterFilePath, QWidget* parent = nullptr,
       bool verified = false, bool secondDryRun = false,
       const QString& rsyncProgram = QStringLiteral("rsync"),
-      bool fuzzyTree = false);
+      bool fuzzyTree = false, bool rsyncLogEnabled = false);
 
   // required: Synchronize Now waits for a successful Verify (the dialog then
   // shows and defaults to Verify). verifyCommand: the rsync command Verify
@@ -42,6 +42,8 @@ class SyncDialog : public QDialog {
   void verificationFinished(Outcome outcome, const QString& message, bool secondDryRun);
 
   [[nodiscard]] bool compareAfterSync() const;
+  [[nodiscard]] bool dryRunRequested() const;
+  [[nodiscard]] bool reviewLogRequested() const;
   [[nodiscard]] bool verifying() const { return verifying_; }
 
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -60,6 +62,8 @@ class SyncDialog : public QDialog {
   void refreshEndpointLabels();
 
   QCheckBox* compareAfter_ = nullptr;
+  QCheckBox* dryRun_ = nullptr;
+  QCheckBox* reviewLog_ = nullptr;
   QLabel* heading_ = nullptr;
   QLabel* details_ = nullptr;
   QLabel* commandLabel_ = nullptr;

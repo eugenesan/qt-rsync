@@ -41,7 +41,12 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   advertises `--fuzzy-tree` (`Rsync program: …`, `rsync --fuzzy-tree:
   supported|not supported`). The same lines are written when Settings
   changes the program or preference.
-- Test counts: 76 core and 138 UI cases (214).
+- The review dialog offers an optional dry run before the write (useful
+  mainly with `--fuzzy-tree`) and an optional raw-log review that runs before
+  the post-sync comparison. The latter is disabled when raw rsync logging is
+  off. The Log button menu also has an "Open the rsync log" entry, grayed out
+  under the same condition.
+- Test counts: 76 core and 140 UI cases (216).
 
 ## 0.3.2 — 2026-11-29
 

@@ -141,7 +141,9 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   `reportListingProgress`/`takeListingText` for streamed listing text;
   `setProgressStatus` owns the status bar; `sessionLogTimestamp` formats log
   times; `reportRsyncProgram` journals the resolved rsync path and its
-  `--fuzzy-tree` capability at startup and after Settings changes.
+  `--fuzzy-tree` capability at startup and after Settings changes;
+  `startSynchronization` runs the write after the optional dialog dry run, and
+  `openRsyncLog` opens the raw log (also from the Log button menu).
   `startInventory`/`completeUnchangedItems` handle unchanged items;
   `refreshStaleness` and `updateStateIcons` keep the verified/stale state and
   toolbar marks (Preserve/Inventory green check + blue badge) in sync.
@@ -227,7 +229,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  76 core and 138 UI cases (214) plus the `install` CTest target.
+  76 core and 140 UI cases (216) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.

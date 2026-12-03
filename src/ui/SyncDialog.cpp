@@ -49,7 +49,8 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        const core::ExecutionPlan& plan,
                        const QString& filterFilePath, QWidget* parent,
                        bool verified, bool secondDryRun,
-                       const QString& rsyncProgram, bool fuzzyTree)
+                       const QString& rsyncProgram, bool fuzzyTree,
+                       bool rsyncLogEnabled)
     : QDialog(parent), verified_(verified) {
   setWindowTitle(QStringLiteral("Review synchronization"));
   // Wide rather than tall: room for long command and rule lines and for the
@@ -206,6 +207,22 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
 
   // Bottom: the verification state and the buttons.
   auto* bottom = new QHBoxLayout();
+  dryRun_ = new QCheckBox(QStringLiteral("Dry run before synchronization"), this);
+  dryRun_->setToolTip(QStringLiteral(
+      "Run the synchronization command with --dry-run first. Its advisory "
+      "tree-basis lines reach the journal and the raw rsync log; they are "
+      "not part of the plan and do not write anything. This is mainly useful "
+      "with --fuzzy-tree, where it can show which files would be reused."));
+  bottom->addWidget(dryRun_);
+  reviewLog_ = new QCheckBox(QStringLiteral("Review the sync log afterwards"), this);
+  reviewLog_->setToolTip(QStringLiteral(
+      "Open <profile>-rsync.log in the default text viewer after the "
+      "synchronization, before the post-sync comparison. Requires Settings "
+      "> Advanced > Log raw rsync output; --no-log-file disables it for the "
+      "whole launch."));
+  reviewLog_->setChecked(rsyncLogEnabled);
+  reviewLog_->setEnabled(rsyncLogEnabled);
+  bottom->addWidget(reviewLog_);
   compareAfter_ = new QCheckBox(QStringLiteral("Compare again after synchronization"), this);
   compareAfter_->setChecked(true);
   compareAfter_->setToolTip(QStringLiteral(
@@ -311,6 +328,7 @@ void SyncDialog::updateButtons() {
   verify_->setEnabled(!verifying_);
   synchronize_->setEnabled(!verifying_ && (!required_ || verified_));
   compareAfter_->setEnabled(!verifying_);
+  dryRun_->setEnabled(!verifying_);
   close_->setText(verifying_ ? QStringLiteral("Stop") : QStringLiteral("Cancel"));
   close_->setToolTip(verifying_ ? QStringLiteral("Stop the verification.")
                                 : QStringLiteral("Close without synchronizing."));
@@ -390,6 +408,15 @@ void SyncDialog::reject() {
 
 bool SyncDialog::compareAfterSync() const {
   return compareAfter_ != nullptr && compareAfter_->isChecked();
+}
+
+bool SyncDialog::dryRunRequested() const {
+  return dryRun_ != nullptr && dryRun_->isEnabled() && dryRun_->isChecked();
+}
+
+bool SyncDialog::reviewLogRequested() const {
+  return reviewLog_ != nullptr && reviewLog_->isEnabled() &&
+         reviewLog_->isChecked();
 }
 
 }  // namespace qt_rsync::ui
