@@ -540,12 +540,12 @@ void CoreTest::liveCountAgreesWithParserOnBytes() {
   // The compare counter checks raw bytes before decoding; it must accept
   // exactly the lines the parser turns into changes.
   const QStringList lines{
-      QStringLiteral(">f+++++++++|qpy-rsync|5|qpy-rsync|t|qpy-rsync|a.txt"),
-      QStringLiteral("  *deleting  |qpy-rsync|0|qpy-rsync||qpy-rsync|old/  "),
-      QStringLiteral(".d..t......|qpy-rsync|0|qpy-rsync||qpy-rsync|./"),
-      QStringLiteral(">f+++++++++|qpy-rsync|5|qpy-rsync|a.txt"),
-      QStringLiteral(">f++|qpy-rsync|5|qpy-rsync|t|qpy-rsync|a.txt"),
-      QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a|qpy-rsync|b"),
+      QStringLiteral(">f+++++++++|qt-rsync|5|qt-rsync|t|qt-rsync|a.txt"),
+      QStringLiteral("  *deleting  |qt-rsync|0|qt-rsync||qt-rsync|old/  "),
+      QStringLiteral(".d..t......|qt-rsync|0|qt-rsync||qt-rsync|./"),
+      QStringLiteral(">f+++++++++|qt-rsync|5|qt-rsync|a.txt"),
+      QStringLiteral(">f++|qt-rsync|5|qt-rsync|t|qt-rsync|a.txt"),
+      QStringLiteral(">f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a|qt-rsync|b"),
       QStringLiteral("sent 1 bytes  received 2 bytes"),
       QStringLiteral(""),
   };
@@ -847,11 +847,11 @@ void CoreTest::shellCommandQuotesFilterArguments() {
   spec.program = QStringLiteral("rsync");
   spec.arguments << QStringLiteral("--filter=merge /tmp/qt-rsync-plan.rules")
                  << QStringLiteral("--filter") << QStringLiteral("- *.tmp")
-                 << QStringLiteral("--out-format=%i|qpy-rsync|%n");
+                 << QStringLiteral("--out-format=%i|qt-rsync|%n");
   QCOMPARE(spec.shellCommand(),
            QStringLiteral(
                "rsync '--filter=merge /tmp/qt-rsync-plan.rules' --filter "
-               "'- *.tmp' '--out-format=%i|qpy-rsync|%n'"));
+               "'- *.tmp' '--out-format=%i|qt-rsync|%n'"));
   // A path with a single quote is escaped without changing the argv form.
   ProcessSpec quoted;
   quoted.program = QStringLiteral("rsync");
@@ -1097,9 +1097,9 @@ void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
 
 void CoreTest::parseItemizedRecords() {
   const QString output = QStringLiteral(
-      ">f+++++++++|qpy-rsync|123|qpy-rsync|2026-11-23|qpy-rsync|docs/a.txt\n"
-      "*deleting|qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt\n"
-      ".d..t......|qpy-rsync|0|qpy-rsync||qpy-rsync|docs/\n"
+      ">f+++++++++|qt-rsync|123|qt-rsync|2026-11-23|qt-rsync|docs/a.txt\n"
+      "*deleting|qt-rsync|0|qt-rsync||qt-rsync|old.txt\n"
+      ".d..t......|qt-rsync|0|qt-rsync||qt-rsync|docs/\n"
       "random progress output\n");
   const ParseResult result = parseOutput(output);
   QCOMPARE(result.changes.size(), 3);
@@ -1153,7 +1153,7 @@ void CoreTest::treeBasisAdvisoryLinesParse() {
               .has_value());
   QVERIFY(!parseTreeBasisLine(QStringLiteral("found tree basis: a => b (unknown)")).has_value());
   QVERIFY(!parseTreeBasisLine(QStringLiteral("found tree basis: a => b")).has_value());
-  QVERIFY(!parseTreeBasisLine(QStringLiteral("*deleting  |qpy-rsync|0|x|a")).has_value());
+  QVERIFY(!parseTreeBasisLine(QStringLiteral("*deleting  |qt-rsync|0|x|a")).has_value());
 
   QVERIFY(isRsyncSummaryLine(
       QStringLiteral("Number of 4 KiB logical blocks touched: 1,536")));
@@ -1388,15 +1388,15 @@ void CoreTest::externalToolPlaceholders() {
 
 void CoreTest::liveRecordCheckMatchesParser() {
   const QString record = QStringLiteral(
-      ">f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-23|qpy-rsync|docs/file.txt");
+      ">f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|docs/file.txt");
   QVERIFY(looksLikeItemizedRecord(record));
   QVERIFY(parseRecord(record).has_value());
-  QVERIFY(!looksLikeItemizedRecord(QStringLiteral("a|qpy-rsync|b")));
+  QVERIFY(!looksLikeItemizedRecord(QStringLiteral("a|qt-rsync|b")));
   QVERIFY(!looksLikeItemizedRecord(QStringLiteral("checking to-chk=1/2")));
   QVERIFY(!looksLikeItemizedRecord(
-      QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync|t|qpy-rsync|.")));
+      QStringLiteral(">f+++++++++|qt-rsync|1|qt-rsync|t|qt-rsync|.")));
   const QString deletion = QStringLiteral(
-      "*deleting   |qpy-rsync|0|qpy-rsync|2026-11-23|qpy-rsync|docs/old/");
+      "*deleting   |qt-rsync|0|qt-rsync|2026-11-23|qt-rsync|docs/old/");
   QVERIFY(looksLikeItemizedRecord(deletion));
   QVERIFY(parseRecord(deletion).has_value());
 }
@@ -1628,16 +1628,16 @@ void CoreTest::malformedRecordsAreErrors() {
   // record. These used to be dropped without a word, so the file was
   // missing from the view and from the plan.
   const QVector<QPair<QString, QString>> cases{
-      {QStringLiteral(">f+++++++++|qpy-rsync|not-a-size|qpy-rsync|t|qpy-rsync|file"),
+      {QStringLiteral(">f+++++++++|qt-rsync|not-a-size|qt-rsync|t|qt-rsync|file"),
        QStringLiteral("Invalid size field: 'not-a-size'")},
-      {QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync|t|qpy-rsync|bad|qpy-rsync|name"),
+      {QStringLiteral(">f+++++++++|qt-rsync|1|qt-rsync|t|qt-rsync|bad|qt-rsync|name"),
        QStringLiteral("Field separator appears in filename; record is ambiguous")},
       {QStringLiteral("some noise*deleting  "
-                      "|qpy-rsync|0|qpy-rsync|1970/01/01 00:00:00|qpy-rsync|file.txt"),
+                      "|qt-rsync|0|qt-rsync|1970/01/01 00:00:00|qt-rsync|file.txt"),
        QStringLiteral("Invalid itemized code: 'some noise*deleting  '")},
-      {QStringLiteral(">f+++++++++|qpy-rsync|5|qpy-rsync|a.txt"),
+      {QStringLiteral(">f+++++++++|qt-rsync|5|qt-rsync|a.txt"),
        QStringLiteral("Expected four output fields, got 3")},
-      {QStringLiteral(">f++|qpy-rsync|5|qpy-rsync|t|qpy-rsync|a.txt"),
+      {QStringLiteral(">f++|qt-rsync|5|qt-rsync|t|qt-rsync|a.txt"),
        QStringLiteral("Invalid itemized code: '>f++'")},
   };
   for (const auto& [line, message] : cases) {
@@ -1658,18 +1658,18 @@ void CoreTest::malformedRecordsAreErrors() {
   // newlines and at the carriage returns of progress output.
   const ParseResult parsed = parseOutput(QStringLiteral(
       "sending incremental file list\n"
-      ">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt\r"
+      ">f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt\r"
       "  3,000 100%  1.00MB/s 0:00:00 (xfr#1, to-chk=1/3)\n"
-      ">f+++++++++|qpy-rsync|x|qpy-rsync||qpy-rsync|b.txt\n"
-      ">f+++++++++|qpy-rsync|2|qpy-rsync||qpy-rsync|c.txt\n"));
+      ">f+++++++++|qt-rsync|x|qt-rsync||qt-rsync|b.txt\n"
+      ">f+++++++++|qt-rsync|2|qt-rsync||qt-rsync|c.txt\n"));
   QCOMPARE(parsed.error, QStringLiteral("line 4: Invalid size field: 'x'"));
   QCOMPARE(parsed.errorLine,
-           QStringLiteral(">f+++++++++|qpy-rsync|x|qpy-rsync||qpy-rsync|b.txt"));
+           QStringLiteral(">f+++++++++|qt-rsync|x|qt-rsync||qt-rsync|b.txt"));
   QCOMPARE(parsed.changes.size(), 1);
   QCOMPARE(parsed.changes.first().path, QStringLiteral("a.txt"));
   // Clean output has no error.
   QVERIFY(parseOutput(QStringLiteral(
-                          ">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt\n"))
+                          ">f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt\n"))
               .error.isEmpty());
 }
 
@@ -1677,8 +1677,8 @@ void CoreTest::recordRulesFollowTheOutputContract() {
   // Deletion records carry placeholder size and time: they are not
   // destination metadata. The kind follows the trailing slash.
   const ParseResult deletions = parseOutput(
-      QStringLiteral("*deleting  |qpy-rsync|0|qpy-rsync|1969/12/31-17:00:00|qpy-rsync|old.txt\n"
-                     "*deleting  |qpy-rsync|0|qpy-rsync|1969/12/31-17:00:00|qpy-rsync|old-dir/\n"),
+      QStringLiteral("*deleting  |qt-rsync|0|qt-rsync|1969/12/31-17:00:00|qt-rsync|old.txt\n"
+                     "*deleting  |qt-rsync|0|qt-rsync|1969/12/31-17:00:00|qt-rsync|old-dir/\n"),
       false);
   QVERIFY(deletions.error.isEmpty());
   QCOMPARE(deletions.changes.size(), 2);
@@ -1691,7 +1691,7 @@ void CoreTest::recordRulesFollowTheOutputContract() {
   // time differs; attribute-only differences are metadata.
   const auto action = [](const QString& code) {
     const auto change = parseRecord(
-        code + QStringLiteral("|qpy-rsync|1|qpy-rsync|2026/11/14-21:22:50|qpy-rsync|file"));
+        code + QStringLiteral("|qt-rsync|1|qt-rsync|2026/11/14-21:22:50|qt-rsync|file"));
     return change.has_value() ? change->action : Action::NoChange;
   };
   QCOMPARE(action(QStringLiteral(">f..t......")), Action::UpdateContent);
@@ -1702,7 +1702,7 @@ void CoreTest::recordRulesFollowTheOutputContract() {
   // The compared folder itself is the root, not an item, and not an error.
   QString error;
   QVERIFY(!parseRecord(QStringLiteral(
-                           ".d..t......|qpy-rsync|4096|qpy-rsync|2026/11/12-00:24:14|qpy-rsync|."),
+                           ".d..t......|qt-rsync|4096|qt-rsync|2026/11/12-00:24:14|qt-rsync|."),
                        true, &error));
   QVERIFY(error.isEmpty());
 }
@@ -1915,7 +1915,7 @@ void CoreTest::incrementalProgressAndSummaryLines() {
       "total size is 37,058,714,014  speedup is 100,432.02")));
   QVERIFY(isRsyncSummaryLine(QStringLiteral("rsync: failed: permission denied")));
   QVERIFY(!isRsyncSummaryLine(QStringLiteral(
-      ">f+++++++++|qpy-rsync|8|qpy-rsync|2024/01/01|qpy-rsync|file.txt")));
+      ">f+++++++++|qt-rsync|8|qt-rsync|2024/01/01|qt-rsync|file.txt")));
   QVERIFY(!isRsyncSummaryLine(
       QStringLiteral("  8 100%    0.00kB/s    0:00:00 (xfr#1, to-chk=0/1)")));
 }
@@ -1935,7 +1935,7 @@ void CoreTest::progressGluedToARecordIsStripped() {
   // strict parse. qpy rejects it too.
   const QString glued = QStringLiteral(
       "23,633,524   0%   22.01GB/s    0:00:00 (xfr#1044, to-chk=0/141820)*deleting  "
-      "|qpy-rsync|0|qpy-rsync|1969/12/31-17:00:00|qpy-rsync|"
+      "|qt-rsync|0|qt-rsync|1969/12/31-17:00:00|qt-rsync|"
       "qt-rsync/.git/objects/info/commit-graph");
   QString error;
   const auto change = parseRecord(glued, true, &error);
@@ -1949,13 +1949,13 @@ void CoreTest::progressGluedToARecordIsStripped() {
   // The same with a transfer record and an incremental (ir-chk) counter.
   const auto update = parseRecord(QStringLiteral(
       "  1,024 100%  1.00MB/s 0:00:01 (xfr#3, ir-chk=10/20)>f.st......"
-      "|qpy-rsync|1024|qpy-rsync|2026/11/28-11:00:00|qpy-rsync|a.txt"));
+      "|qt-rsync|1024|qt-rsync|2026/11/28-11:00:00|qt-rsync|a.txt"));
   QVERIFY(update.has_value());
   QCOMPARE(update->action, Action::UpdateContent);
   // In a whole output: nothing is lost and there is no error.
   const ParseResult parsed = parseOutput(
-      QStringLiteral(">f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|new.txt\n") + glued +
-          QStringLiteral("\n*deleting  |qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt\n"),
+      QStringLiteral(">f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|new.txt\n") + glued +
+          QStringLiteral("\n*deleting  |qt-rsync|0|qt-rsync||qt-rsync|old.txt\n"),
       true);
   QVERIFY2(parsed.error.isEmpty(), qPrintable(parsed.error));
   QCOMPARE(parsed.changes.size(), 3);

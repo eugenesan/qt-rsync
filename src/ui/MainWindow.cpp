@@ -494,6 +494,7 @@ class MainWindow::Private {
     QByteArray partial;
     bool firstReadReported = false;
     bool firstRecordReported = false;
+    bool headerWritten = false;
   };
   QHash<QProcess*, RsyncRun> rsyncRuns;
   // Listing output accumulated while it streams, with a line count for
@@ -799,7 +800,10 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     connect(buttons, &QDialogButtonBox::rejected, &prompt, &QDialog::reject);
     layout->addWidget(buttons);
     if (prompt.exec() != QDialog::Accepted) return;
-    if (journalBox->isChecked()) truncateLog(d_->logFile, journalPath);
+    if (journalBox->isChecked()) {
+      truncateLog(d_->logFile, journalPath);
+      writeJournalHeader();
+    }
     if (rsyncBox->isChecked()) truncateLog(d_->rsyncLogFile, rsyncPath);
     d_->logSizeWarned = false;
     QStringList cleared;
@@ -808,7 +812,6 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     setStatus(QStringLiteral("Cleared: %1.")
                   .arg(cleared.join(QStringLiteral(", "))));
   };
-  const auto clearLog = [showClearLogsDialog]() { showClearLogsDialog(false); };
   const auto configureLocation = [this](bool logging) {
     if (logging) {
       SettingsDialog dialog(this);
@@ -830,8 +833,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   // A real QMenu owned by the button avoids nested menu.exec() loops: clicking
   // the other button closes this menu and opens the right one instead of
   // accidentally triggering an action of the open menu.
-  const auto configureOpenMenu = [this, openLocation, clearLog,
-                                  showClearLogsDialog,
+  const auto configureOpenMenu = [this, openLocation, showClearLogsDialog,
                                   configureLocation](QToolButton* button,
                                                      bool logging) {
     auto* menu = new QMenu(button);
@@ -854,15 +856,12 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
                 openRsync->setEnabled(d_->rsyncLogEnabledBySettings);
               });
       menu->addSeparator();
-      QAction* clearJournal = menu->addAction(QStringLiteral("Clear journal log"));
-      connect(clearJournal, &QAction::triggered, button, clearLog);
-      QAction* clearRsync = menu->addAction(QStringLiteral("Clear rsync log"));
-      clearRsync->setToolTip(QStringLiteral(
-          "Clear only <profile>-rsync.log and keep the journal, even after "
-          "raw logging has been disabled. The clearing dialog shows both "
-          "sizes before removing anything."));
-      connect(clearRsync, &QAction::triggered, button,
-              [showClearLogsDialog]() { showClearLogsDialog(true); });
+      QAction* clearLogs = menu->addAction(QStringLiteral("Clear logs..."));
+      clearLogs->setToolTip(QStringLiteral(
+          "Clear the journal, the raw rsync log, or both. The dialog shows "
+          "both sizes; clearing stays available after logging is disabled."));
+      connect(clearLogs, &QAction::triggered, button,
+              [showClearLogsDialog]() { showClearLogsDialog(false); });
       menu->addSeparator();
     }
     QAction* configure = menu->addAction(
@@ -3891,6 +3890,40 @@ void MainWindow::beginRsyncRun(QProcess* process, const QString& label,
   d_->rsyncRuns.insert(process, run);
 }
 
+namespace {
+
+QByteArray rsyncRunToken(const QString& label) {
+  if (label == QLatin1String("dry run")) return QByteArrayLiteral("dry-run");
+  if (label == QLatin1String("destination listing")) {
+    return QByteArrayLiteral("destination-metadata");
+  }
+  if (label == QLatin1String("source listing")) {
+    return QByteArrayLiteral("source-metadata");
+  }
+  if (label == QLatin1String("synchronization dry run")) {
+    return QByteArrayLiteral("synchronization-dry-run");
+  }
+  if (label == QLatin1String("synchronization (retry)")) {
+    return QByteArrayLiteral("synchronization-retry");
+  }
+  QByteArray token = label.toUtf8();
+  token.replace(' ', '-');
+  token.replace('(', '-');
+  token = token.split(')').join(QByteArray());
+  return token;
+}
+
+bool fileEndsWithBlankLine(QFile* file) {
+  const qint64 size = file->size();
+  if (size < 2) return false;
+  if (!file->seek(size - 2)) return false;
+  const QByteArray tail = file->read(2);
+  file->seek(size);
+  return tail == QByteArrayLiteral("\n\n");
+}
+
+}  // namespace
+
 void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
   if (bytes.isEmpty() || !d_->rawRsyncLogging) return;
   const auto found = d_->rsyncRuns.find(process);
@@ -3902,7 +3935,8 @@ void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
     const QString path = core::paths::rsyncLogPath(d_->logProfile);
     QFileInfo(path).absoluteDir().mkpath(QStringLiteral("."));
     d_->rsyncLogFile = new QFile(path, this);
-    if (!d_->rsyncLogFile->open(QIODevice::Append | QIODevice::Text)) {
+    if (!d_->rsyncLogFile->open(QIODevice::ReadWrite | QIODevice::Append |
+                                QIODevice::Text)) {
       delete d_->rsyncLogFile;
       d_->rsyncLogFile = nullptr;
       d_->rawRsyncLogging = false;
@@ -3910,23 +3944,28 @@ void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
       return;
     }
   }
-  // Complete lines only; one timestamp per chunk keeps this cheap for the
-  // hundreds of thousands of records of a large comparison. Every line is
-  // tagged with the rsync run's label, e.g. "[dry run]" or "[verification]".
+  // Complete lines only. One block header per rsync run keeps the raw lines
+  // exactly as rsync printed them and makes the file much smaller.
   QByteArray& partial = found->partial;
   partial += bytes;
-  const QByteArray stamp =
-      QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toUtf8() + ' ';
-  const QByteArray label = QByteArrayLiteral("[") + found->label.toUtf8() +
-                           QByteArrayLiteral("] ");
   QByteArray out;
+  if (!found->headerWritten) {
+    if (d_->rsyncLogFile->size() > 0 &&
+        !fileEndsWithBlankLine(d_->rsyncLogFile)) {
+      out += '\n';
+    }
+    out += QByteArrayLiteral("[qt-rsync:");
+    out += rsyncRunToken(found->label);
+    out += QByteArrayLiteral("] ");
+    out += QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toUtf8();
+    out += '\n';
+    found->headerWritten = true;
+  }
   qsizetype start = 0;
   for (qsizetype index = 0; index < partial.size(); ++index) {
     const char character = partial.at(index);
     if (character != '\n' && character != '\r') continue;
     if (index > start) {
-      out += stamp;
-      out += label;
       out += QByteArrayView(partial.constData() + start, index - start);
       out += '\n';
       ++found->records;
@@ -3945,6 +3984,9 @@ void MainWindow::endRsyncRun(QProcess* process) {
   const auto found = d_->rsyncRuns.find(process);
   if (found == d_->rsyncRuns.end()) return;
   if (!found->partial.isEmpty()) recordRsyncOutput(process, QByteArrayLiteral("\n"));
+  if (found->headerWritten && d_->rsyncLogFile != nullptr) {
+    d_->rsyncLogFile->write("\n");
+  }
   if (d_->rsyncLogFile != nullptr) d_->rsyncLogFile->flush();
   appendJournalLine(QStringLiteral("rsync %1 finished in %2 s.")
                         .arg(found->label)
@@ -4509,6 +4551,22 @@ void MainWindow::journalTreeBasisSummary() {
   d_->treeBasisVerify = 0;
   d_->treeBasisVerifyPaths.clear();
   d_->treeBasisSamples.clear();
+}
+
+void MainWindow::writeJournalHeader() {
+  if (d_->noLogFileForLaunch) return;
+  core::storage::Settings settings;
+  if (!settings.value(QStringLiteral("logging/enabled"), true).toBool()) {
+    return;
+  }
+  // openSessionLog writes the session separator and reopens the handle after
+  // the truncation; the profile and program report follow as journal lines.
+  openSessionLog(d_->logProfile);
+  appendJournalLine(d_->profilePath.isEmpty()
+                        ? QStringLiteral("No profile loaded")
+                        : QStringLiteral("Profile loaded: %1")
+                              .arg(QFileInfo(d_->profilePath).fileName()));
+  reportRsyncProgram();
 }
 
 void MainWindow::reportRsyncProgram() {

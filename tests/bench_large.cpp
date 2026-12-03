@@ -82,7 +82,7 @@ Fixture writeFixture(const QString& dir, int wanted) {
   listing.reserve(32 << 20);
   Fixture fixture;
   int serial = 0;
-  const QByteArray sep("|qpy-rsync|");
+  const QByteArray sep("|qt-rsync|");
   std::function<void(const QByteArray&, int)> walk = [&](const QByteArray& prefix,
                                                          int level) {
     for (int b = 0; b < branching; ++b) {

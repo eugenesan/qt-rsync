@@ -8,7 +8,7 @@ namespace qt_rsync::core {
 namespace {
 
 const char* outFormat() {
-  return "%i|qpy-rsync|%l|qpy-rsync|%M|qpy-rsync|%n%L";
+  return "%i|qt-rsync|%l|qt-rsync|%M|qt-rsync|%n%L";
 }
 
 bool hasRemoteEndpoint(const SyncProfile& profile) {

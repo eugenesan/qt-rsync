@@ -64,10 +64,16 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   owner, group, ACL, xattrs, size, time, checksum). Long names use up to 40%
   of the window width and two lines before eliding, like the other compare
   tooltips.
-- The Log menu was reordered and renamed consistently: Open journal log /
-  Open rsync log, then Clear journal log / Clear rsync log, then Logging
-  settings.... Clearing remains available after raw logging is switched off,
-  so a large stale rsync log can still be removed.
+- The Log menu now has Open journal log / Open rsync log and one
+  **Clear logs...** entry; the dialog selects journal, rsync log or both.
+  Clearing remains available after raw logging is switched off, and clearing
+  the journal writes a fresh header with the current profile, qt-rsync path
+  and version, plus the rsync program/version/capability.
+- Raw rsync logs now use one `[qt-rsync:<run>] <timestamp>` block header per
+  run with blank lines around the block, instead of a timestamp/label prefix
+  on every line. This makes the file smaller and easier to search.
+- The rsync out-format field separator changed from `|qpy-rsync|` to
+  `|qt-rsync|`, completing the standalone transition.
 - Test counts: 76 core and 145 UI cases (221).
 
 ## 0.3.2 — 2026-11-29

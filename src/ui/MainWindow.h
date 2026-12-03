@@ -67,6 +67,7 @@ class MainWindow : public QMainWindow {
   void recordTreeBasis(const core::TreeBasis& basis);
   void journalTreeBasisSummary();
   void reportRsyncProgram();
+  void writeJournalHeader();
   void startSynchronization(const core::ProcessSpec& spec);
   void openRsyncLog();
   void checkLogSizes();

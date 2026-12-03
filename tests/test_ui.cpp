@@ -371,9 +371,9 @@ void UiTest::compareRendersFakeRsyncOutput() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|123|qpy-rsync|2026-11-23|qpy-rsync|docs/a.txt' "
-             "'*deleting|qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt' "
-             "'.d..t......|qpy-rsync|0|qpy-rsync||qpy-rsync|docs/'\n");
+             "'>f+++++++++|qt-rsync|123|qt-rsync|2026-11-23|qt-rsync|docs/a.txt' "
+             "'*deleting|qt-rsync|0|qt-rsync||qt-rsync|old.txt' "
+             "'.d..t......|qt-rsync|0|qt-rsync||qt-rsync|docs/'\n");
   file.close();
   QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                               QFileDevice::ExeOwner));
@@ -426,7 +426,7 @@ void UiTest::compareKeepsNamesSplitAcrossReads() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "for a in \"$@\"; do [ \"$a\" = --list-only ] && exit 0; done\n"
-             "printf '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|caf\\303'\n"
+             "printf '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|caf\\303'\n"
              "sleep 0.4\n"
              "printf '\\251.txt\\n'\n");
   file.close();
@@ -458,9 +458,9 @@ void UiTest::spaceExcludesEverySelectedItem() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
-             "'>f+++++++++|qpy-rsync|2|qpy-rsync||qpy-rsync|b.txt' "
-             "'>f+++++++++|qpy-rsync|3|qpy-rsync||qpy-rsync|c.txt'\n");
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' "
+             "'>f+++++++++|qt-rsync|2|qt-rsync||qt-rsync|b.txt' "
+             "'>f+++++++++|qt-rsync|3|qt-rsync||qt-rsync|c.txt'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -846,7 +846,7 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
   QVERIFY(log != nullptr && log->menu() != nullptr);
   QAction* clearRsync = nullptr;
   for (QAction* action : log->menu()->actions()) {
-    if (action->text() == QLatin1String("Clear rsync log")) clearRsync = action;
+    if (action->text() == QLatin1String("Clear logs...")) clearRsync = action;
   }
   QVERIFY(clearRsync != nullptr);
   log->menu()->aboutToShow();
@@ -860,6 +860,7 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
     if (dialog == nullptr) return;
     for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
       labels << box->text();
+      if (box->text().contains("Session journal")) box->setChecked(false);
       if (box->text().contains("Raw rsync log") && box->isChecked()) {
         checked = true;
       }
@@ -880,6 +881,29 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
   QVERIFY(journalFile.open(QIODevice::ReadOnly));
   QCOMPARE(journalFile.size(), 1024);
 
+  bool journalCleared = false;
+  QTimer::singleShot(50, [&journalCleared]() {
+    QWidget* modal = QApplication::activeModalWidget();
+    auto* dialog = dynamic_cast<QDialog*>(modal);
+    if (dialog == nullptr) return;
+    for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+      if (box->text().contains("Raw rsync log")) box->setChecked(false);
+    }
+    for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+      if (button->text().contains(QStringLiteral("OK"))) button->click();
+    }
+    journalCleared = true;
+  });
+  clearRsync->trigger();
+  QVERIFY(journalCleared);
+  QFile journalAfter(cache + QStringLiteral("/session-journal.log"));
+  QVERIFY(journalAfter.open(QIODevice::ReadOnly));
+  const QString journalTextAfter = QString::fromUtf8(journalAfter.readAll());
+  QVERIFY(journalTextAfter.contains("===== qt-rsync session"));
+  QVERIFY(journalTextAfter.contains("No profile loaded"));
+  QVERIFY(journalTextAfter.contains("Rsync program:"));
+  QVERIFY(journalTextAfter.contains("rsync version:"));
+
   // Clearing must remain possible after raw logging is switched off, so a
   // large stale log can still be removed.
   {
@@ -898,6 +922,9 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
     QWidget* modal = QApplication::activeModalWidget();
     auto* dialog = dynamic_cast<QDialog*>(modal);
     if (dialog == nullptr) return;
+    for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+      if (box->text().contains("Session journal")) box->setChecked(false);
+    }
     for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
       if (button->text().contains(QStringLiteral("OK"))) button->click();
     }
@@ -927,7 +954,7 @@ void UiTest::syncDryRunDoesNotWrite() {
                "case \"$*\" in\n"
                "  *--list-only*) exit 0 ;;\n"
                "  *--dry-run*) printf '%s\\n' "
-               "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
                "esac\n"
                "echo write >> '" + counter.toUtf8() + "'\n"
                "printf '%s\\n' 'sent 1 bytes  received 1 bytes'\n"
@@ -1060,7 +1087,7 @@ void UiTest::syncJournalsTreeBasisMatches() {
              "  *--help*) echo '--fuzzy-tree'; exit 0 ;;\n"
              "  *--list-only*) exit 0 ;;\n"
              "  *--dry-run*) printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
              "esac\n"
              "printf '%s\\n' "
              "'found tree basis: old/a.txt => new/a.txt (link)' "
@@ -1146,7 +1173,7 @@ void UiTest::syncRetriesWithoutFuzzyTreeWhenRemoteRejects() {
       "  *--help*) echo '--fuzzy-tree'; exit 0 ;;\n"
       "  *--list-only*) exit 0 ;;\n"
       "  *--dry-run*) printf '%s\\n' "
-      "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+      "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
       "esac\n"
       "echo x >> '" + counter.toUtf8() + "'\n"
       "case \"$*\" in\n"
@@ -1213,7 +1240,7 @@ void UiTest::verifyAndSyncKeepComparisonStale() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n");
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -1384,8 +1411,8 @@ void UiTest::arrowKeysFoldAndExpandFolders() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|6|qpy-rsync||qpy-rsync|docs/a.txt' "
-             "'>f+++++++++|qpy-rsync|6|qpy-rsync||qpy-rsync|docs/b.txt'\n");
+             "'>f+++++++++|qt-rsync|6|qt-rsync||qt-rsync|docs/a.txt' "
+             "'>f+++++++++|qt-rsync|6|qt-rsync||qt-rsync|docs/b.txt'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -1456,7 +1483,7 @@ void UiTest::cancelStopsARunningCompare() {
   QFile file(script);
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\nsleep 10\n"
-             "printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n");
+             "printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -1491,7 +1518,7 @@ void UiTest::deleteDecisionAppearsInSyncRules() {
   QFile file(script);
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
-             "printf '%s\\n' '.f.........|qpy-rsync|5|qpy-rsync||qpy-rsync|.parentlock'\n");
+             "printf '%s\\n' '.f.........|qt-rsync|5|qt-rsync||qt-rsync|.parentlock'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -1550,7 +1577,7 @@ void UiTest::mirrorModeTreatsDestinationOnlyAsDeletion() {
   QFile file(script);
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
-             "printf '%s\\n' '*deleting|qpy-rsync|5|qpy-rsync||qpy-rsync|old.txt'\n");
+             "printf '%s\\n' '*deleting|qt-rsync|5|qt-rsync||qt-rsync|old.txt'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -1656,7 +1683,7 @@ void UiTest::failedSyncExplainsAndMarksStale() {
              "case \"$*\" in\n"
              "  *--list-only*) exit 0 ;;\n"
              "  *--dry-run*) printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
              "esac\n"
              "echo 'rsync: send_files failed to open \"a.txt\": Permission denied (13)' >&2\n"
              "exit 23\n");
@@ -1716,7 +1743,7 @@ void UiTest::cancelledListingDoesNotSwallowNextCompare() {
   file.write("#!/bin/sh\n"
              "case \"$*\" in\n"
              "  *--dry-run*) printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
              "  *--list-only*/src/*) exec sleep 10 ;;\n"
              "  *--list-only*) exit 0 ;;\n"
              "esac\n");
@@ -1764,8 +1791,8 @@ void UiTest::preserveToggleDecidesWhatACompareKeeps() {
              "  *--list-only*) exit 0 ;;\n"
              "esac\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
-             "'>f+++++++++|qpy-rsync|2|qpy-rsync||qpy-rsync|b.txt'\n");
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' "
+             "'>f+++++++++|qt-rsync|2|qt-rsync||qt-rsync|b.txt'\n");
   file.close();
   QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                               QFileDevice::ExeOwner));
@@ -1867,7 +1894,7 @@ void UiTest::syncWithNothingSelectedDoesNotRun() {
              "case \"$*\" in\n"
              "  *--list-only*) exit 0 ;;\n"
              "  *--dry-run*) printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
              "esac\n"
              "touch '" + dir.path().toUtf8() + "/synced'\n");
   file.close();
@@ -1936,8 +1963,8 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
              "  *--list-only*) printf '%s\\n' "
              "'-rw-r--r--          7 2026/11/20 10:00:00 build/old.txt' ;;\n"
              "  *--dry-run*) printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|build/error.log' "
-             "'>f+++++++++|qpy-rsync|2|qpy-rsync||qpy-rsync|build/a.txt' ;;\n"
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|build/error.log' "
+             "'>f+++++++++|qt-rsync|2|qt-rsync||qt-rsync|build/a.txt' ;;\n"
              "esac\n");
   file.close();
   QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
@@ -1984,10 +2011,15 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   const QByteArray rawText = raw.readAll();
   QVERIFY(rawText.contains("build/error.log"));
   QVERIFY(rawText.contains("build/old.txt"));
-  // Each raw line carries the rsync run's label.
-  QVERIFY(rawText.contains("[dry run]"));
-  QVERIFY(rawText.contains("[verification]"));
-  QVERIFY(rawText.contains("[destination listing]"));
+  // One block header per run; the records themselves are unprefixed.
+  QVERIFY(rawText.contains("[qt-rsync:dry-run]"));
+  QVERIFY(rawText.contains("[qt-rsync:verification]"));
+  QVERIFY(rawText.contains("[qt-rsync:destination-metadata]"));
+  QVERIFY(!rawText.contains(" [dry run] "));
+  QVERIFY(QRegularExpression(QStringLiteral("\\[qt-rsync:dry-run\\] \\d{4}-"))
+              .match(QString::fromUtf8(rawText))
+              .hasMatch());
+  QVERIFY(rawText.contains("\n\n[qt-rsync:verification]"));
   // Raw rsync logging requires the session journal to be enabled too.
   QVERIFY(QFile::exists(dir.path() +
                         QStringLiteral("/cache/qt-rsync/bench-journal.log")));
@@ -2005,7 +2037,7 @@ void UiTest::inventoryToggleGathersUnchangedAfterCompare() {
              "  *--list-only*) printf '%s\\n' "
              "'-rw-r--r--          7 2026/11/20 10:00:00 same.txt' ;;\n"
              "  *--dry-run*) printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|new.txt' ;;\n"
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|new.txt' ;;\n"
              "esac\n");
   file.close();
   QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
@@ -2079,7 +2111,7 @@ void UiTest::temporaryProfileCopyKeepsEveryOption() {
              "case \"$*\" in\n"
              "  *--list-only*) exit 0 ;;\n"
              "esac\n"
-             "printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n");
+             "printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n");
   file.close();
   QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                               QFileDevice::ExeOwner));
@@ -2214,8 +2246,8 @@ void UiTest::excludedCheckboxShowsExcludedRows() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|b.txt'\n");
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' "
+             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|b.txt'\n");
   file.close();
   file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                       QFileDevice::ExeOwner);
@@ -3446,7 +3478,7 @@ void UiTest::rsyncProgramSettingAndCliSelectTheLocalRsync() {
                "printf '%s\\n' \"$0\" >> '" + trace.toLocal8Bit() + "'\n"
                "for a in \"$@\"; do [ \"$a\" = --list-only ] && exit 0; done\n"
                "printf '%s\\n' "
-               "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n");
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n");
     file.close();
     return file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                QFileDevice::ExeOwner);
@@ -3598,7 +3630,7 @@ void UiTest::compareProgressShowsItemsFound() {
              "case \"$*\" in *--list-only*) exit 0 ;; esac\n"
              "i=0\n"
              "while [ $i -lt 1000 ]; do\n"
-             "  printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-23|qpy-rsync|docs/file$i.txt'\n"
+             "  printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|docs/file$i.txt'\n"
              "  i=$((i+1))\n"
              "done\n"
              "sleep 2\n");
@@ -3638,7 +3670,7 @@ void UiTest::journalEntriesHaveTimestamps() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "case \"$*\" in *--list-only*) exit 0 ;; esac\n"
-             "printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-23|qpy-rsync|docs/a.txt'\n");
+             "printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|docs/a.txt'\n");
   file.close();
   QVERIFY(QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner |
                                            QFile::ExeOwner));
@@ -3689,7 +3721,7 @@ void UiTest::metadataListingStartsBeforeViewBuild() {
              "case \"$*\" in\n"
              "  *--dry-run*)\n"
              "    printf '%s\\n' "
-             "'.d..tp.....|qpy-rsync|4096|qpy-rsync|2026-11-23|qpy-rsync|docs/'\n"
+             "'.d..tp.....|qt-rsync|4096|qt-rsync|2026-11-23|qt-rsync|docs/'\n"
              "    ;;\n"
              "  *--list-only*) sleep 1; printf '%s\\n' "
              "'drwxr-xr-x          4,096 2026/11/25 11:23:22 ./' ;;\n"
@@ -3736,7 +3768,7 @@ void UiTest::journalCommandLinesAreNeutral() {
   file.write("#!/bin/sh\n"
              "case \"$*\" in\n"
              "  *--dry-run*) printf '%s\\n' "
-             "'.d..tp.....|qpy-rsync|4096|qpy-rsync|2026-11-23|qpy-rsync|docs/' ;;\n"
+             "'.d..tp.....|qt-rsync|4096|qt-rsync|2026-11-23|qt-rsync|docs/' ;;\n"
              "  *--list-only*) printf '%s\\n' "
              "'drwxr-xr-x          4,096 2026/11/25 11:23:22 ./' ;;\n"
              "esac\n");
@@ -4716,7 +4748,7 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   file.write("#!/bin/sh\n"
              "case \"$*\" in *--list-only*) exit 0 ;; esac\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-23|qpy-rsync|a.txt'\n");
+             "'>f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|a.txt'\n");
   file.close();
   QVERIFY(QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner |
                                            QFile::ExeOwner));
@@ -4769,15 +4801,12 @@ void UiTest::toolbarOrderAndLocationStaleness() {
            QStringLiteral("Open rsync log"));
   QVERIFY(log->menu()->actions().at(2)->isSeparator());
   QCOMPARE(log->menu()->actions().at(3)->text(),
-           QStringLiteral("Clear journal log"));
-  QCOMPARE(log->menu()->actions().at(4)->text(),
-           QStringLiteral("Clear rsync log"));
-  QVERIFY(log->menu()->actions().at(5)->isSeparator());
-  QCOMPARE(log->menu()->actions().at(6)->text(),
+           QStringLiteral("Clear logs..."));
+  QVERIFY(log->menu()->actions().at(4)->isSeparator());
+  QCOMPARE(log->menu()->actions().at(5)->text(),
            QStringLiteral("Logging settings..."));
   QMetaObject::invokeMethod(log->menu(), "aboutToShow");
   QVERIFY(!log->menu()->actions().at(1)->isEnabled());
-  QVERIFY(log->menu()->actions().at(4)->isEnabled());
 
   const auto menuTexts = [profiles]() {
     QMetaObject::invokeMethod(profiles->menu(), "aboutToShow");
@@ -4896,8 +4925,8 @@ void UiTest::keyboardNavigationAfterPaneShortcut() {
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
   file.write("#!/bin/sh\n"
              "printf '%s\\n' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-23|qpy-rsync|a.txt' "
-             "'>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-23|qpy-rsync|b.txt'\n");
+             "'>f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|a.txt' "
+             "'>f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|b.txt'\n");
   file.close();
   QVERIFY(QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner |
                                            QFile::ExeOwner));
@@ -4998,8 +5027,8 @@ void UiTest::malformedRecordFailsTheComparison() {
   FakeRsync rsync(
       "case \"$*\" in\n"
       "  *--dry-run*) printf '%s\\n' "
-      "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
-      "'>f+++++++++|qpy-rsync|oops|qpy-rsync||qpy-rsync|b.txt'; exit 0 ;;\n"
+      "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' "
+      "'>f+++++++++|qt-rsync|oops|qt-rsync||qt-rsync|b.txt'; exit 0 ;;\n"
       "  *--list-only*) exec sleep 5 ;;\n"
       "esac\n");
   ui::MainWindow window;
@@ -5015,7 +5044,7 @@ void UiTest::malformedRecordFailsTheComparison() {
            QStringLiteral("Compare failed: could not parse rsync output: line 2: "
                           "Invalid size field: 'oops'"));
   QVERIFY(journalText(window).contains(
-      QStringLiteral("Unparsed rsync line: >f+++++++++|qpy-rsync|oops|")));
+      QStringLiteral("Unparsed rsync line: >f+++++++++|qt-rsync|oops|")));
   QVERIFY(compare->isEnabled());
   // The destination listing it started is stopped and changes nothing.
   QTest::qWait(300);
@@ -5032,7 +5061,7 @@ void UiTest::metadataWatchdogCompletesTheComparison() {
   FakeRsync rsync(
       "case \"$*\" in\n"
       "  *--dry-run*) printf '%s\\n' "
-      "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+      "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
       "  *--list-only*) exec sleep 10 ;;\n"
       "esac\n");
   ui::MainWindow window;
@@ -5222,7 +5251,7 @@ void UiTest::verificationReusesTheReviewedComparison() {
   FakeRsync rsync(QByteArray("echo \"$*\" >> '") + calls.toUtf8() + "'\n"
                   "case \"$*\" in\n"
                   "  *--dry-run*) printf '%s\\n' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' ;;\n"
                   "esac\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
@@ -5276,10 +5305,10 @@ void UiTest::rsyncVerificationMismatchDoesNotBlockSync() {
   FakeRsync rsync(QByteArray("case \"$*\" in\n"
                              "  *--dry-run*)\n"
                              "    if [ -e '") + counter.toUtf8() + "' ]; then\n"
-                  "      printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|b.txt'\n"
+                  "      printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|b.txt'\n"
                   "    else\n"
                   "      touch '" + counter.toUtf8() + "'\n"
-                  "      printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n"
+                  "      printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
                   "    fi ;;\n"
                   "esac\n");
   {
@@ -5372,11 +5401,11 @@ void UiTest::tempRootHoldsSpoolRulesDiffAndReports() {
                              "    sleep 1\n"
                              "    if [ -e '" + counter.toUtf8() + "' ]; then\n"
                              "      printf '%s\\n' "
-                             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|b.txt'\n"
+                             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|b.txt'\n"
                              "    else\n"
                              "      touch '" + counter.toUtf8() + "'\n"
                              "      printf '%s\\n' "
-                             "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n"
+                             "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
                              "    fi ;;\n"
                              "esac\n"));
   core::SyncProfile profile;
@@ -5602,7 +5631,7 @@ void UiTest::preloadListsSourceWithDestination() {
   const QByteArray calls = (log.path() + QStringLiteral("/calls")).toUtf8();
   FakeRsync rsync("case \"$*\" in\n"
                   "  *--dry-run*) printf '%s\\n' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|new.txt' ;;\n"
+                  "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|new.txt' ;;\n"
                   "  *--list-only*/dst/*) echo dst-begin >> '" + calls + "'; sleep 0.5;\n"
                   "    printf '%s\\n' '-rw-r--r--          7 2026/11/20 10:00:00 same.txt';\n"
                   "    echo dst-end >> '" + calls + "' ;;\n"
@@ -5637,7 +5666,7 @@ void UiTest::twoPassListsWhatTheFiltersHid() {
       "echo \"$*\" >> '" + calls + "'\n"
       "case \"$*\" in\n"
       "  *--dry-run*) printf '%s\\n' "
-      "'.f..t......|qpy-rsync|1|qpy-rsync|2026/11/20-10:00:00|qpy-rsync|hidden.txt' ;;\n"
+      "'.f..t......|qt-rsync|1|qt-rsync|2026/11/20-10:00:00|qt-rsync|hidden.txt' ;;\n"
       "  *--list-only*excluded/*) printf '%s\\n' "
       "'-rw-r--r--          7 2026/11/20 10:00:00 other.txt' ;;\n"
       "  *--list-only*) printf '%s\\n' "
@@ -5696,8 +5725,8 @@ void UiTest::verificationFollowsDecisionsAndStaleness() {
   // Verify, and blocked while the comparison is stale.
   FakeRsync rsync("case \"$*\" in\n"
                   "  *--dry-run*) printf '%s\\n' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|b.txt' ;;\n"
+                  "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' "
+                  "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|b.txt' ;;\n"
                   "esac\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
@@ -5789,7 +5818,7 @@ void UiTest::unknownDestinationSizeIsBlank() {
 
 void UiTest::crashedCompareIsReportedAsAFailure() {
   // An rsync that dies from a signal is a failure, not an empty result.
-  FakeRsync rsync("printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'\n"
+  FakeRsync rsync("printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
                   "kill -SEGV $$\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
@@ -5814,7 +5843,7 @@ void UiTest::revertedOptionsMakeTheComparisonCurrent() {
   // with its verification.
   FakeRsync rsync("case \"$*\" in\n"
                   "  *--dry-run*) printf '%s\\n' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' ;;\n"
                   "esac\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
@@ -5868,7 +5897,7 @@ void UiTest::revertedOptionsMakeTheComparisonCurrent() {
 void UiTest::comparisonHasTheFocusAfterCompare() {
   FakeRsync rsync("case \"$*\" in\n"
                   "  *--dry-run*) printf '%s\\n' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' ;;\n"
                   "esac\n");
   ui::MainWindow window;
   window.show();
@@ -6079,7 +6108,7 @@ void UiTest::reviewDialogRequiresVerificationWhenEnabled() {
   ScopedSettings settings("[verification]\nenabled=true\n");
   FakeRsync rsync("case \"$*\" in\n"
                   "  *--dry-run*) printf '%s\\n' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' ;;\n"
                   "esac\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
@@ -6129,7 +6158,7 @@ void UiTest::reviewDialogVerifyIsOptionalAndStoppable() {
                   "  *--dry-run*)\n"
                   "    if [ -e '" + marker + "' ]; then exec sleep 10; fi\n"
                   "    touch '" + marker + "'\n"
-                  "    printf '%s\\n' '>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt' ;;\n"
+                  "    printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt' ;;\n"
                   "esac\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
@@ -6305,7 +6334,7 @@ void UiTest::profileSaveAsksForConfirmation() {
 void UiTest::debugReportsFirstStdoutRead() {
   FakeRsync rsync(
       "printf '%s\\n' "
-      "'>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-29|qpy-rsync|a.txt'\\n");
+      "'>f+++++++++|qt-rsync|1|qt-rsync|2026-11-29|qt-rsync|a.txt'\\n");
   app::StartupOptions options;
   options.source = gSrc;
   options.destination = gDst;
@@ -6336,7 +6365,7 @@ void UiTest::compareShowsFileListPhase() {
   // instead of showing a zero count that looks like a stalled parser.
   FakeRsync rsync("/bin/sleep 1\n"
                   "printf '%s\\n' "
-                  "'>f+++++++++|qpy-rsync|1|qpy-rsync|2026-11-29|qpy-rsync|a.txt'\\n"
+                  "'>f+++++++++|qt-rsync|1|qt-rsync|2026-11-29|qt-rsync|a.txt'\\n"
                   "/bin/sleep 1\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->setText(gSrc);
@@ -6432,7 +6461,7 @@ void UiTest::rsyncLogSizeIsMonitored() {
                "case \"$*\" in\n"
                "  *--list-only*) exit 0 ;;\n"
                "  *--dry-run*) printf '%s\\n' "
-               "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
                "esac\n");
   script.close();
   script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
@@ -6470,7 +6499,7 @@ void UiTest::unchangedInventoryKeepsFocusAndRows() {
       "*--list-only*) printf '%s\\n' "
       "'-rw-r--r-- 1024 2026/11/29 10:00:00 same.txt' ;; "
       "*) printf '%s\\n' "
-      "'*deleting|qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt' ;; "
+      "'*deleting|qt-rsync|0|qt-rsync||qt-rsync|old.txt' ;; "
       "esac\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->setText(gSrc);
@@ -6641,7 +6670,7 @@ void UiTest::invertedUnchangedShowsOnlyUnchangedRows() {
       "*--list-only*) printf '%s\\n' "
       "'-rw-r--r-- 1024 2026/11/29 10:00:00 same.txt' ;; "
       "*) printf '%s\\n' "
-      "'*deleting|qpy-rsync|0|qpy-rsync||qpy-rsync|old.txt' ;; "
+      "'*deleting|qt-rsync|0|qt-rsync||qt-rsync|old.txt' ;; "
       "esac\n");
   ui::MainWindow window;
   window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->setText(gSrc);

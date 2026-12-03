@@ -8,9 +8,9 @@
 namespace qt_rsync::core {
 namespace {
 
-const QString kSeparator = QStringLiteral("|qpy-rsync|");
-constexpr QLatin1StringView kSeparatorLatin1("|qpy-rsync|");
-constexpr qsizetype kSeparatorSize = 11;
+const QString kSeparator = QStringLiteral("|qt-rsync|");
+constexpr QLatin1StringView kSeparatorLatin1("|qt-rsync|");
+constexpr qsizetype kSeparatorSize = 10;
 
 Kind kindFromCode(QStringView code) {
   if (code.startsWith(QLatin1String("*deleting"))) return Kind::Unknown;
@@ -334,7 +334,7 @@ bool looksLikeItemizedRecord(const QString& rawLine) {
 }
 
 bool looksLikeItemizedRecord(QByteArrayView rawLine) {
-  constexpr QByteArrayView separator("|qpy-rsync|");
+  constexpr QByteArrayView separator("|qt-rsync|");
   const qsizetype first = rawLine.indexOf(separator);
   if (first <= 0) return false;
   const qsizetype second = rawLine.indexOf(separator, first + separator.size());

@@ -148,10 +148,12 @@ does not change the plan and writes nothing. **Review the rsync log
 afterwards** opens `<profile>-rsync.log` after the run. It is never greyed out
 and enables raw rsync logging temporarily for that run without changing
 settings. The Log menu groups
-"Open journal log"/"Open rsync log" and "Clear journal log"/"Clear rsync log";
-the clearing dialog shows the journal and rsync-log sizes so either can be
-cleared alone. Clearing stays available after raw logging is disabled, so a
-large stale rsync log can still be removed.
+"Open journal log"/"Open rsync log" and one "Clear logs..." entry; the
+clearing dialog shows the journal and rsync-log sizes so either or both can be
+cleared. Clearing stays available after raw logging is disabled, and clearing
+the journal writes a fresh session header with the profile and rsync program
+details. Raw runs are stored with one `[qt-rsync:<run>] <timestamp>` header
+and blank lines around each block, not a prefix on every line.
 
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 
