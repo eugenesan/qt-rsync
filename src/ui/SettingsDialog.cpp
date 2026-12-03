@@ -266,10 +266,46 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       "profile. Needs Enable logging, can grow very large, and is disabled "
       "for a launch by --no-log-file."));
   loggingForm->addRow(QString(), rawRsync_);
-  connect(sessionLogging_, &QCheckBox::toggled, this, [this](bool on) {
+  auto* rsyncRuns = new QWidget(logging);
+  auto* rsyncRunsLayout = new QVBoxLayout(rsyncRuns);
+  rsyncRunsLayout->setContentsMargins(24, 0, 0, 0);
+  const auto addRsyncRun = [&](QCheckBox*& box, const QString& text,
+                               const QString& key, const QString& tip) {
+    box = new QCheckBox(text, rsyncRuns);
+    box->setChecked(settings.value(key, true).toBool());
+    box->setToolTip(tip);
+    rsyncRunsLayout->addWidget(box);
+  };
+  addRsyncRun(rsyncCompare_, QStringLiteral("Compare (dry run)"),
+              QStringLiteral("logging/rsync_compare"),
+              QStringLiteral("Log the rsync dry run that builds the comparison."));
+  addRsyncRun(rsyncMetadata_, QStringLiteral("Destination metadata listing(s)"),
+              QStringLiteral("logging/rsync_metadata"),
+              QStringLiteral("Log the destination listing, including the optional "
+                             "second pass for unchanged or hidden items."));
+  addRsyncRun(rsyncSynchronization_, QStringLiteral("Synchronization"),
+              QStringLiteral("logging/rsync_synchronization"),
+              QStringLiteral("Log the write-capable synchronization run and a "
+                             "sync-dialog dry run."));
+  addRsyncRun(rsyncVerification_, QStringLiteral("Verification (second dry run)"),
+              QStringLiteral("logging/rsync_verification"),
+              QStringLiteral("Log the optional second dry run used by Verify."));
+  loggingForm->addRow(QString(), rsyncRuns);
+  const auto updateRsyncLogDependency = [this]() {
+    const bool on = sessionLogging_->isChecked() && rawRsync_->isChecked();
+    for (QCheckBox* box : {rsyncCompare_, rsyncMetadata_,
+                           rsyncSynchronization_, rsyncVerification_}) {
+      box->setEnabled(on);
+    }
+  };
+  connect(sessionLogging_, &QCheckBox::toggled, this, [this, updateRsyncLogDependency](bool on) {
     rawRsync_->setEnabled(on);
     if (!on) rawRsync_->setChecked(false);
+    updateRsyncLogDependency();
   });
+  connect(rawRsync_, &QCheckBox::toggled, this,
+          [updateRsyncLogDependency](bool) { updateRsyncLogDependency(); });
+  updateRsyncLogDependency();
   auto* loggingNote = new QLabel(
       QStringLiteral(
           "The journal is <profile>-journal.log and the optional raw rsync "
@@ -571,6 +607,11 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     sessionLogging_->setChecked(true);
     rawRsync_->setEnabled(true);
     rawRsync_->setChecked(false);
+    for (QCheckBox* box : {rsyncCompare_, rsyncMetadata_,
+                           rsyncSynchronization_, rsyncVerification_}) {
+      box->setChecked(true);
+      box->setEnabled(false);
+    }
   };
   const auto resetTools = [this]() {
     tools_->setRowCount(0);
@@ -639,8 +680,17 @@ void SettingsDialog::save() {
                     diffCommand_->text().trimmed());
   settings.setValue(QStringLiteral("tools/commands"), commands);
   settings.setValue(QStringLiteral("decisions/detect-inherited"), detectInherited_->isChecked());
-  settings.setValue(QStringLiteral("logging/rsync_output"),
-                    sessionLogging_->isChecked() && rawRsync_->isChecked());
+  const bool rawRsync =
+      sessionLogging_->isChecked() && rawRsync_->isChecked();
+  settings.setValue(QStringLiteral("logging/rsync_output"), rawRsync);
+  settings.setValue(QStringLiteral("logging/rsync_compare"),
+                    rawRsync && rsyncCompare_->isChecked());
+  settings.setValue(QStringLiteral("logging/rsync_metadata"),
+                    rawRsync && rsyncMetadata_->isChecked());
+  settings.setValue(QStringLiteral("logging/rsync_synchronization"),
+                    rawRsync && rsyncSynchronization_->isChecked());
+  settings.setValue(QStringLiteral("logging/rsync_verification"),
+                    rawRsync && rsyncVerification_->isChecked());
   settings.setValue(QStringLiteral("advanced/dest_metadata_two_pass"), twoPass_->isChecked());
   settings.setValue(QStringLiteral("advanced/inventory_preload"), inventoryPreload_->isChecked());
   const QString program = rsyncProgram_->text().trimmed();

@@ -141,13 +141,13 @@ confirm, a write-capable `rsync` runs with the plan. **Compare again after
 synchronization** is on by default; if you leave it off the comparison stays
 stale until you press Compare, so the journal still shows what the sync did.
 
-The dialog can also **Dry run before synchronization**: it runs the sync
-command with `--dry-run` first, journals its advisory tree-basis lines and then
-starts the write. This is mainly useful with a profile that selects
-`--fuzzy-tree`; it does not change the plan. **Review the rsync log
-afterwards** opens `<profile>-rsync.log` after the transfer and before the
-post-sync comparison. It is never greyed out and enables raw rsync logging
-temporarily for that run without changing settings. The Log menu groups
+The dialog can also **Dry run instead of synchronizing**: it runs the sync
+command with `--dry-run` and stops there, journaling the advisory tree-basis
+lines. This is mainly useful with a profile that selects `--fuzzy-tree`; it
+does not change the plan and writes nothing. **Review the rsync log
+afterwards** opens `<profile>-rsync.log` after the run. It is never greyed out
+and enables raw rsync logging temporarily for that run without changing
+settings. The Log menu groups
 "Open journal log"/"Open rsync log" and "Clear journal log"/"Clear rsync log";
 the clearing dialog shows the journal and rsync-log sizes so either can be
 cleared alone.
@@ -374,7 +374,7 @@ desktop appearance.
 | `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced (`overview/sync-mode`, rsync program, inventory preload, two-pass), tools, colours, comparison options, current profile |
 | `$XDG_STATE_HOME/qt-rsyncstaterc` (default `~/.local/state/qt-rsyncstaterc`) | Window geometry, splitter/layout state and other session state |
 | `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` | Session journal with commands, decisions and diagnostics (when logging is enabled) |
-| `$XDG_CACHE_HOME/qt-rsync/<profile>-rsync.log` | Raw rsync output (when *Log raw rsync output* is enabled in Settings → Logging, which also requires *Enable logging*) |
+| `$XDG_CACHE_HOME/qt-rsync/<profile>-rsync.log` | Raw rsync output for the selected run types (when *Log raw rsync output* is enabled in Settings → Logging, which also requires *Enable logging*) |
 | `<QDir::tempPath()>/qt-rsync.<PID>/plan.rules` | Decision rules shared by Verify and Synchronize |
 | `<QDir::tempPath()>/qt-rsync.<PID>/rsync-<n>` | One stdout spool file per rsync run |
 | `<QDir::tempPath()>/qt-rsync.<PID>/diff/<filename>` | Remote file staged for the diff tool |
@@ -463,8 +463,9 @@ stdout/stderr in `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` and standard
 error; the volume is low. It applies immediately, and `--debug` enables the
 same diagnostics for one launch without changing the setting. Raw rsync output
 is controlled separately by *Log raw rsync output* in Settings → Logging;
-it requires *Enable logging* and `--no-log-file` disables both logs for one
-launch. The size warning checks both files.
+it requires *Enable logging*, and its sub-options choose Compare, destination
+metadata, Synchronization and Verification. `--no-log-file` disables both logs
+for one launch, and the size warning checks the combined size of both files.
 
 The qpy-rsync suite in `/home/user/Develop/src/qpy-rsync/tests/unit` is the
 behavioural oracle. `docs/bootstrap.md` is a hand-off prompt for continuing

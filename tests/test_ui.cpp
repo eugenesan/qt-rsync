@@ -201,7 +201,7 @@ class UiTest : public QObject {
   void profileDefaultsResetOnlyTheCurrentTab();
   void logMenuCanClearRsyncLogSeparately();
   void syncDialogOffersDryRunAndLogReview();
-  void syncDryRunPrecedesTheWriteRun();
+  void syncDryRunDoesNotWrite();
   void startupJournalsRsyncProgramAndCapability();
   void syncJournalsTreeBasisMatches();
   void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
@@ -576,7 +576,7 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   qputenv("XDG_STATE_HOME", dir.path().toUtf8());
   ui::SettingsDialog dialog;
   QCOMPARE(dialog.findChildren<QTabWidget*>().size(), 1);
-  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 9);
+  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 13);
   bool journalNoteFound = false;
   for (QLabel* label : dialog.findChildren<QLabel*>()) {
     // The log-file setting is gone; the journal path follows the profile.
@@ -670,13 +670,25 @@ void UiTest::rsyncLogRequiresSessionLogging() {
   };
   auto* session = findBox(QStringLiteral("Enable logging"));
   auto* raw = findBox(QStringLiteral("Log raw rsync output"));
+  auto* compareLog = findBox(QStringLiteral("Compare (dry run)"));
+  auto* metadataLog =
+      findBox(QStringLiteral("Destination metadata listing(s)"));
+  auto* syncLog = findBox(QStringLiteral("Synchronization"));
+  auto* verifyLog = findBox(QStringLiteral("Verification (second dry run)"));
   QVERIFY(session != nullptr && raw != nullptr);
+  QVERIFY(compareLog && metadataLog && syncLog && verifyLog);
   session->setChecked(true);
   raw->setChecked(true);
   QVERIFY(raw->isEnabled());
+  for (QCheckBox* box : {compareLog, metadataLog, syncLog, verifyLog}) {
+    QVERIFY(box->isEnabled());
+  }
   session->setChecked(false);
   QVERIFY(!raw->isEnabled());
   QVERIFY(!raw->isChecked());
+  for (QCheckBox* box : {compareLog, metadataLog, syncLog, verifyLog}) {
+    QVERIFY(!box->isEnabled());
+  }
   for (QDialogButtonBox* buttons : dialog.findChildren<QDialogButtonBox*>()) {
     for (QAbstractButton* button : buttons->buttons()) {
       if (button->text().contains(QStringLiteral("OK"))) {
@@ -687,6 +699,11 @@ void UiTest::rsyncLogRequiresSessionLogging() {
   core::storage::Settings settings;
   QVERIFY(!settings.value(QStringLiteral("logging/enabled")).toBool());
   QVERIFY(!settings.value(QStringLiteral("logging/rsync_output")).toBool());
+  for (const char* key : {"logging/rsync_compare", "logging/rsync_metadata",
+                          "logging/rsync_synchronization",
+                          "logging/rsync_verification"}) {
+    QVERIFY(!settings.value(QLatin1String(key)).toBool());
+  }
 }
 
 void UiTest::profileEditorSelectsFuzzyOption() {
@@ -739,10 +756,15 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   };
 
   ui::SyncDialog dialog(profile, plan, QStringLiteral("/tmp/rules"));
-  auto* dry = findBox(dialog, QStringLiteral("Dry run before"));
+  auto* dry = findBox(dialog, QStringLiteral("Dry run instead"));
   QVERIFY(dry != nullptr);
   QVERIFY(dry->isEnabled());
   QVERIFY(dry->toolTip().contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(!dry->isChecked());
+  auto* compareAgain = findBox(dialog, QStringLiteral("Compare again"));
+  QVERIFY(compareAgain != nullptr && compareAgain->isEnabled());
+  dry->setChecked(true);
+  QVERIFY(!compareAgain->isEnabled());
   auto* review = findBox(dialog, QStringLiteral("Review the rsync log"));
   QVERIFY(review != nullptr);
   QVERIFY(review->isEnabled());
@@ -851,7 +873,7 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
   QVERIFY(allLabels.contains("4.0 KiB"));
 }
 
-void UiTest::syncDryRunPrecedesTheWriteRun() {
+void UiTest::syncDryRunDoesNotWrite() {
   QTemporaryDir dir;
   EnvGuard configEnv("XDG_CONFIG_HOME");
   EnvGuard stateEnv("XDG_STATE_HOME");
@@ -900,8 +922,7 @@ void UiTest::syncDryRunPrecedesTheWriteRun() {
         continue;
       }
       for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
-        if (box->text().contains("Dry run before")) box->setChecked(true);
-        if (box->text().contains("Compare again")) box->setChecked(false);
+        if (box->text().contains("Dry run instead")) box->setChecked(true);
       }
       for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
         if (button->text().contains("Synchronize")) button->click();
@@ -910,12 +931,11 @@ void UiTest::syncDryRunPrecedesTheWriteRun() {
     }
   });
   sync->click();
-  QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Synchronization complete"), 8000);
-  QFile writes(counter);
-  QVERIFY(writes.open(QIODevice::ReadOnly));
-  QCOMPARE(writes.readAll().count("write"), 1);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().contains("Dry run complete: no files were written"), 8000);
+  QVERIFY(!QFile::exists(counter));
   const QString journal = journalText(window);
-  QVERIFY(journal.contains("Synchronization dry run complete"));
+  QVERIFY(journal.contains("Synchronization dry run complete; no files were written"));
   QVERIFY(journal.contains("--dry-run"));
   qputenv("PATH", oldPath);
 }
@@ -5411,7 +5431,7 @@ void UiTest::syncDialogSaysWhatVerificationRan() {
   };
   QStringList unverified = texts(false, false);
   QVERIFY(unverified[0].startsWith(QStringLiteral("Review selected synchronization")));
-  QVERIFY(unverified[1].startsWith(QStringLiteral("Confirming will launch")));
+  QVERIFY(unverified[1].startsWith(QStringLiteral("Confirming runs write-capable")));
   QStringList local = texts(true, false);
   QVERIFY(local[0].startsWith(QStringLiteral("Review verified synchronization")));
   QVERIFY(local[1].contains(QStringLiteral("verified against the reviewed comparison")));

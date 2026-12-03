@@ -253,7 +253,10 @@ equivalent, so there is no qpy case to port for them):
     cycle, default on), `overview/sync-mode` (new this cycle),
     `verification/enabled`/`verification/rsync`,
     `advanced/inventory_preload`, `advanced/dest_metadata_two_pass`,
-    `logging/rsync_output` (now independent of `logging/enabled`; ADR-009/012/015).
+    `logging/rsync_output` plus its `logging/rsync_compare`,
+    `logging/rsync_metadata`, `logging/rsync_synchronization` and
+    `logging/rsync_verification` run selections (all require
+    `logging/enabled`; ADR-009/012/015).
 19. **Overview Visual/Sync modes** — `OverviewModel::Mode`, one plain tree;
     `Visual` counts `DataStore::shown` (including excluded rows), `Sync`
     counts `DataStore::sync_class()` (including what filters hide), with no

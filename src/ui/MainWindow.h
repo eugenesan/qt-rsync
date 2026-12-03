@@ -70,6 +70,7 @@ class MainWindow : public QMainWindow {
   void startSynchronization(const core::ProcessSpec& spec);
   void openRsyncLog();
   void checkLogSizes();
+  [[nodiscard]] bool shouldLogRsyncRun(const QString& label) const;
   void restoreTemporaryRsyncLog();
   void addFilterPattern(const QString& pattern, const QString& path);
   void useAsLocation(const QString& path);

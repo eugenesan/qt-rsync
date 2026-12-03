@@ -210,11 +210,13 @@ sanitized profile basename: `<profile>-journal.log` for the session journal
 and `<profile>-rsync.log` for raw rsync output. The journal path is no longer
 configurable (`logging/file` and `--log-file` are removed). `logging/enabled`
 gates both logs: `logging/rsync_output` is a separate Logging-tab checkbox but
-only takes effect while session logging is on. The review dialog can enable
-raw rsync logging temporarily for one synchronization without changing the
-setting. `--no-log-file` disables both for one launch. Raw lines are tagged
-with the rsync run label (for example `[dry run]` or `[verification]`), and
-the size warning checks both files.
+only takes effect while session logging is on. Its sub-options select Compare,
+destination metadata, Synchronization and Verification. The review dialog can
+enable raw rsync logging temporarily for one run without changing settings;
+that temporary mode logs its dry run regardless of the run selection. Raw
+lines are tagged with the rsync run label (for example `[dry run]` or
+`[verification]`), and the size warning triggers on the combined size while
+naming each file's size.
 
 Every other transient file lives in one flat directory,
 `<QDir::tempPath()>/qt-rsync.<PID>/`, created in the `MainWindow` constructor
@@ -255,8 +257,8 @@ aggregate after synchronization; itemized changes remain authoritative. The
 `--stats` line `Number of 4 KiB logical blocks touched:` joins the journal
 summary set. No pre-sync data-savings estimate is offered by the comparison:
 it would change the contract. The review dialog can instead run an optional
-dry run of the sync command and journal its advisory basis lines; it remains
-advisory and never enters the plan.
+dry run *instead of* the write-capable sync and journal its advisory basis
+lines; it remains advisory, writes nothing and never enters the plan.
 
 qt-rsync passes neither `--whole-file` nor `--no-whole-file`. The patched
 rsync probes reflink support in the destination and uses delta updates on

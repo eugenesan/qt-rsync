@@ -447,7 +447,6 @@ class MainWindow::Private {
   // Optional preview run started from the review dialog. On success the real
   // synchronization follows with the stored spec.
   bool syncDryRun = false;
-  core::ProcessSpec pendingSyncSpec;
   bool reviewSyncLog = false;
   bool fuzzyTreeUnavailable = false;
   // Advisory basis matches from the current synchronization, journaled as
@@ -481,6 +480,10 @@ class MainWindow::Private {
   // can turn it on temporarily for one run without changing the setting.
   bool rsyncLogEnabledBySettings = false;
   bool rawRsyncLogging = false;
+  bool rsyncLogCompare = true;
+  bool rsyncLogMetadata = true;
+  bool rsyncLogSynchronization = true;
+  bool rsyncLogVerification = true;
   bool previousRawRsyncLogging = false;
   bool restoreRawRsyncLogging = false;
   QFile* rsyncLogFile = nullptr;
@@ -3054,7 +3057,6 @@ void MainWindow::synchronize() {
   if (dialog.dryRunRequested()) {
     core::ProcessSpec dry = spec;
     dry.arguments.prepend(QStringLiteral("--dry-run"));
-    d_->pendingSyncSpec = spec;
     d_->syncDryRun = true;
     d_->syncing = false;
     d_->verifying = false;
@@ -3120,6 +3122,24 @@ void MainWindow::openRsyncLog() {
     return;
   }
   QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+bool MainWindow::shouldLogRsyncRun(const QString& label) const {
+  if (d_->reviewSyncLog) return true;
+  if (label == QLatin1String("dry run")) return d_->rsyncLogCompare;
+  if (label == QLatin1String("destination listing") ||
+      label == QLatin1String("source listing")) {
+    return d_->rsyncLogMetadata;
+  }
+  if (label == QLatin1String("synchronization") ||
+      label == QLatin1String("synchronization (retry)")) {
+    return d_->rsyncLogSynchronization;
+  }
+  if (label == QLatin1String("synchronization dry run")) {
+    return d_->rsyncLogSynchronization;
+  }
+  if (label == QLatin1String("verification")) return d_->rsyncLogVerification;
+  return true;
 }
 
 void MainWindow::checkLogSizes() {
@@ -3242,6 +3262,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     return;
   }
   if (d_->syncDryRun) {
+    d_->syncDryRun = false;
     if (!ok) {
       restoreTemporaryRsyncLog();
       appendJournalLine(QStringLiteral("Synchronization dry run failed: ") +
@@ -3251,9 +3272,10 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
       return;
     }
     appendJournalLine(QStringLiteral(
-        "Synchronization dry run complete; starting the write run."));
-    setStatus(QStringLiteral("Dry run complete; synchronizing..."));
-    startSynchronization(d_->pendingSyncSpec);
+        "Synchronization dry run complete; no files were written."));
+    setStatus(QStringLiteral("Dry run complete: no files were written."));
+    if (d_->reviewSyncLog) openRsyncLog();
+    restoreTemporaryRsyncLog();
     return;
   }
   if (d_->syncing) {
@@ -3875,6 +3897,7 @@ void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
   if (bytes.isEmpty() || !d_->rawRsyncLogging) return;
   const auto found = d_->rsyncRuns.find(process);
   if (found == d_->rsyncRuns.end()) return;
+  if (!shouldLogRsyncRun(found->label)) return;
   if (d_->rsyncLogFile == nullptr) {
     // Derived from the profile name, not from the session journal's filename:
     // the journal can be disabled while raw rsync logging stays on.
@@ -4401,6 +4424,16 @@ void MainWindow::refreshDiagnosticsSettings() {
       !d_->noLogFileForLaunch &&
       settings.value(QStringLiteral("logging/enabled"), true).toBool() &&
       settings.value(QStringLiteral("logging/rsync_output"), false).toBool();
+  d_->rsyncLogCompare =
+      settings.value(QStringLiteral("logging/rsync_compare"), true).toBool();
+  d_->rsyncLogMetadata = settings
+                             .value(QStringLiteral("logging/rsync_metadata"), true)
+                             .toBool();
+  d_->rsyncLogSynchronization =
+      settings.value(QStringLiteral("logging/rsync_synchronization"), true)
+          .toBool();
+  d_->rsyncLogVerification =
+      settings.value(QStringLiteral("logging/rsync_verification"), true).toBool();
   if (!d_->restoreRawRsyncLogging) {
     d_->rawRsyncLogging = d_->rsyncLogEnabledBySettings;
   }

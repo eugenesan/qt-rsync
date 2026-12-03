@@ -149,12 +149,30 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   warning->setWordWrap(true);
   reserveWrappedHeight(warning, 400);
   leftLayout->addWidget(warning);
+  auto* options = new QVBoxLayout();
+  dryRun_ = new QCheckBox(QStringLiteral("Dry run instead of synchronizing"), this);
+  dryRun_->setToolTip(QStringLiteral(
+      "Run the synchronization command with --dry-run and stop there. The "
+      "journal and raw log show the advisory tree-basis lines, mainly useful "
+      "with --fuzzy-tree; no files are written."));
+  options->addWidget(dryRun_);
+  reviewLog_ = new QCheckBox(QStringLiteral("Review the rsync log afterwards"),
+                             this);
+  reviewLog_->setToolTip(QStringLiteral(
+      "Open <profile>-rsync.log in the default text viewer after the run. "
+      "This turns on raw rsync logging temporarily for this run only; the "
+      "Settings choice is not changed. --no-log-file still disables both "
+      "logs for the launch."));
+  options->addWidget(reviewLog_);
+  compareAfter_ = new QCheckBox(QStringLiteral("Compare again after synchronization"), this);
+  compareAfter_->setChecked(true);
+  compareAfter_->setToolTip(QStringLiteral(
+      "Run a fresh dry run as soon as the transfer completes so the "
+      "comparison and overview reflect the new state."));
+  options->addWidget(compareAfter_);
+  connect(dryRun_, &QCheckBox::toggled, this, [this](bool) { updateButtons(); });
+  leftLayout->addLayout(options);
   leftLayout->addStretch(1);
-  details_ = new QLabel(this);
-  details_->setObjectName(QStringLiteral("confirmation-details"));
-  details_->setStyleSheet(QStringLiteral("font-weight: bold;"));
-  details_->setWordWrap(true);
-  leftLayout->addWidget(details_);
   body->addWidget(left);
 
   // Right: the command and the decision rules, in a splitter.
@@ -206,28 +224,11 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
 
   // Bottom: the verification state and the buttons.
   auto* bottom = new QHBoxLayout();
-  dryRun_ = new QCheckBox(QStringLiteral("Dry run before synchronization"), this);
-  dryRun_->setToolTip(QStringLiteral(
-      "Run the synchronization command with --dry-run first. Its advisory "
-      "tree-basis lines reach the journal and the raw rsync log; they are "
-      "not part of the plan and do not write anything. This is mainly useful "
-      "with --fuzzy-tree, where it can show which files would be reused."));
-  bottom->addWidget(dryRun_);
-  reviewLog_ = new QCheckBox(QStringLiteral("Review the rsync log afterwards"),
-                             this);
-  reviewLog_->setToolTip(QStringLiteral(
-      "Open <profile>-rsync.log in the default text viewer after the "
-      "synchronization and before the post-sync comparison. This turns on "
-      "raw rsync logging temporarily for this run only; the Settings choice "
-      "is not changed. --no-log-file still disables both logs for the "
-      "launch."));
-  bottom->addWidget(reviewLog_);
-  compareAfter_ = new QCheckBox(QStringLiteral("Compare again after synchronization"), this);
-  compareAfter_->setChecked(true);
-  compareAfter_->setToolTip(QStringLiteral(
-      "Run a fresh dry run as soon as the transfer completes so the "
-      "comparison and overview reflect the new state."));
-  bottom->addWidget(compareAfter_);
+  details_ = new QLabel(this);
+  details_->setObjectName(QStringLiteral("confirmation-details"));
+  details_->setStyleSheet(QStringLiteral("font-weight: bold;"));
+  details_->setWordWrap(true);
+  bottom->addWidget(details_, 1);
   state_ = new QLabel(this);
   state_->setObjectName(QStringLiteral("verification-state"));
   state_->setWordWrap(true);
@@ -274,11 +275,9 @@ void SyncDialog::setDetails(bool secondDryRun) {
                 "This confirmation is based on decisions verified against the "
                 "reviewed comparison. ");
   details_->setText(note +
-                    QStringLiteral(
-                        "Confirming will launch write-capable rsync for the reviewed "
-                        "Source and Destination. The private decision filter is "
-                        "created for this confirmation and removed after execution."));
-  reserveWrappedHeight(details_, 400);
+                    QStringLiteral("Confirming runs write-capable rsync for the "
+                                   "reviewed plan; its decision filter is temporary."));
+  reserveWrappedHeight(details_, 480);
 }
 
 void SyncDialog::setVerification(bool required, const QString& verifyCommand) {
@@ -326,7 +325,7 @@ void SyncDialog::showCommand(bool verify) {
 void SyncDialog::updateButtons() {
   verify_->setEnabled(!verifying_);
   synchronize_->setEnabled(!verifying_ && (!required_ || verified_));
-  compareAfter_->setEnabled(!verifying_);
+  compareAfter_->setEnabled(!verifying_ && !dryRun_->isChecked());
   dryRun_->setEnabled(!verifying_);
   close_->setText(verifying_ ? QStringLiteral("Stop") : QStringLiteral("Cancel"));
   close_->setToolTip(verifying_ ? QStringLiteral("Stop the verification.")

@@ -35,6 +35,10 @@ class SettingsDialog : public QDialog {
   QLineEdit* diffCommand_ = nullptr;
   QCheckBox* detectInherited_ = nullptr;
   QCheckBox* rawRsync_ = nullptr;
+  QCheckBox* rsyncCompare_ = nullptr;
+  QCheckBox* rsyncMetadata_ = nullptr;
+  QCheckBox* rsyncSynchronization_ = nullptr;
+  QCheckBox* rsyncVerification_ = nullptr;
   QCheckBox* twoPass_ = nullptr;
   QCheckBox* inventoryPreload_ = nullptr;
   QLineEdit* rsyncProgram_ = nullptr;

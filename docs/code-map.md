@@ -136,7 +136,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   100 ms, so rsync never waits for the GUI thread) and is journaled by
   `beginRsyncRun`/`endRsyncRun`; raw output goes to `<profile>-rsync.log` via
   `recordRsyncOutput`, tagged with the run label, when `logging/rsync_output`
-  is on (independent of `logging/enabled`).
+  and the matching per-run key are on (all require `logging/enabled`).
   Run helpers: `beginRsyncRun`/`endRsyncRun`, `recordRsyncOutput`, and
   `reportListingProgress`/`takeListingText` for streamed listing text;
   `setProgressStatus` owns the status bar; `sessionLogTimestamp` formats log

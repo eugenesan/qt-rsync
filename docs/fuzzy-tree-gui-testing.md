@@ -74,9 +74,9 @@ Once the status reads `Comparison complete`:
 1. click the **Synchronize** toolbar button (or press F8) to open the review
    dialog;
 2. confirm the command shows `--fuzzy-tree --info=copy1` and neither
-   `--whole-file` nor `--no-whole-file` (ADR-016). Tick **Dry run before
-   synchronization** here to journal advisory basis lines without writing;
-   it is mainly useful with `--fuzzy-tree`;
+   `--whole-file` nor `--no-whole-file` (ADR-016). Tick **Dry run instead of
+   synchronizing** here to journal advisory basis lines without writing; it
+   is mainly useful with `--fuzzy-tree`;
 3. click **Synchronize Now**;
 4. wait for `Synchronization complete`, then close the window.
 

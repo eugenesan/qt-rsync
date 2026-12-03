@@ -149,9 +149,10 @@ commands, process state, exit codes and stdout/stderr samples go to the
 session journal at `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` and to
 stderr. `--debug` enables the same diagnostics for one launch; the retired
 second checkbox and its `logging/debug` key are not used. Raw rsync output is
-a separate `logging/rsync_output` setting writing `<profile>-rsync.log`; it is
-independent of `logging/enabled`, and `--no-log-file` disables both logs for
-one launch. Neither `--log-file` nor `logging/file` exists any more.
+a separate `logging/rsync_output` setting writing `<profile>-rsync.log`; it
+requires `logging/enabled`, and its sub-keys select Compare, destination
+metadata, Synchronization and Verification. `--no-log-file` disables both logs
+for one launch. Neither `--log-file` nor `logging/file` exists any more.
 
 ## Large-tree benchmark
 

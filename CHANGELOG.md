@@ -40,18 +40,20 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   advertises `--fuzzy-tree` (`Rsync program: …`, `rsync --fuzzy-tree:
   supported|not supported`). The same lines are written when Settings
   changes the program or preference.
-- The review dialog offers an optional dry run before the write (useful
-  mainly with `--fuzzy-tree`) and an optional **Review the rsync log
-  afterwards** action that runs before the post-sync comparison. It is never
-  greyed out and enables raw rsync logging temporarily for that run without
-  changing settings. The Log menu has "Open the rsync log" and a separate
-  "Clear the rsync log" entry, both grayed out when persistent raw logging
-  is off. The clear dialog shows the journal and rsync-log sizes and clears
-  only the selected files.
+- The review dialog offers an optional **Dry run instead of
+  synchronizing** (useful mainly with `--fuzzy-tree`): it runs the sync
+  command with `--dry-run` and stops without writing. Its checkboxes sit under
+  the decisions summary; the "Confirming runs write-capable rsync…" note moved
+  to the bottom row. **Review the rsync log afterwards** is always available
+  and enables raw rsync logging temporarily for that run without changing
+  settings. The Log menu groups open and clear entries consistently; the clear
+  dialog shows both sizes and clears only the selected files.
 - "Log raw rsync output" moved to Settings → Logging next to "Enable logging"
   and now requires it; `--no-log-file` still disables both logs for one
-  launch. The size warning triggers on the combined size and names the
-  journal and rsync-log sizes separately in the message.
+  launch. Its sub-options choose Compare, destination metadata,
+  Synchronization and Verification. The temporary review option always logs
+  its dry run. The size warning triggers on the combined size and names each
+  file's size separately.
 - Edit Profile tooltips explain the delete-timing override needed by plain
   `--fuzzy`, and how `--checksum`, `--inplace` and `--sparse` affect
   `--fuzzy-tree`.
