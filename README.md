@@ -146,8 +146,9 @@ command with `--dry-run` first, journals its advisory tree-basis lines and then
 starts the write. This is mainly useful with a profile that selects
 `--fuzzy-tree`; it does not change the plan. **Review the sync log afterwards**
 opens `<profile>-rsync.log` after the transfer and before the post-sync
-comparison; it is greyed out unless *Log raw rsync output* is enabled. The Log
-button menu has the same "Open the rsync log" entry.
+comparison. It is never greyed out and enables raw rsync logging temporarily
+for that run without changing settings. The Log button menu has an "Open the
+rsync log" entry that requires the persistent setting.
 
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 
@@ -371,7 +372,7 @@ desktop appearance.
 | `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced (`overview/sync-mode`, rsync program, inventory preload, two-pass), tools, colours, comparison options, current profile |
 | `$XDG_STATE_HOME/qt-rsyncstaterc` (default `~/.local/state/qt-rsyncstaterc`) | Window geometry, splitter/layout state and other session state |
 | `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` | Session journal with commands, decisions and diagnostics (when logging is enabled) |
-| `$XDG_CACHE_HOME/qt-rsync/<profile>-rsync.log` | Raw rsync output (when *Log raw rsync output* is enabled; independent of the journal setting) |
+| `$XDG_CACHE_HOME/qt-rsync/<profile>-rsync.log` | Raw rsync output (when *Log raw rsync output* is enabled in Settings → Logging, which also requires *Enable logging*) |
 | `<QDir::tempPath()>/qt-rsync.<PID>/plan.rules` | Decision rules shared by Verify and Synchronize |
 | `<QDir::tempPath()>/qt-rsync.<PID>/rsync-<n>` | One stdout spool file per rsync run |
 | `<QDir::tempPath()>/qt-rsync.<PID>/diff/<filename>` | Remote file staged for the diff tool |
@@ -459,8 +460,9 @@ plus rsync/SSH commands, process state, exit codes and samples of
 stdout/stderr in `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` and standard
 error; the volume is low. It applies immediately, and `--debug` enables the
 same diagnostics for one launch without changing the setting. Raw rsync output
-is controlled separately by *Log raw rsync output* in Advanced;
-`--no-log-file` disables both logs for one launch.
+is controlled separately by *Log raw rsync output* in Settings → Logging;
+it requires *Enable logging* and `--no-log-file` disables both logs for one
+launch. The size warning checks both files.
 
 The qpy-rsync suite in `/home/user/Develop/src/qpy-rsync/tests/unit` is the
 behavioural oracle. `docs/bootstrap.md` is a hand-off prompt for continuing

@@ -69,6 +69,8 @@ class MainWindow : public QMainWindow {
   void reportRsyncProgram();
   void startSynchronization(const core::ProcessSpec& spec);
   void openRsyncLog();
+  void checkLogSizes();
+  void restoreTemporaryRsyncLog();
   void addFilterPattern(const QString& pattern, const QString& path);
   void useAsLocation(const QString& path);
   void runExternalTool(const QString& name, const QString& path, int pane);

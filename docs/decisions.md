@@ -45,8 +45,8 @@ available on the target machines (Qt 6.10.2, CMake ≥3.20, Ninja, GCC 15).
 
 ## ADR-004 — Tests (resolved)
 
-QtTest is the only test suite; the port is complete: **76 core, 140 UI
-(216 test functions, excluding `initTestCase`), plus the `install` CTest
+QtTest is the only test suite; the port is complete: **76 core, 142 UI
+(218 test functions, excluding `initTestCase`), plus the `install` CTest
 target**. CTest has exactly these three targets; the large-tree benchmark is
 opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and is not a CTest test. Both suites
 sandbox XDG config/state/cache into a `QTemporaryDir` and use a fake rsync on
@@ -209,9 +209,12 @@ Neither future mode changes the current passwordless-key-only behaviour.
 sanitized profile basename: `<profile>-journal.log` for the session journal
 and `<profile>-rsync.log` for raw rsync output. The journal path is no longer
 configurable (`logging/file` and `--log-file` are removed). `logging/enabled`
-only gates the journal; `logging/rsync_output` independently enables raw rsync
-logging, and `--no-log-file` disables both for one launch. Raw lines are tagged
-with the rsync run label (for example `[dry run]` or `[verification]`).
+gates both logs: `logging/rsync_output` is a separate Logging-tab checkbox but
+only takes effect while session logging is on. The review dialog can enable
+raw rsync logging temporarily for one synchronization without changing the
+setting. `--no-log-file` disables both for one launch. Raw lines are tagged
+with the rsync run label (for example `[dry run]` or `[verification]`), and
+the size warning checks both files.
 
 Every other transient file lives in one flat directory,
 `<QDir::tempPath()>/qt-rsync.<PID>/`, created in the `MainWindow` constructor
@@ -226,9 +229,10 @@ The PID makes the directory unique, so no random `XXXXXX` suffix is used.
 log path made files hard to find and left stray reports in the XDG cache. One
 per-process directory makes lifecycle and ownership explicit, and deriving all
 names from one sanitized profile basename makes the logs and reports easy to
-correlate. Raw rsync output has different volume and lifetime from the
-journal, so it must not depend on the journal switch. Pre-1.x names and keys
-are unstable: they are ignored, not migrated (ADR-006).
+correlate. Raw rsync output can be much larger than the journal, so it is a
+separate opt-in, but it shares the journal's lifetime and profile name; the
+review-dialog override is the only exception and is scoped to one run.
+Pre-1.x names and keys are unstable: they are ignored, not migrated (ADR-006).
 
 ## ADR-016 — Optional patched-rsync `--fuzzy-tree`
 

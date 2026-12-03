@@ -88,23 +88,34 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             profile_.transfer.mode =
                 static_cast<core::SyncMode>(mode->itemData(index).toInt());
           });
-  auto* deleteTiming = addCombo(
+  deleteTiming_ = addCombo(
       transferForm, QStringLiteral("Delete timing"),
       {{QStringLiteral("Before"), static_cast<int>(core::DeleteTiming::Before)},
        {QStringLiteral("During"), static_cast<int>(core::DeleteTiming::During)},
        {QStringLiteral("Delay"), static_cast<int>(core::DeleteTiming::Delay)},
        {QStringLiteral("After"), static_cast<int>(core::DeleteTiming::After)}},
       static_cast<int>(profile.transfer.deleteTiming));
-  addTip(deleteTiming,
+  const auto deleteTip = [](bool forced) {
+    return QStringLiteral(
+               "When rsync removes destination-only items during a Mirror "
+               "sync.") +
+           (forced ? QStringLiteral(
+                         "\n\n--fuzzy needs --delete-after so a same-directory "
+                         "basis is not deleted before it is used. The choice "
+                         "is forced while fuzzy is selected.")
+                   : QStringLiteral(
+                         "\n\nAll modes work with --fuzzy-tree; rsync defers "
+                         "deletion of a basis used by the transfer."));
+  };
+  addTip(deleteTiming_,
          QStringLiteral(
              "--delete-before / --delete-during / --delete-delay / --delete-after"),
-         QStringLiteral(
-             "When rsync removes destination-only items during a Mirror sync."));
-  connect(deleteTiming, qOverload<int>(&QComboBox::currentIndexChanged), this,
-          [this, deleteTiming](int index) {
+         deleteTip(false));
+  connect(deleteTiming_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+          [this](int index) {
             profile_.transfer.deleteTiming =
                 static_cast<core::DeleteTiming>(
-                    deleteTiming->itemData(index).toInt());
+                    deleteTiming_->itemData(index).toInt());
           });
   optionsLayout->addWidget(transferGroup);
 
@@ -120,7 +131,9 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            profile.transfer.checksum,
            [this](bool on) { profile_.transfer.checksum = on; },
            QStringLiteral("--checksum\nCompare whole-file checksums instead "
-                          "of size and time."));
+                          "of size and time. With --fuzzy-tree this lets files "
+                          "with whole-second timestamps be adopted without "
+                          "transfer after a full checksum check."));
   addCheck(behaviours,
            QStringLiteral("Keep partial files in .rsync-partial"),
            !profile.transfer.partialDir.isEmpty(),
@@ -135,33 +148,48 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            profile.transfer.inplace,
            [this](bool on) { profile_.transfer.inplace = on; },
            QStringLiteral("--inplace\nWrite updated files directly instead "
-                          "of replacing them."));
+                          "of replacing them. With --fuzzy-tree, identical "
+                          "files are copied rather than linked and "
+                          "verify-then-link is skipped."));
   auto* fuzzyRow = new QHBoxLayout();
   fuzzyRow->addWidget(new QLabel(QStringLiteral("Fuzzy basis:"), options));
-  auto* fuzzy = new QComboBox(options);
-  fuzzy->setObjectName(QStringLiteral("fuzzy-combo"));
-  fuzzy->addItem(QStringLiteral("Off"), 0);
-  fuzzy->addItem(QStringLiteral("--fuzzy (same directory)"), 1);
-  fuzzy->addItem(QStringLiteral("--fuzzy-tree (whole destination)"), 2);
-  fuzzy->addItem(QStringLiteral("Both (tree first, fuzzy fallback)"), 3);
+  fuzzy_ = new QComboBox(options);
+  fuzzy_->setObjectName(QStringLiteral("fuzzy-combo"));
+  fuzzy_->addItem(QStringLiteral("Off"), 0);
+  fuzzy_->addItem(QStringLiteral("--fuzzy (same directory)"), 1);
+  fuzzy_->addItem(QStringLiteral("--fuzzy-tree (whole destination)"), 2);
+  fuzzy_->addItem(QStringLiteral("Both (tree first, fuzzy fallback)"), 3);
   const int fuzzyCurrent = profile.transfer.fuzzyTree
                                ? (profile.transfer.fuzzy ? 3 : 2)
                                : (profile.transfer.fuzzy ? 1 : 0);
-  fuzzy->setCurrentIndex(fuzzy->findData(fuzzyCurrent));
-  fuzzy->setToolTip(QStringLiteral(
+  fuzzy_->setCurrentIndex(fuzzy_->findData(fuzzyCurrent));
+  fuzzy_->setToolTip(QStringLiteral(
       "--fuzzy looks only in the file's own directory. --fuzzy-tree searches "
       "the whole destination tree and needs a patched rsync; the startup "
       "journal reports whether the selected binary supports it. With Both, "
       "--fuzzy only serves files left without a tree basis."));
-  connect(fuzzy, qOverload<int>(&QComboBox::currentIndexChanged), this,
-          [this, fuzzy](int) {
-            const int choice = fuzzy->currentData().toInt();
-            profile_.transfer.fuzzy = (choice == 1 || choice == 3);
-            profile_.transfer.fuzzyTree = (choice == 2 || choice == 3);
-          });
-  fuzzyRow->addWidget(fuzzy);
+  const auto syncFuzzyDelete = [this, deleteTip]() {
+    const int choice = fuzzy_->currentData().toInt();
+    profile_.transfer.fuzzy = (choice == 1 || choice == 3);
+    profile_.transfer.fuzzyTree = (choice == 2 || choice == 3);
+    const bool forced = profile_.transfer.fuzzy;
+    if (forced) {
+      deleteTiming_->setCurrentIndex(
+          deleteTiming_->findData(static_cast<int>(core::DeleteTiming::After)));
+      profile_.transfer.deleteTiming = core::DeleteTiming::After;
+    }
+    deleteTiming_->setEnabled(!forced);
+    addTip(deleteTiming_,
+           QStringLiteral("--delete-before / --delete-during / --delete-delay / "
+                          "--delete-after"),
+           deleteTip(forced));
+  };
+  connect(fuzzy_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+          [syncFuzzyDelete](int) { syncFuzzyDelete(); });
+  fuzzyRow->addWidget(fuzzy_);
   fuzzyRow->addStretch(1);
   behaviours->addLayout(fuzzyRow);
+  syncFuzzyDelete();
   addCheck(behaviours, QStringLiteral("Use whole-file transfers"),
            profile.transfer.wholeFile,
            [this](bool on) { profile_.transfer.wholeFile = on; },
@@ -186,7 +214,10 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   addCheck(behaviours, QStringLiteral("Transfer sparse files efficiently"),
            profile.transfer.sparse,
            [this](bool on) { profile_.transfer.sparse = on; },
-           QStringLiteral("--sparse\nStore sequences of zeroes efficiently."));
+           QStringLiteral("--sparse\nStore sequences of zeroes efficiently. "
+                          "With --fuzzy-tree this skips reflink cloning and "
+                          "verify-then-link, so only network transfer is "
+                          "saved."));
   optionsLayout->addWidget(behavioursGroup);
 
   // Conflict policy.

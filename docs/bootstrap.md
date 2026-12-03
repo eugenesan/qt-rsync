@@ -114,8 +114,8 @@ without agent/askpass".
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (76 cases) and `tests/test_ui.cpp` (140 cases)
-  — 216 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (76 cases) and `tests/test_ui.cpp` (142 cases)
+  — 218 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -141,7 +141,9 @@ without agent/askpass".
   config; `main-window/*` and `comparison/flat-*` are state at
   `$XDG_STATE_HOME/qt-rsyncstaterc`); writes are debounced 1 s via
   `queueSetting()`/`flushSettings()`. Session/rsync logs are
-  `<profile>-journal.log` / `<profile>-rsync.log` in the XDG cache; temporary
+  `<profile>-journal.log` / `<profile>-rsync.log` in the XDG cache; the raw
+  log needs `logging/enabled` and its own `logging/rsync_output` checkbox;
+  temporary
   rules, spools, diff staging and reports live in one `qt-rsync.<PID>`
   directory under the system temp path and are removed at window destruction
   (ADR-015). No old filenames or keys are read.
@@ -342,8 +344,8 @@ round-trips; see `docs/testing.md`.
   diff staging and mismatch reports. ADR-016 records the optional patched-rsync
   `--fuzzy-tree` support: sync-only per-profile option, one-retry fallback
   and a post-sync advisory aggregate.
-- `docs/testing.md` — commands, oracle strategy, current 216-case status
-  (76 core, 140 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 218-case status
+  (76 core, 142 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark, optional patched-rsync integration and remote smoke
   safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote

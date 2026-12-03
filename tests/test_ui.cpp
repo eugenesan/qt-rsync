@@ -195,6 +195,7 @@ class UiTest : public QObject {
   void newComparisonSelectsFirstItem();
   void checkStateEditsGoThroughTheDecisionStore();
   void settingsDialogPersistsDiagnostics();
+  void rsyncLogRequiresSessionLogging();
   void profileEditorSelectsFuzzyOption();
   void syncDialogOffersDryRunAndLogReview();
   void syncDryRunPrecedesTheWriteRun();
@@ -337,6 +338,7 @@ class UiTest : public QObject {
   void compareShowsFileListPhase();
   void profileLockReleasedWhenWindowDestroyed();
   void journalWarnsWhenLogIsLarge();
+  void rsyncLogSizeIsMonitored();
 };
 
 void UiTest::initTestCase() {
@@ -608,6 +610,43 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QVERIFY(settings.value(QStringLiteral("logging/timing")).toBool());
 }
 
+void UiTest::rsyncLogRequiresSessionLogging() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  ui::SettingsDialog dialog;
+  const auto findBox = [&dialog](const QString& text) {
+    for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+      if (box->text() == text) return box;
+    }
+    return static_cast<QCheckBox*>(nullptr);
+  };
+  auto* session = findBox(QStringLiteral("Enable logging"));
+  auto* raw = findBox(QStringLiteral("Log raw rsync output"));
+  QVERIFY(session != nullptr && raw != nullptr);
+  session->setChecked(true);
+  raw->setChecked(true);
+  QVERIFY(raw->isEnabled());
+  session->setChecked(false);
+  QVERIFY(!raw->isEnabled());
+  QVERIFY(!raw->isChecked());
+  for (QDialogButtonBox* buttons : dialog.findChildren<QDialogButtonBox*>()) {
+    for (QAbstractButton* button : buttons->buttons()) {
+      if (button->text().contains(QStringLiteral("OK"))) {
+        const_cast<QAbstractButton*>(button)->click();
+      }
+    }
+  }
+  core::storage::Settings settings;
+  QVERIFY(!settings.value(QStringLiteral("logging/enabled")).toBool());
+  QVERIFY(!settings.value(QStringLiteral("logging/rsync_output")).toBool());
+}
+
 void UiTest::profileEditorSelectsFuzzyOption() {
   core::SyncProfile profile;
   ui::ProfileEditorDialog dialog(profile);
@@ -662,18 +701,18 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   QVERIFY(dry != nullptr);
   QVERIFY(dry->isEnabled());
   QVERIFY(dry->toolTip().contains(QStringLiteral("--fuzzy-tree")));
-  auto* review = findBox(dialog, QStringLiteral("Review the sync log"));
+  auto* review = findBox(dialog, QStringLiteral("Review the rsync log"));
   QVERIFY(review != nullptr);
-  QVERIFY(!review->isEnabled());
+  QVERIFY(review->isEnabled());
   QVERIFY(!review->isChecked());
-  QVERIFY(review->toolTip().contains(QStringLiteral("Log raw rsync output")));
+  QVERIFY(review->toolTip().contains(QStringLiteral("temporarily")));
 
   ui::SyncDialog logged(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
-                        false, false, QStringLiteral("rsync"), false, true);
-  auto* loggedReview = findBox(logged, QStringLiteral("Review the sync log"));
+                        false, false, QStringLiteral("rsync"), false);
+  auto* loggedReview = findBox(logged, QStringLiteral("Review the rsync log"));
   QVERIFY(loggedReview != nullptr);
   QVERIFY(loggedReview->isEnabled());
-  QVERIFY(loggedReview->isChecked());
+  QVERIFY(!loggedReview->isChecked());
 }
 
 void UiTest::syncDryRunPrecedesTheWriteRun() {
@@ -1694,7 +1733,7 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
     QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
     QVERIFY(settings.open(QIODevice::WriteOnly));
     // The rsync check (a second dry run) is opt-in, as in qpy.
-    settings.write("[logging]\nrsync_output=true\nenabled=false\n"
+    settings.write("[logging]\nrsync_output=true\nenabled=true\n"
                    "[verification]\nenabled=true\nrsync=true\n");
   }
   QFile file(dir.path() + QStringLiteral("/rsync"));
@@ -1756,9 +1795,9 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   QVERIFY(rawText.contains("[dry run]"));
   QVERIFY(rawText.contains("[verification]"));
   QVERIFY(rawText.contains("[destination listing]"));
-  // logging/enabled=false disabled only the journal; raw output still exists.
-  QVERIFY(!QFile::exists(dir.path() +
-                         QStringLiteral("/cache/qt-rsync/bench-journal.log")));
+  // Raw rsync logging requires the session journal to be enabled too.
+  QVERIFY(QFile::exists(dir.path() +
+                        QStringLiteral("/cache/qt-rsync/bench-journal.log")));
   qputenv("PATH", oldPath);
 }
 
@@ -6152,11 +6191,75 @@ void UiTest::journalWarnsWhenLogIsLarge() {
     auto* journal = window.findChild<QPlainTextEdit*>();
     QVERIFY(journal != nullptr);
     QVERIFY(journal->toPlainText().contains(
-        QStringLiteral("Warning: the journal reached 1 MB")));
+        QStringLiteral("Warning: a log file reached 1 MB")));
   }
   QFile::remove(logPath);
   settings.setValue(QStringLiteral("logging/size_warning_mb"), 1024);
   core::storage::setCurrentProfilePath(previous);
+}
+
+void UiTest::rsyncLogSizeIsMonitored() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  EnvGuard pathEnv("PATH");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  QDir().mkpath(dir.path() + QStringLiteral("/config/qt-rsync"));
+  {
+    QFile settings(dir.path() + QStringLiteral("/config/qt-rsync/settingsrc"));
+    QVERIFY(settings.open(QIODevice::WriteOnly));
+    settings.write("[logging]\nenabled=true\nrsync_output=true\n"
+                   "size_warning_mb=1\n");
+  }
+  const QString rawPath =
+      dir.path() + QStringLiteral("/cache/qt-rsync/bigraw-rsync.log");
+  QFileInfo(rawPath).absoluteDir().mkpath(QStringLiteral("."));
+  {
+    QFile raw(rawPath);
+    QVERIFY(raw.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(raw.write(QByteArray(1024 * 1024 + 1, 'x')) > 0);
+  }
+
+  QTemporaryDir bin;
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write("#!/bin/sh\n"
+               "case \"$*\" in\n"
+               "  *--list-only*) exit 0 ;;\n"
+               "  *--dry-run*) printf '%s\\n' "
+               "'>f+++++++++|qpy-rsync|1|qpy-rsync||qpy-rsync|a.txt'; exit 0 ;;\n"
+               "esac\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  qputenv("PATH", (bin.path() + ':' +
+                   QString::fromLocal8Bit(qgetenv("PATH"))).toLocal8Bit());
+
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("bigraw");
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
+  const QString profilePath =
+      core::paths::profilesDirectory() + QStringLiteral("/bigraw.json");
+  core::storage::saveProfile(profilePath, profile);
+
+  ui::MainWindow window;
+  QMetaObject::invokeMethod(&window, "loadProfileFile",
+                            Q_ARG(QString, profilePath));
+  QAbstractButton* compare = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+  }
+  QVERIFY(compare != nullptr);
+  compare->click();
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
+  QVERIFY2(journalText(window).contains(
+               QStringLiteral("Warning: a log file reached 1 MB")),
+           qPrintable(journalText(window)));
 }
 
 void UiTest::unchangedInventoryKeepsFocusAndRows() {

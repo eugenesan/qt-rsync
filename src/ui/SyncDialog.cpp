@@ -49,8 +49,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        const core::ExecutionPlan& plan,
                        const QString& filterFilePath, QWidget* parent,
                        bool verified, bool secondDryRun,
-                       const QString& rsyncProgram, bool fuzzyTree,
-                       bool rsyncLogEnabled)
+                       const QString& rsyncProgram, bool fuzzyTree)
     : QDialog(parent), verified_(verified) {
   setWindowTitle(QStringLiteral("Review synchronization"));
   // Wide rather than tall: room for long command and rule lines and for the
@@ -214,14 +213,14 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
       "not part of the plan and do not write anything. This is mainly useful "
       "with --fuzzy-tree, where it can show which files would be reused."));
   bottom->addWidget(dryRun_);
-  reviewLog_ = new QCheckBox(QStringLiteral("Review the sync log afterwards"), this);
+  reviewLog_ = new QCheckBox(QStringLiteral("Review the rsync log afterwards"),
+                             this);
   reviewLog_->setToolTip(QStringLiteral(
       "Open <profile>-rsync.log in the default text viewer after the "
-      "synchronization, before the post-sync comparison. Requires Settings "
-      "> Advanced > Log raw rsync output; --no-log-file disables it for the "
-      "whole launch."));
-  reviewLog_->setChecked(rsyncLogEnabled);
-  reviewLog_->setEnabled(rsyncLogEnabled);
+      "synchronization and before the post-sync comparison. This turns on "
+      "raw rsync logging temporarily for this run only; the Settings choice "
+      "is not changed. --no-log-file still disables both logs for the "
+      "launch."));
   bottom->addWidget(reviewLog_);
   compareAfter_ = new QCheckBox(QStringLiteral("Compare again after synchronization"), this);
   compareAfter_->setChecked(true);
@@ -415,8 +414,7 @@ bool SyncDialog::dryRunRequested() const {
 }
 
 bool SyncDialog::reviewLogRequested() const {
-  return reviewLog_ != nullptr && reviewLog_->isEnabled() &&
-         reviewLog_->isChecked();
+  return reviewLog_ != nullptr && reviewLog_->isChecked();
 }
 
 }  // namespace qt_rsync::ui

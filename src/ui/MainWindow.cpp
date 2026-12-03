@@ -476,9 +476,12 @@ class MainWindow::Private {
   // Journal size warning (Settings > Advanced), once per opened log.
   int logSizeWarningMb = 1024;
   bool logSizeWarned = false;
-  // Raw rsync output goes to <profile>-rsync.log independently of whether the
-  // session journal is enabled.
+  // Raw rsync logging needs the session journal enabled. The review dialog
+  // can turn it on temporarily for one run without changing the setting.
+  bool rsyncLogEnabledBySettings = false;
   bool rawRsyncLogging = false;
+  bool previousRawRsyncLogging = false;
+  bool restoreRawRsyncLogging = false;
   QFile* rsyncLogFile = nullptr;
   struct RsyncRun {
     QString label;
@@ -815,13 +818,15 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       QAction* openRsync = menu->addAction(QStringLiteral("Open the rsync log"));
       openRsync->setToolTip(QStringLiteral(
           "Open <profile>-rsync.log with the default text viewer. Requires "
-          "Settings > Advanced > Log raw rsync output; --no-log-file disables "
-          "it for the launch."));
+          "Enable logging and Log raw rsync output in Settings > Logging; "
+          "--no-log-file disables it for the launch."));
       connect(openRsync, &QAction::triggered, button, [this]() {
         openRsyncLog();
       });
       connect(menu, &QMenu::aboutToShow, button,
-              [this, openRsync]() { openRsync->setEnabled(d_->rawRsyncLogging); });
+              [this, openRsync]() {
+                openRsync->setEnabled(d_->rsyncLogEnabledBySettings);
+              });
       QAction* clear = menu->addAction(QStringLiteral("Clear Log"));
       connect(clear, &QAction::triggered, button, clearLog);
     }
@@ -1916,15 +1921,7 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
     d_->logFile->write(
         (sessionLogTimestamp() + QLatin1Char(' ') + text + QLatin1Char('\n')).toUtf8());
     d_->logFile->flush();
-    if (!d_->logSizeWarned && d_->logSizeWarningMb > 0 &&
-        d_->logFile->size() >=
-            static_cast<qint64>(d_->logSizeWarningMb) * 1024 * 1024) {
-      d_->logSizeWarned = true;
-      appendJournalLine(
-          QStringLiteral("Warning: the journal reached %1 MB. Use the Log "
-                         "button's menu to Clear Log.")
-              .arg(d_->logSizeWarningMb));
-    }
+    checkLogSizes();
   }
   d_->journalWriteNs += writeClock.nsecsElapsed();
 }
@@ -2987,7 +2984,7 @@ void MainWindow::synchronize() {
 
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
                     d_->verified, d_->verifiedByDryRun, d_->rsyncProgram,
-                    useFuzzyTree, d_->rawRsyncLogging);
+                    useFuzzyTree);
   // Verify lives here. With verification enabled in Settings it is
   // required: Synchronize Now waits for a successful Verify.
   {
@@ -3013,6 +3010,11 @@ void MainWindow::synchronize() {
   if (result != QDialog::Accepted) return;
   d_->compareAfterSync = dialog.compareAfterSync();
   d_->reviewSyncLog = dialog.reviewLogRequested();
+  if (d_->reviewSyncLog && !d_->noLogFileForLaunch) {
+    d_->previousRawRsyncLogging = d_->rawRsyncLogging;
+    d_->restoreRawRsyncLogging = true;
+    d_->rawRsyncLogging = true;
+  }
   if (dialog.dryRunRequested()) {
     core::ProcessSpec dry = spec;
     dry.arguments.prepend(QStringLiteral("--dry-run"));
@@ -3072,7 +3074,8 @@ void MainWindow::startSynchronization(const core::ProcessSpec& spec) {
 
 void MainWindow::openRsyncLog() {
   if (!d_->rawRsyncLogging) {
-    setStatus(QStringLiteral("Raw rsync logging is disabled in Settings."));
+    setStatus(QStringLiteral(
+        "Raw rsync logging is disabled (Settings > Logging)."));
     return;
   }
   const QString path = core::paths::rsyncLogPath(d_->logProfile);
@@ -3083,11 +3086,33 @@ void MainWindow::openRsyncLog() {
   QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
+void MainWindow::checkLogSizes() {
+  if (d_->logSizeWarned || d_->logSizeWarningMb <= 0) return;
+  const qint64 limit =
+      static_cast<qint64>(d_->logSizeWarningMb) * 1024 * 1024;
+  const auto tooBig = [limit](QFile* file) {
+    return file != nullptr && file->isOpen() && file->size() >= limit;
+  };
+  if (!tooBig(d_->logFile) && !tooBig(d_->rsyncLogFile)) return;
+  d_->logSizeWarned = true;
+  appendJournalLine(
+      QStringLiteral("Warning: a log file reached %1 MB. Use the Log "
+                     "button's menu to Clear Log.")
+          .arg(d_->logSizeWarningMb));
+}
+
+void MainWindow::restoreTemporaryRsyncLog() {
+  if (!d_->restoreRawRsyncLogging) return;
+  d_->rawRsyncLogging = d_->previousRawRsyncLogging;
+  d_->restoreRawRsyncLogging = false;
+}
+
 void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) {
   setOperationControls(false);
   d_->pauseButton->setChecked(false);
   if (d_->cancelled) {
     d_->cancelled = false;
+    restoreTemporaryRsyncLog();
     if (d_->verifying) {
       notifyVerification(SyncDialog::Outcome::Cancelled,
                          QStringLiteral("Verification stopped."), true);
@@ -3177,6 +3202,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
   }
   if (d_->syncDryRun) {
     if (!ok) {
+      restoreTemporaryRsyncLog();
       appendJournalLine(QStringLiteral("Synchronization dry run failed: ") +
                         failure());
       setStatus(QStringLiteral("Synchronization dry run failed: %1")
@@ -3204,6 +3230,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
         QStringLiteral("State: Stale after synchronization"));
     d_->stateLabel->setStyleSheet(QStringLiteral("color: #EA580C;"));
     if (!ok) {
+      restoreTemporaryRsyncLog();
       appendJournalLine(QStringLiteral("Synchronization failed: ") + failure());
       setStatus(QStringLiteral("Synchronization failed: %1").arg(failure()));
       playCompletionSound(QStringLiteral("error"));
@@ -3222,6 +3249,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     // Reviewing the raw log comes before the post-sync comparison when both
     // were chosen in the review dialog.
     if (d_->reviewSyncLog) openRsyncLog();
+    restoreTemporaryRsyncLog();
     if (d_->compareAfterSync) startCompare();
     return;
   }
@@ -3844,7 +3872,11 @@ void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
     start = index + 1;
   }
   partial.remove(0, start);
-  if (!out.isEmpty()) d_->rsyncLogFile->write(out);
+  if (!out.isEmpty()) {
+    d_->rsyncLogFile->write(out);
+    d_->rsyncLogFile->flush();
+    checkLogSizes();
+  }
 }
 
 void MainWindow::endRsyncRun(QProcess* process) {
@@ -4321,11 +4353,16 @@ void MainWindow::refreshDiagnosticsSettings() {
   core::setPerfEnabled(diagnostics);
   core::setPerfLogPath(d_->noLogFileForLaunch ? QByteArray()
                                              : d_->logPath.toLocal8Bit());
-  // Decoupled from logging/enabled: only --no-log-file turns off raw rsync
-  // output for this launch.
-  d_->rawRsyncLogging =
+  // The raw rsync log is a separate checkbox but requires the session journal.
+  // --no-log-file turns both off for the launch; the review dialog can enable
+  // the raw log temporarily for one synchronization.
+  d_->rsyncLogEnabledBySettings =
       !d_->noLogFileForLaunch &&
+      settings.value(QStringLiteral("logging/enabled"), true).toBool() &&
       settings.value(QStringLiteral("logging/rsync_output"), false).toBool();
+  if (!d_->restoreRawRsyncLogging) {
+    d_->rawRsyncLogging = d_->rsyncLogEnabledBySettings;
+  }
   d_->logSizeWarningMb =
       settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt();
 }

@@ -32,7 +32,7 @@ class SyncDialog : public QDialog {
       const QString& filterFilePath, QWidget* parent = nullptr,
       bool verified = false, bool secondDryRun = false,
       const QString& rsyncProgram = QStringLiteral("rsync"),
-      bool fuzzyTree = false, bool rsyncLogEnabled = false);
+      bool fuzzyTree = false);
 
   // required: Synchronize Now waits for a successful Verify (the dialog then
   // shows and defaults to Verify). verifyCommand: the rsync command Verify

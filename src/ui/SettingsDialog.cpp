@@ -253,14 +253,28 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   sessionLogging_->setToolTip(
       QStringLiteral(
           "Writes the journal to <profile>-journal.log in "
-          "$XDG_CACHE_HOME/qt-rsync. Raw rsync output has its own setting in "
-          "Advanced and is not affected by this one."));
+          "$XDG_CACHE_HOME/qt-rsync and allows the separate raw rsync log."));
   loggingForm->addRow(QString(), sessionLogging_);
+  rawRsync_ = new QCheckBox(QStringLiteral("Log raw rsync output"), logging);
+  rawRsync_->setChecked(
+      settings.value(QStringLiteral("logging/rsync_output"), false).toBool());
+  rawRsync_->setEnabled(sessionLogging_->isChecked());
+  rawRsync_->setToolTip(QStringLiteral(
+      "Off by default. Writes every rsync output line to "
+      "<profile>-rsync.log beside the journal; the name comes from the same "
+      "profile. Needs Enable logging, can grow very large, and is disabled "
+      "for a launch by --no-log-file."));
+  loggingForm->addRow(QString(), rawRsync_);
+  connect(sessionLogging_, &QCheckBox::toggled, this, [this](bool on) {
+    rawRsync_->setEnabled(on);
+    if (!on) rawRsync_->setChecked(false);
+  });
   auto* loggingNote = new QLabel(
       QStringLiteral(
-          "The journal is written to <profile>-journal.log in "
-          "$XDG_CACHE_HOME/qt-rsync; the toolbar button opens it. Raw rsync "
-          "output goes to <profile>-rsync.log when enabled in Advanced."),
+          "The journal is <profile>-journal.log and the optional raw rsync "
+          "log is <profile>-rsync.log under $XDG_CACHE_HOME/qt-rsync; the "
+          "toolbar button opens the journal and its menu can open the raw "
+          "log."),
       logging);
   loggingNote->setWordWrap(true);
   loggingForm->addRow(QString(), loggingNote);
@@ -459,18 +473,6 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
           "would produce a review on every sync. Leave off unless those "
           "deletions should be confirmed explicitly."));
   advancedLayout->addWidget(detectInherited_);
-  rawRsync_ = new QCheckBox(QStringLiteral("Log raw rsync output"), advanced);
-  rawRsync_->setChecked(
-      settings.value(QStringLiteral("logging/rsync_output"), false).toBool());
-  rawRsync_->setToolTip(
-      QStringLiteral(
-          "Off by default. Writes every itemized rsync record to the rsync "
-          "log file (<profile>-rsync.log). On a large tree this can add "
-          "hundreds of MB per comparison and costs measurable time. It works "
-          "even when the session journal is disabled; --no-log-file turns "
-          "both logs off for one launch. Application events and timing lines "
-          "are always written to the session journal."));
-  advancedLayout->addWidget(rawRsync_);
   twoPass_ = new QCheckBox(
       QStringLiteral("Use two rsync runs for destination metadata"), advanced);
   twoPass_->setChecked(
@@ -613,7 +615,8 @@ void SettingsDialog::save() {
                     diffCommand_->text().trimmed());
   settings.setValue(QStringLiteral("tools/commands"), commands);
   settings.setValue(QStringLiteral("decisions/detect-inherited"), detectInherited_->isChecked());
-  settings.setValue(QStringLiteral("logging/rsync_output"), rawRsync_->isChecked());
+  settings.setValue(QStringLiteral("logging/rsync_output"),
+                    sessionLogging_->isChecked() && rawRsync_->isChecked());
   settings.setValue(QStringLiteral("advanced/dest_metadata_two_pass"), twoPass_->isChecked());
   settings.setValue(QStringLiteral("advanced/inventory_preload"), inventoryPreload_->isChecked());
   const QString program = rsyncProgram_->text().trimmed();

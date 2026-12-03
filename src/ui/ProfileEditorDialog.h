@@ -4,6 +4,8 @@
 
 #include "core/Profile.h"
 
+class QComboBox;
+
 namespace qt_rsync::ui {
 
 // Edits the transfer, preservation, backup and filter options of a profile.
@@ -19,6 +21,8 @@ class ProfileEditorDialog : public QDialog {
 
  private:
   core::SyncProfile profile_;
+  QComboBox* deleteTiming_ = nullptr;
+  QComboBox* fuzzy_ = nullptr;
 };
 
 }  // namespace qt_rsync::ui

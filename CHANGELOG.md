@@ -22,8 +22,7 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   offered.
 - Added `src/core/RsyncCapabilities.cpp` with a cached `--help` capability
   probe (keyed by resolved path, size and mtime) and the narrow remote
-  fallback signature. Settings acceptance now also reloads the rsync program
-  and the new preference.
+  fallback signature. Settings acceptance now also reloads the rsync program.
 - The interim `--no-whole-file` has been removed after smoke tests on both
   tmpfs and Btrfs. The patched rsync now chooses delta updates per file on
   local copies where reflinks work, and qt-rsync passes no conflicting
@@ -42,11 +41,18 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   supported|not supported`). The same lines are written when Settings
   changes the program or preference.
 - The review dialog offers an optional dry run before the write (useful
-  mainly with `--fuzzy-tree`) and an optional raw-log review that runs before
-  the post-sync comparison. The latter is disabled when raw rsync logging is
-  off. The Log button menu also has an "Open the rsync log" entry, grayed out
-  under the same condition.
-- Test counts: 76 core and 140 UI cases (216).
+  mainly with `--fuzzy-tree`) and an optional **Review the rsync log
+  afterwards** action that runs before the post-sync comparison. It is never
+  greyed out and enables raw rsync logging temporarily for that run without
+  changing settings. The Log button menu also has an "Open the rsync log"
+  entry, grayed out when persistent raw logging is off.
+- "Log raw rsync output" moved to Settings → Logging next to "Enable logging"
+  and now requires it; `--no-log-file` still disables both logs for one
+  launch. The size warning now checks both the journal and the raw rsync log.
+- Edit Profile tooltips explain the delete-timing override needed by plain
+  `--fuzzy`, and how `--checksum`, `--inplace` and `--sparse` affect
+  `--fuzzy-tree`.
+- Test counts: 76 core and 142 UI cases (218).
 
 ## 0.3.2 — 2026-11-29
 
