@@ -45,6 +45,7 @@
 #include <QMessageBox>
 #include <QMenuBar>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeView>
 #include <QImage>
 #include <QShortcut>
@@ -300,6 +301,7 @@ class UiTest : public QObject {
   void diffToolIsFirstNonRemovableToolsRow();
   void diffToolCanOpenDirectories();
   void searchResultTakesFocusAndEscapeRestoresOrigin();
+  void heldShiftShowsFocusedItemTooltip();
 
   // Ported from qpy (batch A)
   void overviewMenuOffersUseAsLocation();
@@ -5249,6 +5251,41 @@ void UiTest::searchResultTakesFocusAndEscapeRestoresOrigin() {
   QVERIFY(jumped->currentIndex().row() > rowBefore);
   QTest::keyClick(&window, Qt::Key_D, Qt::ControlModifier);
   QVERIFY(qobject_cast<QTableView*>(QApplication::focusWidget()) != nullptr);
+}
+
+void UiTest::heldShiftShowsFocusedItemTooltip() {
+  ui::ComparisonView view;
+  core::Change file;
+  file.path = QStringLiteral("docs/a.txt");
+  file.action = core::Action::Create;
+  file.kind = core::Kind::File;
+  file.itemizedCode = QStringLiteral(".f...p.....");
+  view.setChanges({file});
+  view.show();
+  QTest::qWait(10);
+  view.selectPath(QStringLiteral("docs/a.txt"));
+  const auto panes = view.findChildren<QTableView*>();
+  QToolTip::hideText();
+
+  panes.at(0)->setFocus();
+  QTest::keyPress(panes.at(0), Qt::Key_Shift);
+  QTest::qWait(120);
+  QVERIFY(!QToolTip::isVisible());
+  QTRY_VERIFY_WITH_TIMEOUT(QToolTip::isVisible(), 1000);
+  QVERIFY(QToolTip::text().contains(QStringLiteral("docs/a.txt")));
+  QTest::keyRelease(panes.at(0), Qt::Key_Shift);
+  QTRY_VERIFY_WITH_TIMEOUT(!QToolTip::isVisible(), 1500);
+
+  // The decision pane supplies the richer status/report tooltip.
+  panes.at(1)->setFocus();
+  QTest::keyPress(panes.at(1), Qt::Key_Shift);
+  QTRY_VERIFY_WITH_TIMEOUT(QToolTip::isVisible(), 1000);
+  QVERIFY(QToolTip::text().contains(QStringLiteral("Status:")));
+  QVERIFY(QToolTip::text().contains(QStringLiteral("docs/a.txt")));
+  QTest::mouseMove(panes.at(1)->viewport());
+  QTRY_VERIFY_WITH_TIMEOUT(!QToolTip::isVisible(), 1500);
+  QTest::keyRelease(panes.at(1), Qt::Key_Shift);
+  QToolTip::hideText();
 }
 
 void UiTest::overviewMenuOffersUseAsLocation() {

@@ -230,7 +230,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  78 core and 152 UI cases (230) plus the `install` CTest target.
+  78 core and 153 UI cases (231) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.

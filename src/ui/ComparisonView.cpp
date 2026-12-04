@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QEvent>
 #include <QHash>
 #include <QKeyEvent>
 #include <QHeaderView>
@@ -17,6 +18,7 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QToolTip>
 #include <QHBoxLayout>
 #include <QTableView>
 
@@ -276,6 +278,17 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
               onSortIndicatorChanged(i, section, order);
             });
   }
+
+  // A held Shift reveals the tooltip of the item under the keyboard focus,
+  // like the hover tooltip but without moving the mouse.
+  tooltipHoldTimer_.setSingleShot(true);
+  tooltipHoldTimer_.setInterval(250);
+  tooltipExpireTimer_.setSingleShot(true);
+  connect(&tooltipHoldTimer_, &QTimer::timeout,
+          this, &ComparisonView::showFocusedItemTooltip);
+  connect(&tooltipExpireTimer_, &QTimer::timeout,
+          this, &ComparisonView::hideFocusedItemTooltip);
+  qApp->installEventFilter(this);
 }
 
 void ComparisonView::setExternalTools(const QVector<core::ExternalTool>& tools) {
@@ -1173,6 +1186,74 @@ void ComparisonView::foldAll(bool collapse) {
   if (!store_.visible.empty()) selectRow(0);
   for (QTableView* view : views_) view->viewport()->update();
   emit viewChanged();
+}
+
+bool ComparisonView::eventFilter(QObject* watched, QEvent* event) {
+  Q_UNUSED(watched)
+  const auto isKey = [](QEvent::Type type) {
+    return type == QEvent::KeyPress || type == QEvent::KeyRelease;
+  };
+  if (isKey(event->type())) {
+    auto* key = static_cast<QKeyEvent*>(event);
+    if (event->type() == QEvent::KeyPress && key->key() == Qt::Key_Shift &&
+        !key->isAutoRepeat()) {
+      hideFocusedItemTooltip();
+      if (focusedPane() >= 0) tooltipHoldTimer_.start();
+      return false;
+    }
+    if (event->type() == QEvent::KeyRelease && key->key() == Qt::Key_Shift &&
+        !key->isAutoRepeat()) {
+      tooltipHoldTimer_.stop();
+    }
+    // Any other real key press or release dismisses the tooltip; auto-repeat
+    // does not, or a held modifier would close it as soon as it appeared.
+    if (tooltipShown_ && !key->isAutoRepeat()) hideFocusedItemTooltip();
+    return false;
+  }
+  if (tooltipShown_) {
+    switch (event->type()) {
+      case QEvent::MouseButtonPress:
+      case QEvent::MouseButtonRelease:
+      case QEvent::MouseButtonDblClick:
+      case QEvent::MouseMove:
+      case QEvent::Wheel:
+      case QEvent::FocusOut:
+      case QEvent::ApplicationStateChange:
+        hideFocusedItemTooltip();
+        break;
+      default:
+        break;
+    }
+  }
+  return false;
+}
+
+void ComparisonView::showFocusedItemTooltip() {
+  const int pane = focusedPane();
+  if (pane < 0 || pane >= views_.size()) return;
+  QTableView* view = views_[pane];
+  const QModelIndex current = view->currentIndex();
+  if (!current.isValid()) return;
+  const QModelIndex index =
+      view->model()->index(current.row(), visibleColumn(pane));
+  if (!index.isValid()) return;
+  const QString text = index.data(Qt::ToolTipRole).toString();
+  if (text.isEmpty()) return;
+  view->scrollTo(index, QAbstractItemView::EnsureVisible);
+  QRect rect = view->visualRect(index);
+  if (rect.isEmpty()) return;
+  const QPoint pos = view->viewport()->mapToGlobal(rect.center());
+  QToolTip::showText(pos, text, view, QRect(), 10000);
+  tooltipShown_ = true;
+  tooltipExpireTimer_.start(10000);
+}
+
+void ComparisonView::hideFocusedItemTooltip() {
+  tooltipHoldTimer_.stop();
+  tooltipExpireTimer_.stop();
+  if (!tooltipShown_) return;
+  tooltipShown_ = false;
+  QToolTip::hideText();
 }
 
 void ComparisonView::showContextMenu(int pane, const QPoint& position) {

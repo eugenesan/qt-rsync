@@ -259,6 +259,7 @@ audio files are bundled with qt-rsync.
 | Ctrl+G / Ctrl+Shift+G | find next / previous; focus moves to the result |
 | Ctrl+S / Ctrl+D / Ctrl+N / Ctrl+W | focus the Source / Destination / Decisions / Overview pane |
 | Tab / Shift+Tab | cycle focus between Source, Decisions and Destination |
+| hold Shift | after 250 ms, show the focused item's tooltip; release or any key/pointer event closes it |
 | Ctrl+[ / Ctrl+] | focus the Source / Destination location field (Esc ends editing) |
 | Alt / Ctrl+1..6, 8, 9 | click / invert Excluded, the five actions, Show unchanged, the directory filter (there is no 7) |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous layout |
@@ -283,6 +284,11 @@ Typing in the search field moves the selection but keeps the cursor there;
 Ctrl+G, Ctrl+Shift+G and Enter jump to the result and give the keyboard to
 the pane where the search started. Pressing Esc in the search field clears
 the search and restores that pane and its previously selected row.
+
+Holding **Shift** for a quarter second while a comparison pane has focus
+shows the same tooltip the item has on hover, without moving the mouse. It
+closes when Shift is released, on any other keyboard or pointer event, when
+the window loses focus, or after ten seconds.
 
 ## Requirements
 

@@ -3,6 +3,7 @@
 #include <QVector>
 
 #include <vector>
+#include <QTimer>
 #include <QWidget>
 
 #include "core/Change.h"
@@ -23,6 +24,9 @@ class ComparisonView : public QWidget {
   Q_OBJECT
  public:
   explicit ComparisonView(QWidget* parent = nullptr);
+
+  // A held Shift shows the tooltip of the focused item in this view.
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
   [[nodiscard]] model::DataStore& store() { return store_; }
   [[nodiscard]] ActionFilterBar* filterBar() { return filterBar_; }
@@ -100,6 +104,8 @@ class ComparisonView : public QWidget {
   void showHeaderMenu(int pane, const QPoint& position);
 
  private slots:
+  void showFocusedItemTooltip();
+  void hideFocusedItemTooltip();
   void startDecisionBatch();
   void endDecisionBatch();
 
@@ -137,6 +143,9 @@ class ComparisonView : public QWidget {
   QVector<model::TableModel*> models_;
   QVector<NativeDelegate*> delegates_;
   DecisionKeyFilter* keyFilter_ = nullptr;
+  QTimer tooltipHoldTimer_;
+  QTimer tooltipExpireTimer_;
+  bool tooltipShown_ = false;
   QVector<QHash<QString, core::Decision>> decisionHistory_;
   QVector<QHash<QString, core::Decision>> redoHistory_;
   // Per row: it has rows below it and all of them are destination-only.
