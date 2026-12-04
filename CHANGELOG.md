@@ -95,9 +95,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   that is already current now re-selects it: Qt's `setCurrentIndex()` cleared
   the selection on a repeated row, leaving a focused pane with no highlight
   and no working keyboard navigation.
-- Holding Shift for 250 ms over a focused comparison row shows that item's
-  tooltip (path, or the decision pane's status/reasons). It closes on key
-  release, any other keyboard or pointer event, focus loss, or after 10 s.
+- Holding Shift for 400 ms over a focused comparison row shows that item's
+  tooltip (path, or the decision pane's status/reasons). Any other event
+  during the wait cancels it, so Shift+Up/Down selection does not pop a
+  tooltip afterwards. Once shown, it closes on key release, any other
+  keyboard or pointer event, focus loss, or after 10 s.
 - Test counts: 78 core and 153 UI cases (231).
 
 ## 0.3.2 — 2026-11-29

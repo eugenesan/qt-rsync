@@ -282,7 +282,7 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
   // A held Shift reveals the tooltip of the item under the keyboard focus,
   // like the hover tooltip but without moving the mouse.
   tooltipHoldTimer_.setSingleShot(true);
-  tooltipHoldTimer_.setInterval(250);
+  tooltipHoldTimer_.setInterval(400);
   tooltipExpireTimer_.setSingleShot(true);
   connect(&tooltipHoldTimer_, &QTimer::timeout,
           this, &ComparisonView::showFocusedItemTooltip);
@@ -1195,35 +1195,36 @@ bool ComparisonView::eventFilter(QObject* watched, QEvent* event) {
   };
   if (isKey(event->type())) {
     auto* key = static_cast<QKeyEvent*>(event);
-    if (event->type() == QEvent::KeyPress && key->key() == Qt::Key_Shift &&
-        !key->isAutoRepeat()) {
+    const bool shift = key->key() == Qt::Key_Shift;
+    if (event->type() == QEvent::KeyPress && shift && !key->isAutoRepeat()) {
       hideFocusedItemTooltip();
       if (focusedPane() >= 0) tooltipHoldTimer_.start();
       return false;
     }
-    if (event->type() == QEvent::KeyRelease && key->key() == Qt::Key_Shift &&
-        !key->isAutoRepeat()) {
-      tooltipHoldTimer_.stop();
-    }
-    // Any other real key press or release dismisses the tooltip; auto-repeat
-    // does not, or a held modifier would close it as soon as it appeared.
+    // A repeated Shift on its own is still the same hold; do not cancel it.
+    if (shift && key->isAutoRepeat()) return false;
+    // Any other key event means Shift is being used as a modifier (for
+    // example Shift+Up to extend a selection). Cancel a pending tooltip
+    // instead of showing it later for a row the user has moved away from.
+    tooltipHoldTimer_.stop();
+    // Auto-repeat does not dismiss a tooltip already on screen, or a held
+    // modifier would close it as soon as it appeared.
     if (tooltipShown_ && !key->isAutoRepeat()) hideFocusedItemTooltip();
     return false;
   }
-  if (tooltipShown_) {
-    switch (event->type()) {
-      case QEvent::MouseButtonPress:
-      case QEvent::MouseButtonRelease:
-      case QEvent::MouseButtonDblClick:
-      case QEvent::MouseMove:
-      case QEvent::Wheel:
-      case QEvent::FocusOut:
-      case QEvent::ApplicationStateChange:
-        hideFocusedItemTooltip();
-        break;
-      default:
-        break;
-    }
+  switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseMove:
+    case QEvent::Wheel:
+    case QEvent::FocusOut:
+    case QEvent::ApplicationStateChange:
+      tooltipHoldTimer_.stop();
+      if (tooltipShown_) hideFocusedItemTooltip();
+      break;
+    default:
+      break;
   }
   return false;
 }

@@ -5260,7 +5260,9 @@ void UiTest::heldShiftShowsFocusedItemTooltip() {
   file.action = core::Action::Create;
   file.kind = core::Kind::File;
   file.itemizedCode = QStringLiteral(".f...p.....");
-  view.setChanges({file});
+  core::Change second = file;
+  second.path = QStringLiteral("docs/b.txt");
+  view.setChanges({file, second});
   view.show();
   QTest::qWait(10);
   view.selectPath(QStringLiteral("docs/a.txt"));
@@ -5276,13 +5278,23 @@ void UiTest::heldShiftShowsFocusedItemTooltip() {
   QTest::keyRelease(panes.at(0), Qt::Key_Shift);
   QTRY_VERIFY_WITH_TIMEOUT(!QToolTip::isVisible(), 1500);
 
+  // Shift+Up/Down uses the modifier: the pending wait must be cancelled
+  // rather than showing a tooltip after the navigating key was pressed.
+  QTest::keyPress(panes.at(0), Qt::Key_Shift);
+  QTest::keyClick(panes.at(0), Qt::Key_Down, Qt::ShiftModifier);
+  QTest::qWait(500);
+  QVERIFY(!QToolTip::isVisible());
+  QTest::keyRelease(panes.at(0), Qt::Key_Shift);
+
   // The decision pane supplies the richer status/report tooltip.
+  view.selectPath(QStringLiteral("docs/a.txt"));
   panes.at(1)->setFocus();
   QTest::keyPress(panes.at(1), Qt::Key_Shift);
   QTRY_VERIFY_WITH_TIMEOUT(QToolTip::isVisible(), 1000);
   QVERIFY(QToolTip::text().contains(QStringLiteral("Status:")));
   QVERIFY(QToolTip::text().contains(QStringLiteral("docs/a.txt")));
-  QTest::mouseMove(panes.at(1)->viewport());
+  QTest::mousePress(panes.at(1)->viewport(), Qt::LeftButton);
+  QTest::mouseRelease(panes.at(1)->viewport(), Qt::LeftButton);
   QTRY_VERIFY_WITH_TIMEOUT(!QToolTip::isVisible(), 1500);
   QTest::keyRelease(panes.at(1), Qt::Key_Shift);
   QToolTip::hideText();
