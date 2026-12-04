@@ -85,6 +85,11 @@ class MainWindow : public QMainWindow {
   void setStatus(const QString& text);
   void setProgressStatus(const QString& text);
   void appendJournalLine(const QString& line);
+  void jumpJournalToStart();
+  void jumpJournalToEnd();
+  void scrollJournalCursorToTop(const QTextCursor& cursor);
+  // direction < 0 jumps to the previous "$ " command, > 0 to the next.
+  void jumpJournalToOperation(int direction);
   void setCommandPreview(const core::ProcessSpec& spec);
   void showCommandPreview();
   void clearCommandPreview();
@@ -119,6 +124,9 @@ class MainWindow : public QMainWindow {
   void discardTempProfile();
   void restoreProfile();
   void loadProfileFile(const QString& path);
+  // Offers to save unsaved profile changes before switching away. Returns
+  // false when the user cancels or cancels Save As.
+  bool confirmProfileSwitch(const QString& action);
   void saveProfileAs();
   void saveCurrentProfile();
   void writeCurrentProfile();

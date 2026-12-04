@@ -36,6 +36,7 @@
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStatusBar>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -262,7 +263,7 @@ class UiTest : public QObject {
   void compareProgressShowsItemsFound();
   void journalEntriesHaveTimestamps();
   void metadataListingStartsBeforeViewBuild();
-  void journalCommandLinesAreNeutral();
+  void journalCommandLinesAreOperationStarts();
   void decisionsTooltipIsInformative();
   void useAsLocationDialogChoices();
   void useAsLocationMakesComparisonStale();
@@ -271,6 +272,9 @@ class UiTest : public QObject {
   void pathFiltersAndGlobsMatchVisibleRows();
   void startupActionStatesMatchPython();
   void journalSeverityColoursMatchPython();
+  void journalHeaderJumpsBetweenOperations();
+  void journalTimestampsAreFadedAndRounded();
+  void journalNextOperationScrollsToTop();
   void staleRootTooltipAndContextMenuActions();
   void dialogRoundTripsCoverPortedFields();
   void goldenScreenshotsAreValidImages();
@@ -345,6 +349,7 @@ class UiTest : public QObject {
   void reviewDialogEndpointsDoNotOverlap();
   void menuActionsShowTheirShortcuts();
   void profileSaveAsksForConfirmation();
+  void switchingProfilePromptsForFuzzyChange();
   void exitPromptCancelReturnsCancel();
   void debugReportsFirstStdoutRead();
   void compareShowsFileListPhase();
@@ -610,6 +615,9 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QVERIFY(toolsTableFound);
   for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
     if (box->text().contains(QStringLiteral("diagnostics"))) box->setChecked(true);
+    if (box->text().contains(QStringLiteral("Play a sound"))) {
+      QVERIFY2(!box->isChecked(), "completion sounds must default to off");
+    }
     if (box->text().contains(QStringLiteral("Require verification"))) {
       QVERIFY2(!box->isChecked(), "verification must default to off");
     }
@@ -650,7 +658,7 @@ void UiTest::settingsDefaultsResetOnlyCurrentTab() {
 
   tabs->setCurrentIndex(0);
   defaults->click();
-  QVERIFY(sound->isChecked());
+  QVERIFY(!sound->isChecked());
   QVERIFY(raw->isChecked());
   QVERIFY(verification->isChecked());
 
@@ -3734,7 +3742,7 @@ void UiTest::journalEntriesHaveTimestamps() {
     }
   }
   QVERIFY(journal != nullptr);
-  const QRegularExpression stamped(QStringLiteral("^\\d{2}:\\d{2}:\\d{2}\\.\\d{1,3} "));
+  const QRegularExpression stamped(QStringLiteral("^\\d{2}:\\d{2}:\\d{2} "));
   const QStringList lines = journal->toPlainText().split('\n');
   int checked = 0;
   for (const QString& line : lines) {
@@ -3797,7 +3805,7 @@ void UiTest::metadataListingStartsBeforeViewBuild() {
   qputenv("PATH", oldPath);
 }
 
-void UiTest::journalCommandLinesAreNeutral() {
+void UiTest::journalCommandLinesAreOperationStarts() {
   QTemporaryDir dir;
   QVERIFY(dir.isValid());
   const QString script = dir.path() + QStringLiteral("/rsync");
@@ -3836,8 +3844,7 @@ void UiTest::journalCommandLinesAreNeutral() {
   QVERIFY(journal != nullptr);
   QTextCursor cursor = journal->document()->find(QStringLiteral("$ rsync"));
   QVERIFY(!cursor.isNull());
-  QCOMPARE(cursor.charFormat().foreground().color(),
-           journal->palette().color(QPalette::Text));
+  QCOMPARE(cursor.charFormat().foreground().color(), QColor(QStringLiteral("#D97706")));
   qputenv("PATH", oldPath);
 }
 
@@ -4118,7 +4125,133 @@ void UiTest::journalSeverityColoursMatchPython() {
   };
   QVERIFY(!colourOf(0).isEmpty());
   QVERIFY(colourOf(0) != colourOf(1));
-  QCOMPARE(colourOf(3), journal->palette().color(QPalette::Text).name().toLower());
+  QCOMPARE(colourOf(3), QStringLiteral("#d97706"));
+}
+
+void UiTest::journalTimestampsAreFadedAndRounded() {
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
+  }
+  QVERIFY(journal != nullptr);
+  journal->clear();
+  QVERIFY(QMetaObject::invokeMethod(
+      &window, "appendJournalLine", Q_ARG(QString, QStringLiteral("message"))));
+  const QTextBlock block = journal->document()->firstBlock();
+  QVERIFY(QRegularExpression(QStringLiteral("^\\d{2}:\\d{2}:\\d{2} message$"))
+              .match(block.text())
+              .hasMatch());
+  QTextBlock::iterator it = block.begin();
+  QVERIFY(!it.atEnd());
+  const QColor stampColour = it.fragment().charFormat().foreground().color();
+  ++it;
+  QVERIFY(!it.atEnd());
+  const QColor messageColour = it.fragment().charFormat().foreground().color();
+  QVERIFY(stampColour != messageColour);
+}
+
+void UiTest::journalNextOperationScrollsToTop() {
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
+  }
+  QVERIFY(journal != nullptr);
+  journal->clear();
+  const auto append = [&window](const QString& line) {
+    QVERIFY(QMetaObject::invokeMethod(
+        &window, "appendJournalLine", Q_ARG(QString, line)));
+  };
+  for (int i = 0; i < 50; ++i) append(QStringLiteral("filler %1").arg(i));
+  append(QStringLiteral("$ op one"));
+  for (int i = 0; i < 50; ++i) append(QStringLiteral("detail %1").arg(i));
+  append(QStringLiteral("$ op two"));
+  for (int i = 0; i < 50; ++i) append(QStringLiteral("tail %1").arg(i));
+  QTest::qWait(10);
+
+  auto* start = window.findChild<QToolButton*>(QStringLiteral("journal-start"));
+  auto* next =
+      window.findChild<QToolButton*>(QStringLiteral("journal-next-operation"));
+  QVERIFY(start != nullptr && next != nullptr);
+  auto* bar = journal->verticalScrollBar();
+  QVERIFY(bar != nullptr);
+  QVERIFY(bar->maximum() > 0);
+
+  const auto checkTop = [journal, bar](const QString& marker) {
+    const QTextBlock block = journal->textCursor().block();
+    QVERIFY2(block.text().contains(marker), qPrintable(block.text()));
+    QVERIFY2(bar->value() == block.firstLineNumber() ||
+                 bar->value() == bar->maximum(),
+             qPrintable(QStringLiteral("bar=%1 line=%2")
+                            .arg(bar->value())
+                            .arg(block.firstLineNumber())));
+  };
+
+  start->click();
+  next->click();
+  checkTop(QStringLiteral("$ op one"));
+  next->click();
+  checkTop(QStringLiteral("$ op two"));
+}
+
+void UiTest::journalHeaderJumpsBetweenOperations() {
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
+  }
+  QVERIFY(journal != nullptr);
+  journal->clear();
+  const auto append = [&window](const QString& line) {
+    QVERIFY(QMetaObject::invokeMethod(
+        &window, "appendJournalLine", Q_ARG(QString, line)));
+  };
+  append(QStringLiteral("intro"));
+  append(QStringLiteral("$ op one"));
+  append(QStringLiteral("detail"));
+  append(QStringLiteral("$ op two"));
+  append(QStringLiteral("STATE comparing"));
+  append(QStringLiteral("$ op three"));
+
+  auto* start = window.findChild<QToolButton*>(QStringLiteral("journal-start"));
+  auto* end = window.findChild<QToolButton*>(QStringLiteral("journal-end"));
+  auto* previous =
+      window.findChild<QToolButton*>(QStringLiteral("journal-prev-operation"));
+  auto* next =
+      window.findChild<QToolButton*>(QStringLiteral("journal-next-operation"));
+  QVERIFY(start != nullptr && end != nullptr && previous != nullptr &&
+          next != nullptr);
+  const auto current = [journal]() {
+    return journal->textCursor().block().text();
+  };
+
+  start->click();
+  QVERIFY(current().contains(QStringLiteral("intro")));
+  // New output must not pull the cursor back to the end while the user is
+  // reading an earlier operation.
+  append(QStringLiteral("new output while reading"));
+  QVERIFY(current().contains(QStringLiteral("intro")));
+  next->click();
+  QVERIFY(current().contains(QStringLiteral("$ op one")));
+  next->click();
+  QVERIFY(current().contains(QStringLiteral("$ op two")));
+  previous->click();
+  QVERIFY(current().contains(QStringLiteral("$ op one")));
+  next->click();
+  QVERIFY(current().contains(QStringLiteral("$ op two")));
+  next->click();
+  QVERIFY(current().contains(QStringLiteral("$ op three")));
+  end->click();
+  QVERIFY(current().contains(QStringLiteral("new output while reading")));
+  next->click();
+  QVERIFY(current().contains(QStringLiteral("new output while reading")));
 }
 
 void UiTest::staleRootTooltipAndContextMenuActions() {
@@ -6719,6 +6852,119 @@ void UiTest::reviewDialogEndpointsDoNotOverlap() {
       QVERIFY(candidate->minimumHeight() >= candidate->fontMetrics().height());
     }
   }
+}
+
+void UiTest::switchingProfilePromptsForFuzzyChange() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+
+  const auto makeProfile = [](const QString& name, const QString& source,
+                              const QString& destination) {
+    core::SyncProfile profile;
+    profile.name = name;
+    profile.source = core::parseEndpoint(source);
+    profile.destination = core::parseEndpoint(destination);
+    return profile;
+  };
+  const QString firstPath =
+      core::paths::profilesDirectory() + QStringLiteral("/first.json");
+  const QString secondPath =
+      core::paths::profilesDirectory() + QStringLiteral("/second.json");
+  core::storage::saveProfile(
+      firstPath, makeProfile(QStringLiteral("first"),
+                             QStringLiteral("/src-first"),
+                             QStringLiteral("/dst-first")));
+  core::storage::saveProfile(
+      secondPath, makeProfile(QStringLiteral("second"),
+                              QStringLiteral("/src-second"),
+                              QStringLiteral("/dst-second")));
+
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QVERIFY(QMetaObject::invokeMethod(&window, "loadProfileFile",
+                                    Q_ARG(QString, firstPath)));
+
+  bool edited = false;
+  QTimer::singleShot(50, [&edited]() {
+    auto* dialog =
+        qobject_cast<ui::ProfileEditorDialog*>(QApplication::activeModalWidget());
+    if (dialog == nullptr) return;
+    auto* fuzzy = dialog->findChild<QComboBox*>(QStringLiteral("fuzzy-combo"));
+    if (fuzzy == nullptr) return;
+    fuzzy->setCurrentIndex(fuzzy->findData(2));  // --fuzzy-tree
+    edited = true;
+    dialog->accept();
+  });
+  QVERIFY(QMetaObject::invokeMethod(&window, "editProfile"));
+  QVERIFY(edited);
+  auto* header = window.findChild<QLabel*>(QStringLiteral("journal-header"));
+  QVERIFY(header != nullptr);
+  QVERIFY2(header->text().contains(QStringLiteral("modified")),
+           qPrintable(header->text()));
+
+  QVERIFY(QMetaObject::invokeMethod(&window, "updateProfileMenu"));
+  QToolButton* profiles = nullptr;
+  for (QToolButton* button : window.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Manage Profiles")) {
+      profiles = button;
+      break;
+    }
+  }
+  QVERIFY(profiles != nullptr && profiles->menu() != nullptr);
+  QAction* second = nullptr;
+  for (QAction* action : profiles->menu()->actions()) {
+    if (action->toolTip() == secondPath) second = action;
+  }
+  QVERIFY(second != nullptr);
+
+  // Cancel keeps the edited first profile loaded.
+  bool promptSeen = false;
+  bool cancelled = false;
+  QTimer::singleShot(50, [&promptSeen, &cancelled]() {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (box == nullptr) return;
+    promptSeen = true;
+    for (QAbstractButton* button : box->buttons()) {
+      if (button->text() == QLatin1String("Cancel")) {
+        cancelled = true;
+        button->click();
+        return;
+      }
+    }
+  });
+  second->trigger();
+  QTRY_VERIFY_WITH_TIMEOUT(promptSeen, 3000);
+  QVERIFY(cancelled);
+  QCOMPARE(window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->text(),
+           QStringLiteral("/src-first"));
+  auto* status = window.findChild<QLineEdit*>(QStringLiteral("status-label"));
+  QVERIFY(status != nullptr);
+  QVERIFY(!status->text().contains(QStringLiteral("second.json")));
+
+  // Don't Save discards the fuzzy edit and loads the second profile.
+  bool discardSeen = false;
+  QTimer::singleShot(50, [&discardSeen]() {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (box == nullptr) return;
+    discardSeen = true;
+    for (QAbstractButton* button : box->buttons()) {
+      if (button->text() == QLatin1String("Don't Save")) {
+        button->click();
+        return;
+      }
+    }
+  });
+  second->trigger();
+  QTRY_VERIFY_WITH_TIMEOUT(discardSeen, 3000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text() == QStringLiteral("Profile loaded: second.json"), 5000);
+  QCOMPARE(window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->text(),
+           QStringLiteral("/src-second"));
 }
 
 void UiTest::profileSaveAsksForConfirmation() {

@@ -508,7 +508,7 @@ class MainWindow::Private {
   bool destinationInventoryForUnchanged = false;
   bool startupAborted = false;
   bool tempProfile = false;
-  bool soundEnabled = true;
+  bool soundEnabled = false;
   // Local rsync executable: loaded once from Settings, overridden by
   // --rsync-path in applyStartupOptions(). Passed to every command builder.
   QString rsyncProgram = QStringLiteral("rsync");
@@ -595,7 +595,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   {
     core::storage::Settings settings;
     d_->soundEnabled =
-        settings.value(QStringLiteral("sound/enabled"), true).toBool();
+        settings.value(QStringLiteral("sound/enabled"), false).toBool();
     d_->rsyncProgram =
         settings.value(QStringLiteral("advanced/rsync_program"),
                        QStringLiteral("rsync")).toString();
@@ -889,7 +889,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       if (dialog.exec() == QDialog::Accepted) {
         core::storage::Settings settings;
         d_->soundEnabled =
-            settings.value(QStringLiteral("sound/enabled"), true).toBool();
+            settings.value(QStringLiteral("sound/enabled"), false).toBool();
         refreshDiagnosticsSettings();
         d_->externalTools = loadMenuTools();
         d_->comparison->setExternalTools(d_->externalTools);
@@ -1044,7 +1044,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     if (dialog.exec() == QDialog::Accepted) {
       core::storage::Settings settings;
       d_->soundEnabled =
-          settings.value(QStringLiteral("sound/enabled"), true).toBool();
+          settings.value(QStringLiteral("sound/enabled"), false).toBool();
       const QString program =
           settings.value(QStringLiteral("advanced/rsync_program"),
                          QStringLiteral("rsync")).toString();
@@ -1412,17 +1412,57 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   d_->journal->setReadOnly(true);
   d_->journal->setMaximumBlockCount(5000);
   d_->journal->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-  // A compact header above the journal, styled like the overview's header
-  // row: same height, palette colours and one-pixel bottom rule.
-  d_->journalHeader = new QLabel(logColumn);
+  // A compact header above the journal: the profile state plus navigation
+  // buttons. Operation lines are the "$ " command entries.
+  const int headerHeight = qMax(18, fontMetrics().height() + 4);
+  auto* journalHeaderBar = new QWidget(logColumn);
+  journalHeaderBar->setObjectName(QStringLiteral("journal-header-bar"));
+  journalHeaderBar->setFixedHeight(headerHeight);
+  journalHeaderBar->setStyleSheet(QStringLiteral(
+      "QWidget#journal-header-bar { background: palette(button); "
+      "border-bottom: 1px solid palette(mid); }"));
+  auto* journalHeaderLayout = new QHBoxLayout(journalHeaderBar);
+  journalHeaderLayout->setContentsMargins(4, 0, 2, 0);
+  journalHeaderLayout->setSpacing(1);
+  d_->journalHeader = new QLabel(journalHeaderBar);
   d_->journalHeader->setObjectName(QStringLiteral("journal-header"));
-  d_->journalHeader->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  d_->journalHeader->setFixedHeight(qMax(16, fontMetrics().height() + 2));
+  d_->journalHeader->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   d_->journalHeader->setStyleSheet(QStringLiteral(
-      "QLabel { background: palette(button); color: palette(text); "
-      "border-bottom: 1px solid palette(mid); padding-left: 4px; }"));
+      "QLabel { background: transparent; color: palette(text); "
+      "border: none; padding: 0; }"));
   d_->journalHeader->setText(QStringLiteral("Journal of profile: none"));
-  logColumnLayout->addWidget(d_->journalHeader);
+  journalHeaderLayout->addWidget(d_->journalHeader, 1);
+  const auto addJournalButton =
+      [&](const QString& name, const QString& tip,
+          QStyle::StandardPixmap icon, auto slot) {
+        auto* button = new QToolButton(journalHeaderBar);
+        button->setObjectName(name);
+        button->setAccessibleName(tip);
+        button->setToolTip(tip);
+        button->setAutoRaise(true);
+        button->setIcon(style()->standardIcon(icon));
+        button->setIconSize(QSize(14, 14));
+        button->setFixedSize(headerHeight, headerHeight);
+        connect(button, &QToolButton::clicked, this, slot);
+        journalHeaderLayout->addWidget(button);
+      };
+  addJournalButton(QStringLiteral("journal-start"),
+                   QStringLiteral("Jump to the beginning of the journal"),
+                   QStyle::SP_MediaSkipBackward,
+                   [this]() { jumpJournalToStart(); });
+  addJournalButton(QStringLiteral("journal-prev-operation"),
+                   QStringLiteral("Jump to the previous operation"),
+                   QStyle::SP_ArrowUp,
+                   [this]() { jumpJournalToOperation(-1); });
+  addJournalButton(QStringLiteral("journal-next-operation"),
+                   QStringLiteral("Jump to the next operation"),
+                   QStyle::SP_ArrowDown,
+                   [this]() { jumpJournalToOperation(1); });
+  addJournalButton(QStringLiteral("journal-end"),
+                   QStringLiteral("Jump to the end of the journal"),
+                   QStyle::SP_MediaSkipForward,
+                   [this]() { jumpJournalToEnd(); });
+  logColumnLayout->addWidget(journalHeaderBar);
   logColumnLayout->addWidget(d_->journal, 1);
   logSplitter->addWidget(logColumn);
   d_->overview = new OverviewPane(logSplitter);
@@ -1990,23 +2030,20 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
   QElapsedTimer writeClock;
   writeClock.start();
   static const QRegularExpression timestampPrefix(
-      QStringLiteral("^\\d{2}:\\d{2}:\\d{2}\\.\\d\\s"));
-  // HH:mm:ss plus tenths of a second. The "zz" format this used means
-  // different things across Qt releases (Qt 6.4 prints the milliseconds
-  // twice, "12:00:00.123123"), so the tenth is formatted explicitly.
+      QStringLiteral("^\\d{2}:\\d{2}:\\d{2}\\s"));
+  // Journal timestamps are rounded to whole seconds; the session log keeps
+  // the full date and milliseconds.
   const auto stamp = [] {
-    const QTime now = QTime::currentTime();
-    return now.toString(QStringLiteral("HH:mm:ss")) + QLatin1Char('.') +
-           QString::number(now.msec() / 100);
+    return QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
   };
   const QString line = timestampPrefix.match(rawLine).hasMatch()
                            ? rawLine
                            : stamp() + QLatin1Char(' ') + rawLine;
   QString colour = d_->journal->palette().color(QPalette::Text).name();
-  // Shell commands are informational, even when their arguments happen to
-  // contain a word like "error" or "failed" in a path or filter rule.
+  // A shell command starts an operation. It is yellow regardless of words
+  // such as "error" or "failed" in its arguments.
   if (rawLine.startsWith(QStringLiteral("$ "))) {
-    colour = d_->journal->palette().color(QPalette::Text).name();
+    colour = QStringLiteral("#D97706");
   } else if (line.contains(QStringLiteral("fail"), Qt::CaseInsensitive) ||
       line.contains(QStringLiteral("error"), Qt::CaseInsensitive) ||
       line.contains(QStringLiteral("cancel"), Qt::CaseInsensitive) ||
@@ -2018,18 +2055,47 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
   } else if (line.contains(QStringLiteral("warning"), Qt::CaseInsensitive)) {
     colour = QStringLiteral("#B45309");
   }
-  QTextCursor cursor(d_->journal->document());
+  QTextDocument* document = d_->journal->document();
+  auto* scroll = d_->journal->verticalScrollBar();
+  const int scrollValue = scroll != nullptr ? scroll->value() : 0;
+  // Follow new output only when the view is already at the bottom and the
+  // cursor is on the last block. Otherwise a user who jumped to an earlier
+  // operation would be pulled back to the end, making "next operation" look
+  // like a no-op while output is still arriving.
+  const bool follow =
+      (scroll == nullptr || scroll->value() >= scroll->maximum() - 1) &&
+      d_->journal->textCursor().blockNumber() >= document->blockCount() - 1;
+  QTextCursor cursor(document);
   cursor.movePosition(QTextCursor::End);
-  if (!d_->journal->document()->isEmpty()) cursor.insertBlock();
+  if (!document->isEmpty()) cursor.insertBlock();
   QTextCharFormat format;
   format.setForeground(QColor(colour));
-  cursor.insertText(line, format);
-  d_->journal->setTextCursor(cursor);
-  d_->journal->ensureCursorVisible();
-  QTimer::singleShot(0, d_->journal, [journal = d_->journal]() {
-    auto* bar = journal->verticalScrollBar();
-    if (bar != nullptr) bar->setValue(bar->maximum());
-  });
+  // Slightly fade the timestamp against the journal background; the message
+  // keeps the severity colour.
+  const QColor textColour = d_->journal->palette().color(QPalette::Text);
+  const QColor baseColour = d_->journal->palette().color(QPalette::Base);
+  const QColor faded((textColour.red() * 3 + baseColour.red()) / 4,
+                     (textColour.green() * 3 + baseColour.green()) / 4,
+                     (textColour.blue() * 3 + baseColour.blue()) / 4);
+  QTextCharFormat stampFormat;
+  stampFormat.setForeground(faded);
+  const int split = line.indexOf(QLatin1Char(' '));
+  if (split > 0) {
+    cursor.insertText(line.left(split + 1), stampFormat);
+    cursor.insertText(line.mid(split + 1), format);
+  } else {
+    cursor.insertText(line, format);
+  }
+  if (follow) {
+    d_->journal->setTextCursor(cursor);
+    d_->journal->ensureCursorVisible();
+    QTimer::singleShot(0, d_->journal, [journal = d_->journal]() {
+      auto* bar = journal->verticalScrollBar();
+      if (bar != nullptr) bar->setValue(bar->maximum());
+    });
+  } else if (scroll != nullptr) {
+    scroll->setValue(scrollValue);
+  }
   if (d_->logFile != nullptr && d_->logFile->isOpen()) {
     // The session log outlives the session: each line gets the full local
     // date and time with its UTC offset, not the journal's short stamp.
@@ -2042,6 +2108,69 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
     checkLogSizes();
   }
   d_->journalWriteNs += writeClock.nsecsElapsed();
+}
+
+void MainWindow::scrollJournalCursorToTop(const QTextCursor& cursor) {
+  if (d_->journal == nullptr) return;
+  auto* bar = d_->journal->verticalScrollBar();
+  if (bar == nullptr) return;
+  // Center the target first, then move up by half a viewport. This works
+  // with wrapped lines without depending on the scrollbar's block/line unit.
+  // Near the end the bar clamps to its maximum.
+  bar->setValue(cursor.block().firstLineNumber());
+}
+
+void MainWindow::jumpJournalToStart() {
+  if (d_->journal == nullptr) return;
+  QTextCursor cursor = d_->journal->textCursor();
+  cursor.movePosition(QTextCursor::Start);
+  d_->journal->setTextCursor(cursor);
+  if (auto* bar = d_->journal->verticalScrollBar(); bar != nullptr) {
+    bar->setValue(bar->minimum());
+  }
+}
+
+void MainWindow::jumpJournalToEnd() {
+  if (d_->journal == nullptr) return;
+  QTextCursor cursor = d_->journal->textCursor();
+  cursor.movePosition(QTextCursor::End);
+  d_->journal->setTextCursor(cursor);
+  if (auto* bar = d_->journal->verticalScrollBar(); bar != nullptr) {
+    bar->setValue(bar->maximum());
+  }
+}
+
+void MainWindow::jumpJournalToOperation(int direction) {
+  if (d_->journal == nullptr || direction == 0) return;
+  const QTextDocument* document = d_->journal->document();
+  static const QRegularExpression operationStart(
+      QStringLiteral("^(?:\\d{2}:\\d{2}:\\d{2}\\s+)?\\$ "));
+  const auto isOperation = [](const QString& text) {
+    return operationStart.match(text).hasMatch();
+  };
+  const int current = d_->journal->textCursor().blockNumber();
+  int target = -1;
+  if (direction < 0) {
+    for (int row = current - 1; row >= 0; --row) {
+      if (isOperation(document->findBlockByNumber(row).text())) {
+        target = row;
+        break;
+      }
+    }
+  } else {
+    for (int row = current + 1; row < document->blockCount(); ++row) {
+      if (isOperation(document->findBlockByNumber(row).text())) {
+        target = row;
+        break;
+      }
+    }
+  }
+  if (target < 0) return;
+  const QTextBlock block = document->findBlockByNumber(target);
+  QTextCursor cursor(block);
+  cursor.movePosition(QTextCursor::StartOfBlock);
+  d_->journal->setTextCursor(cursor);
+  scrollJournalCursorToTop(cursor);
 }
 
 void MainWindow::setCommandPreview(const core::ProcessSpec& spec) {
@@ -4465,7 +4594,33 @@ void MainWindow::writeCurrentProfile() {
   setStatus(QStringLiteral("Profile saved"));
 }
 
+bool MainWindow::confirmProfileSwitch(const QString& action) {
+  if (d_->tempProfile || !profileIsModified()) return true;
+  const QString name =
+      d_->profilePath.isEmpty()
+          ? QStringLiteral("(no profile file)")
+          : QFileInfo(d_->profilePath).fileName();
+  const QString question =
+      QStringLiteral("Profile: %1\n\nThis profile has unsaved changes. "
+                     "Save them before %2?")
+          .arg(name, action);
+  switch (askSaveProfile(this, question, !d_->profilePath.isEmpty())) {
+    case SaveChoice::Save:
+      writeCurrentProfile();
+      return true;
+    case SaveChoice::SaveAs:
+      saveProfileAs();
+      return !profileIsModified();
+    case SaveChoice::Discard:
+      return true;
+    case SaveChoice::Cancel:
+      return false;
+  }
+  return false;
+}
+
 void MainWindow::loadProfile() {
+  if (!confirmProfileSwitch(QStringLiteral("loading another profile"))) return;
   discardTempProfile();
   const QString path = QFileDialog::getOpenFileName(
       this, QStringLiteral("Load Profile"), core::paths::profilesDirectory(),
@@ -4492,6 +4647,7 @@ void MainWindow::loadProfile() {
 }
 
 void MainWindow::resetProfile() {
+  if (!confirmProfileSwitch(QStringLiteral("resetting the profile"))) return;
   d_->hasBaseline = false;
   discardTempProfile();
   closeSessionLog();
@@ -5088,6 +5244,11 @@ void MainWindow::updateProfileMenu() {
       action->setChecked(path == d_->profilePath);
       action->setToolTip(path);
       connect(action, &QAction::triggered, this, [this, path]() {
+        if (!confirmProfileSwitch(
+                QStringLiteral("loading %1")
+                    .arg(QFileInfo(path).completeBaseName()))) {
+          return;
+        }
         // loadProfileFile() discards a temporary profile once the new file
         // is locked; discarding earlier would lose the CLI session if the
         // lock could not be acquired.

@@ -153,7 +153,11 @@ clearing dialog shows the journal and rsync-log sizes so either or both can be
 cleared. Clearing stays available after raw logging is disabled, and clearing
 the journal writes a fresh session header with the profile and rsync program
 details. Raw runs are stored with one `[qt-rsync:<run>] <timestamp>` header
-and blank lines around each block, not a prefix on every line.
+and blank lines around each block, not a prefix on every line. The journal
+header has buttons to jump to the beginning, the previous operation, the next
+operation or the end; each operation starts at a yellow `$ ` command line.
+Journal timestamps are rounded to seconds and slightly faded; the session log
+keeps the full date and millisecond timestamps.
 
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 
@@ -279,7 +283,7 @@ diff tool is the first entry when it is offered for the selected item.
 ### Sounds
 
 **Settings → General → Play a sound when a comparison or a sync finishes**
-(`sound/enabled`, on by default) enables completion and warning sounds for
+(`sound/enabled`, off by default) enables completion and warning sounds for
 Compare, Inventory, Verify and Synchronize. The app asks the desktop theme for
 standard event sounds via `canberra-gtk-play`, then tries `pw-play`/`paplay`
 with freedesktop sound files, and finally falls back to the terminal bell. No
@@ -436,7 +440,7 @@ are passed to CMake.
 
 ```sh
 dpkg-buildpackage -us -uc -b -d
-sudo apt install ../qt-rsync_0.4.0-0_amd64.deb
+sudo apt install ../qt-rsync_0.4.1-0_amd64.deb
 ```
 
 The package installs `/usr/bin/qt-rsync`, the desktop entry and the scalable

@@ -1,3 +1,30 @@
+qt-rsync (0.4.1-0) resolute; urgency=medium
+
+  * 0.4.1: maintenance release for CLI tools, diagnostics and large-tree
+    filter rules.
+  * Tools editor: CLI tools can send stdout/stderr and the exit status to the
+    Journal and session log, or run in a terminal window. Both flags are
+    stored per tool and shown as columns in the Tools table.
+  * Diagnostics enabled by the session-logging setting or --debug now appear
+    in the journal as well as the session log.
+  * Excluding a large folder now emits one protect/exclude wildcard rule for
+    the whole tree instead of one pair per descendant, avoiding rule lists
+    that made rsync runs hang. Nested include overrides still win.
+  * The Fuzzy basis and Delete timing tooltips and the README explain that
+    Both is only useful for same-directory bases differing by more than 4x in
+    size (for example a growing rotating log) or unsupported alternate basis
+    trees, and that --fuzzy/Both forces --delete-after with its temporary
+    double-space cost.
+  * Loading another profile, choosing a recent profile or resetting now asks
+    to save unsaved changes instead of discarding a changed Fuzzy basis or
+    other edits silently.
+  * The Journal header has beginning, previous-operation, next-operation and
+    end buttons; command lines are yellow and timestamps are rounded to
+    seconds and faded. Completion sounds are off by default.
+  * 80 core and 158 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Fri, 04 Dec 2026 12:25:00 -0700
+
 qt-rsync (0.4.0-0) resolute; urgency=medium
 
   * 0.4.0: fuzzy-tree integration and comparison UX release. Fuzzy bases are

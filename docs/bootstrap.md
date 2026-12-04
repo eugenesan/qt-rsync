@@ -16,10 +16,11 @@ and /tmp cleanup.
 - Single source of truth: one C++ core decision store / comparison dataset;
   the Qt item models only project it. No Python runtime, no QML, no `.ui`
   files, no second internal state, no Python↔C++ bridge.
-- Version: `0.4.0`, released `2026-12-03` (`CMakeLists.txt`,
-  `debian/changelog`, `CHANGELOG.md`). That release covers the fuzzy-tree
-  integration, logging rework and comparison UX cycle of late Nov–early Dec
-  2026. qpy-rsync `0.4.1` is the behavioural oracle.
+- Version: `0.4.1`, released `2026-12-04` (`CMakeLists.txt`,
+  `debian/changelog`, `CHANGELOG.md`). That maintenance release covers tool
+  journal/terminal output, diagnostics in the journal, collapsed directory
+  filter rules, fuzzy/delete-timing guidance, journal operation navigation
+  and default-off sounds. qpy-rsync `0.4.1` is the behavioural oracle.
 - **Never push** unless the user explicitly approves — keep all work local.
 - **Do not repack `.deb` files on every iteration** — package rebuilds only at
   release milestones, when the user asks.
@@ -31,7 +32,7 @@ and /tmp cleanup.
 - **Pre-1.x releases are unstable: no settings/profile migration or legacy
   compatibility is provided. Legacy keys/formats are ignored; do not add shims
   for them.**
-- State at hand-off: `master` is the `0.4.0` release; nothing has been pushed.
+- State at hand-off: `master` is the `0.4.1` release; nothing has been pushed.
   Exact revisions, branch names and ahead/behind counts are a snapshot
   in the appendix; re-check them with `git` before relying on them. Debian
   packages are built only at release milestones and appear in
@@ -114,8 +115,8 @@ without agent/askpass".
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (80 cases) and `tests/test_ui.cpp` (154 cases)
-  — 234 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (80 cases) and `tests/test_ui.cpp` (158 cases)
+  — 238 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -155,7 +156,7 @@ without agent/askpass".
 - Verify is owned by the review dialog (`SyncDialog`, Synchronize/F8); its
   `verifyRequested`/`stopRequested` drive `MainWindow::verifyPlan`. Unchanged
   rows are not decidable (`Decisions::selectable`, `DataStore::decidable`),
-  and completion sounds are gated by `sound/enabled` (default on).
+  and completion sounds are gated by `sound/enabled` (default off).
 
 ## 4. Remaining parity / tasks needing qpy context
 
@@ -350,8 +351,8 @@ round-trips; see `docs/testing.md`.
   diff staging and mismatch reports. ADR-016 records the optional patched-rsync
   `--fuzzy-tree` support: sync-only per-profile option, one-retry fallback
   and a post-sync advisory aggregate.
-- `docs/testing.md` — commands, oracle strategy, current 234-case status
-  (80 core, 154 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 238-case status
+  (80 core, 158 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark, optional patched-rsync integration and remote smoke
   safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
@@ -417,7 +418,7 @@ for each removal are summarised above.
 - Verify belongs to the F8 review dialog, not a toolbar button; F9 opens the
   profiles menu. `verification/enabled` gates Synchronize Now,
   `verification/rsync` adds a second dry run.
-- `sound/enabled` defaults to on; Preserve/Inventory show their on state with
+- `sound/enabled` defaults to off; Preserve/Inventory show their on state with
   a green check and their effect with a blue badge, never a pressed look.
 - The large-tree benchmark is opt-in (`-DQT_RSYNC_BUILD_BENCH=ON`) and stays
   out of CTest; use a Release build. Menus show their shortcuts again.
@@ -482,11 +483,11 @@ Snapshot only; re-check with `git status -sb`, `git log --oneline -5` and
 qt-rsync:
   path:      /home/user/Develop/src/qt-rsync
   branch:    master
-  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.0)
+  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.1)
   describe:  (snapshot; re-check with git describe --tags --always)
   upstream:  origin/master [ahead, nothing pushed]
   branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig
-  tags:      0.2.0, 0.2.1, 0.2.2-b4-cc, 0.2.9-cc-s1, 0.3.2, 0.4.0
+  tags:      0.2.0, 0.2.1, 0.2.2-b4-cc, 0.2.9-cc-s1, 0.3.2, 0.4.0, 0.4.1
 
 qpy-rsync (behavioural oracle):
   path:    /home/user/Develop/src/qpy-rsync

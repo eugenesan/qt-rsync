@@ -195,7 +195,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   sound_ = new QCheckBox(
       QStringLiteral("Play a sound when a comparison or a sync finishes"),
       general);
-  sound_->setChecked(settings.value(QStringLiteral("sound/enabled"), true).toBool());
+  sound_->setChecked(settings.value(QStringLiteral("sound/enabled"), false).toBool());
   sound_->setToolTip(
       QStringLiteral(
           "Uses the desktop sound when one is installed and the terminal bell "
@@ -654,7 +654,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   buttonRow->addWidget(buttons);
   layout->addLayout(buttonRow);
   const auto resetGeneral = [this, defaultColours]() {
-    sound_->setChecked(true);
+    sound_->setChecked(false);
     for (int row = 0; row < defaultColours.size(); ++row) {
       const QString colour = defaultColours.at(row).second;
       colours_->item(row, 1)->setText(colour);

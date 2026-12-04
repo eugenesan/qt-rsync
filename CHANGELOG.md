@@ -3,10 +3,22 @@
 All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
-2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, and 0.4.0 on 2026-12-03.
+2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, and 0.4.1
+on 2026-12-04.
 
-## Unreleased
+## 0.4.1 — 2026-12-04
 
+- The Journal header now has buttons for the beginning, the previous
+  operation, the next operation and the end. An operation starts at a `$ `
+  command line; the buttons move the cursor and scroll the journal there.
+- Command lines are now highlighted in yellow, so each operation start is
+  distinguishable from ordinary journal text while status/error colours stay
+  as before.
+- Journal timestamps are rounded to whole seconds and drawn slightly faded.
+  This applies to every journal line, with or without `--debug`; the session
+  log keeps its full date and millisecond timestamps.
+- Completion and warning sounds are now off by default; enable **Play a
+  sound** in Settings → General to turn them on.
 - The Tools editor gained **Send the tool's output to the Journal** and
   **Run the tool in a terminal window**; both are shown as columns in the
   Tools table and stored per tool. Journal mode runs the command in the
@@ -29,7 +41,11 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   per descendant. Included items nested below the folder still get their
   traversal and include rules first, so rsync's first-match behaviour is
   unchanged. This avoids the huge rule list that made rsync runs hang.
-- Test counts: 80 core and 154 UI cases (234).
+- Loading another profile, choosing a recent profile or resetting the profile
+  now offers to save unsaved changes (Save / Save As / Don't Save / Cancel)
+  instead of silently discarding them. This covers profile edits such as a
+  changed Fuzzy basis.
+- Test counts: 80 core and 158 UI cases (238).
 
 ## 0.4.0 — 2026-12-03
 

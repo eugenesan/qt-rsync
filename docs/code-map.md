@@ -25,7 +25,7 @@ see `testing.md`; for why the code is structured this way see `decisions.md`.
 | Change which rows may carry a decision | `src/core/Decision.h` (`Decisions::selectable`, `isSelectable`), `src/model/DataStore.h` (`decidable`, `changed_below`), `src/ui/ComparisonView.cpp` (`applyDecision`) |
 | Change a compare/verify/sync workflow step | `src/ui/MainWindow.cpp` (`startCompare`, `onCompareFinished`, `verifyPlan`, `finishVerification`, `writeMismatchReports`, `synchronize`, `onOperationFinished`) |
 | Change verification inside the review dialog | `src/ui/SyncDialog.h/.cpp` (`Outcome`, `setVerification`, `verificationStarted`, `verificationFinished`, `verifyRequested`, `stopRequested`) → `src/ui/MainWindow.cpp` (`verifyPlan`, `finishVerification`) |
-| Change completion sounds | `src/ui/MainWindow.cpp` (`playCompletionSound`, `playCompletionSoundNow`), `src/ui/SettingsDialog.cpp` (`sound/enabled`, default on) |
+| Change completion sounds | `src/ui/MainWindow.cpp` (`playCompletionSound`, `playCompletionSoundNow`), `src/ui/SettingsDialog.cpp` (`sound/enabled`, default off) |
 | Change journal text, command preview, progress, stale state | `src/ui/MainWindow.cpp` (`appendJournalLine`, `setCommandPreview`, `setProgressStatus`, `reportListingProgress`, `takeListingText`, `refreshStaleness`, `updateStateIcons`) |
 | Change keyboard shortcuts | `src/ui/MainWindow.cpp` (menu QActions **carry** their shortcuts and `QShortcut`s duplicate them because KDE exports menu actions globally; see `menusAndShortcutsAreWired` / `menuActionsShowTheirShortcuts`) and `src/ui/ActionFilterBar.cpp` (Alt/Ctrl+1..9) |
 | Change search stepping | `src/ui/MainWindow.cpp` (`refreshSearchMatches`, `stepSearch`, `findNext`, `findPrevious`) |
@@ -161,7 +161,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
   The constructor creates the temp root and `diff/`, the destructor removes
   it recursively; diff staging gets a numbered subdirectory under `diff/`.
   `playCompletionSound`/`playCompletionSoundNow` play success/warning/error at
-  the end of Verify and Inventory (gated by `sound/enabled`, default on).
+  the end of Verify and Inventory (gated by `sound/enabled`, default off).
   The post-compare destination listing has a 60 s no-output watchdog, an
   optional unfiltered second pass and an optional concurrent source preload.
   Constructor builds toolbar, menus, locations/filter bar, splitters, status
@@ -230,7 +230,7 @@ is a ported boundary, not a style inconsistency to "fix" casually.
 - Tests use a fake `rsync` executable on `PATH` and sandbox `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` into a `QTemporaryDir` in both suites;
   no real user settings, profiles or logs are touched (ADR-013). There are
-  80 core and 154 UI cases (234) plus the `install` CTest target.
+  80 core and 158 UI cases (238) plus the `install` CTest target.
   `tests/bench_large.cpp` is an opt-in large-tree benchmark
   (`-DQT_RSYNC_BUILD_BENCH=ON`), not a CTest test (ADR-008).
   Case names describe behaviour, never implementation language.
