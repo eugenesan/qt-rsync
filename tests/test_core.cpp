@@ -107,6 +107,7 @@ class CoreTest : public QObject {
   void compareSpecUsesDryRunAndDestinationInventory();
   void shellCommandQuotesFilterArguments();
   void syncSpecIsWriteCapableAndHasNoDryRun();
+  void syncDryRunKeepsFlagAfterSetsidWrapper();
   void filterMergePrecedesUserFilters();
   void mirrorAndFuzzyChangeDeleteTiming();
   void nestedBackupAddsProtectionRules();
@@ -880,6 +881,33 @@ void CoreTest::syncSpecIsWriteCapableAndHasNoDryRun() {
   QVERIFY(spec.arguments.contains(QStringLiteral("--stats")));
   QVERIFY(!spec.arguments.contains(QStringLiteral("--delete-during")));
   QVERIFY(spec.arguments.contains(QStringLiteral("--no-compress")));
+}
+
+void CoreTest::syncDryRunKeepsFlagAfterSetsidWrapper() {
+  const auto local =
+      buildSyncSpec(testProfile(), {}, QStringLiteral("rsync"), false, true);
+  QCOMPARE(local.program, QStringLiteral("rsync"));
+  QCOMPARE(local.arguments.first(), QStringLiteral("--dry-run"));
+
+  SyncProfile remote = testProfile();
+  remote.destination.kind = EndpointKind::Ssh;
+  remote.destination.host = QStringLiteral("example");
+  remote.destination.path = QStringLiteral("/home/user/dst");
+  const auto remoteDry =
+      buildSyncSpec(remote, {}, QStringLiteral("rsync"), false, true);
+  QCOMPARE(remoteDry.program, QStringLiteral("setsid"));
+  QCOMPARE(remoteDry.arguments.at(0), QStringLiteral("--wait"));
+  QCOMPARE(remoteDry.arguments.at(1), QStringLiteral("rsync"));
+  // setsid only accepts options before --wait; --dry-run belongs to rsync.
+  QCOMPARE(remoteDry.arguments.at(2), QStringLiteral("--dry-run"));
+  QVERIFY(!remoteDry.arguments.mid(0, 2).contains(QStringLiteral("--dry-run")));
+
+  const QStringList argv =
+      buildSyncArgv(remote, {}, QStringLiteral("rsync"), false, true);
+  QCOMPARE(argv.at(0), QStringLiteral("setsid"));
+  QCOMPARE(argv.at(1), QStringLiteral("--wait"));
+  QCOMPARE(argv.at(2), QStringLiteral("rsync"));
+  QCOMPARE(argv.at(3), QStringLiteral("--dry-run"));
 }
 
 void CoreTest::filterMergePrecedesUserFilters() {

@@ -1,3 +1,26 @@
+qt-rsync (0.4.0-0) resolute; urgency=medium
+
+  * 0.4.0: fuzzy-tree integration and comparison UX release. Fuzzy bases are
+    per-profile choices (Off, --fuzzy, --fuzzy-tree or Both); a cached
+    capability probe gates the option, remote pushes to unpatched receivers
+    fall back once, and tree-basis advisory lines are verified and journalled.
+    Compare and Verify are unchanged.
+  * Review can run a dry run instead of synchronizing. Logging was reworked:
+    the startup journal records the program, rsync version and capability; raw
+    rsync logs use one block header per run; the Log menu opens and clears
+    either log, and clearing the journal writes a fresh header.
+  * Comparison UX: keyboard context menus with path/filter actions and tool
+    shortcuts, Open File in a Directory through the FileManager1 D-Bus
+    service, the diff tool as a fixed Tools row that also handles folders,
+    Tab/Shift+Tab pane cycling, search-origin focus restore, and a held-Shift
+    item tooltip.
+  * The review dialog's dry-run option now inserts --dry-run into rsync's
+    arguments after `setsid --wait`, fixing remote runs that failed with
+    "setsid: unrecognized option '--dry-run'".
+  * 79 core and 153 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Thu, 03 Dec 2026 19:40:00 -0700
+
 qt-rsync (0.3.2-0) resolute; urgency=medium
 
   * 0.3.2: toolbar and UX refinements plus correctness fixes. Profiles sit

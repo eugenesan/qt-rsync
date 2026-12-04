@@ -124,11 +124,13 @@ ProcessSpec processSpec(const SyncProfile& profile, QStringList arguments,
 }
 
 QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
-                          bool fuzzyTree) {
-  QStringList args{QStringLiteral("--itemize-changes"),
-                   QStringLiteral("--info=progress2"),
-                   QStringLiteral("--stats"),
-                   QStringLiteral("--out-format=") + QLatin1String(outFormat())};
+                          bool fuzzyTree, bool dryRun) {
+  QStringList args;
+  if (dryRun) args << QStringLiteral("--dry-run");
+  args << QStringLiteral("--itemize-changes")
+       << QStringLiteral("--info=progress2")
+       << QStringLiteral("--stats")
+       << QStringLiteral("--out-format=") + QLatin1String(outFormat());
   if (hasRemoteEndpoint(profile)) {
     args << QStringLiteral("-e") << remoteShellArgument();
   }
@@ -244,9 +246,11 @@ ProcessSpec buildVerifySpec(const SyncProfile& profile, const QString& filterFil
 }
 
 ProcessSpec buildSyncSpec(const SyncProfile& profile, const QString& filterFile,
-                          const QString& rsyncProgram, bool fuzzyTree) {
-  return processSpec(profile, syncArguments(profile, filterFile, fuzzyTree),
-                     rsyncProgram);
+                          const QString& rsyncProgram, bool fuzzyTree,
+                          bool dryRun) {
+  return processSpec(
+      profile, syncArguments(profile, filterFile, fuzzyTree, dryRun),
+      rsyncProgram);
 }
 
 ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpoint,
@@ -263,9 +267,11 @@ ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpo
 }
 
 QStringList buildSyncArgv(const SyncProfile& profile, const QString& filterFile,
-                          const QString& rsyncProgram, bool fuzzyTree) {
-  return processSpec(profile, syncArguments(profile, filterFile, fuzzyTree),
-                     rsyncProgram)
+                          const QString& rsyncProgram, bool fuzzyTree,
+                          bool dryRun) {
+  return processSpec(
+             profile, syncArguments(profile, filterFile, fuzzyTree, dryRun),
+             rsyncProgram)
       .argv();
 }
 

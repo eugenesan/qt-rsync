@@ -3,9 +3,9 @@
 All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
-2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29.
+2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, and 0.4.0 on 2026-12-03.
 
-## Unreleased
+## 0.4.0 — 2026-12-03
 
 - Fuzzy bases are now per-profile choices in Edit Profile → Transfer options:
   Off (default), `--fuzzy`, `--fuzzy-tree` or Both. The former global Advanced
@@ -100,7 +100,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   during the wait cancels it, so Shift+Up/Down selection does not pop a
   tooltip afterwards. Once shown, it closes on key release, any other
   keyboard or pointer event, focus loss, or after 10 s.
-- Test counts: 78 core and 153 UI cases (231).
+- Fixed the review dialog's dry-run option on remote endpoints: `--dry-run`
+  now belongs to the rsync arguments after `setsid --wait`, instead of being
+  passed to `setsid`, which rejected it as an unknown option.
+- Test counts: 79 core and 153 UI cases (232).
 
 ## 0.3.2 — 2026-11-29
 

@@ -3102,8 +3102,12 @@ void MainWindow::synchronize() {
     d_->rawRsyncLogging = true;
   }
   if (dialog.dryRunRequested()) {
-    core::ProcessSpec dry = spec;
-    dry.arguments.prepend(QStringLiteral("--dry-run"));
+    // Build the dry-run variant through the command builder: for a remote
+    // run the spec is `setsid --wait rsync ...`, so prepending here would
+    // pass --dry-run to setsid instead of to rsync.
+    const core::ProcessSpec dry = core::buildSyncSpec(
+        d_->profile, d_->filterFile->fileName(), d_->rsyncProgram,
+        d_->fuzzyTreeRequested, true);
     d_->syncDryRun = true;
     d_->syncing = false;
     d_->verifying = false;
