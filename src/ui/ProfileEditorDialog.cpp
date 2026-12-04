@@ -113,10 +113,17 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            (forced ? QStringLiteral(
                          "\n\n--fuzzy needs --delete-after so a same-directory "
                          "basis is not deleted before it is used. The choice "
-                         "is forced while fuzzy is selected.")
+                         "is forced while --fuzzy or Both is selected. The "
+                         "destination can temporarily hold both old and new "
+                         "data, up to about twice its size (plus backups), "
+                         "until the final delete. Use --fuzzy-tree alone if "
+                         "you need Before/During/Delay. See the Fuzzy basis "
+                         "tooltip above.")
                    : QStringLiteral(
                          "\n\nAll modes work with --fuzzy-tree; rsync defers "
-                         "deletion of a basis used by the transfer."));
+                         "deletion of a basis used by the transfer. See the "
+                         "Fuzzy basis tooltip above for the --fuzzy/"
+                         "--delete-after trade-off."));
   };
   addTip(deleteTiming_,
          QStringLiteral(
@@ -177,8 +184,18 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   fuzzy_->setToolTip(QStringLiteral(
       "--fuzzy looks only in the file's own directory. --fuzzy-tree searches "
       "the whole destination tree and needs a patched rsync; the startup "
-      "journal reports whether the selected binary supports it. With Both, "
-      "--fuzzy only serves files left without a tree basis."));
+      "journal reports whether the selected binary supports it. Both tries "
+      "the tree first and falls back to --fuzzy. Both is rarely needed: the "
+      "tree search also covers the same directory, except when a "
+      "same-directory basis is more than 4x smaller or larger (for example a "
+      "rotating log that grew a lot), or when alternate basis trees are "
+      "configured with --compare-dest/--copy-dest/--link-dest and -yy "
+      "(qt-rsync does not set those).\n\n"
+      "Selecting --fuzzy or Both forces Delete timing to After, so a "
+      "same-directory basis is not removed before use. The destination can "
+      "temporarily hold both old and new data, up to about twice its size "
+      "(plus backups), until the final delete. --fuzzy-tree alone keeps the "
+      "selected delete timing and defers only the deletion of bases it uses."));
   const auto syncFuzzyDelete = [this, deleteTip]() {
     const int choice = fuzzy_->currentData().toInt();
     profile_.transfer.fuzzy = (choice == 1 || choice == 3);
@@ -194,12 +211,33 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            QStringLiteral("--delete-before / --delete-during / --delete-delay / "
                           "--delete-after"),
            deleteTip(forced));
+    if (fuzzyHint_ != nullptr) {
+      if (forced) {
+        fuzzyHint_->setText(QStringLiteral(
+            "Delete timing is forced to After while --fuzzy is enabled: a "
+            "same-directory basis stays until the transfer ends, and the "
+            "destination can temporarily hold roughly twice its data (plus "
+            "backups). Use --fuzzy-tree alone to keep Before/During/Delay."));
+      } else if (profile_.transfer.fuzzyTree) {
+        fuzzyHint_->setText(QStringLiteral(
+            "Basis deletions are deferred; the selected delete timing remains "
+            "in effect."));
+      } else {
+        fuzzyHint_->setText(QStringLiteral(
+            "No fuzzy basis search. --fuzzy-tree can find moved or renamed "
+            "files and keeps all delete timings."));
+      }
+    }
   };
   connect(fuzzy_, qOverload<int>(&QComboBox::currentIndexChanged), this,
           [syncFuzzyDelete](int) { syncFuzzyDelete(); });
   fuzzyRow->addWidget(fuzzy_);
   fuzzyRow->addStretch(1);
   behaviours->addLayout(fuzzyRow);
+  fuzzyHint_ = new QLabel(behavioursGroup);
+  fuzzyHint_->setObjectName(QStringLiteral("fuzzy-hint"));
+  fuzzyHint_->setWordWrap(true);
+  behaviours->addWidget(fuzzyHint_);
   syncFuzzyDelete();
   addCheck(behaviours, QStringLiteral("Use whole-file transfers"),
            profile.transfer.wholeFile,

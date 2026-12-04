@@ -8,6 +8,7 @@
 #include "core/Profile.h"
 
 class QComboBox;
+class QLabel;
 
 namespace qt_rsync::ui {
 
@@ -31,6 +32,7 @@ class ProfileEditorDialog : public QDialog {
   core::SyncProfile profile_;
   QComboBox* deleteTiming_ = nullptr;
   QComboBox* fuzzy_ = nullptr;
+  QLabel* fuzzyHint_ = nullptr;
   QHash<QString, QVariant> widgetDefaults_;
 };
 

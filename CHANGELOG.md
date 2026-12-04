@@ -17,6 +17,13 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 - Diagnostics from **Include diagnostics in the session log** / `--debug` are
   now appended to the journal as well as the session log, instead of only the
   log (or stderr when logging is off).
+- The Fuzzy basis and Delete timing tooltips now explain that Both is only
+  useful for a same-directory basis differing by more than 4× in size (for
+  example a growing rotating log) or for unsupported alternate basis trees,
+  and that selecting `--fuzzy`/Both forces `--delete-after`: the destination
+  can temporarily hold about twice its data until the final delete. A visible
+  hint under the selector repeats the forced-mode and space trade-off. The
+  README has a matching “Fuzzy basis and delete timing” section.
 - Excluding a large folder now writes one wildcard rule per top-level excluded
   directory (`P /dir/***`, `- /dir/***`) instead of one protect/exclude pair
   per descendant. Included items nested below the folder still get their

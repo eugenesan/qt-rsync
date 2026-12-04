@@ -196,6 +196,35 @@ overview.
   method, the rules and the backup settings. Profile locks prevent two
   instances from writing the same profile at once.
 
+### Fuzzy basis and delete timing
+
+Edit Profile → Transfer options → **Fuzzy basis** offers:
+
+- **Off** — no fuzzy search.
+- **`--fuzzy`** — looks only in the file's own destination directory.
+- **`--fuzzy-tree`** — searches the whole destination tree (requires the
+  patched rsync; the startup journal reports support).
+- **Both** — tries the tree first and falls back to `--fuzzy`.
+
+**Both is rarely needed.** The tree search already covers same-directory
+candidates, except when a same-directory basis is more than 4× smaller or
+larger than the new file — the rotating-log case, where a log grows a lot
+between runs — or when alternate basis trees are configured with
+`--compare-dest`/`--copy-dest`/`--link-dest` and `-yy`; qt-rsync does not set
+those.
+
+Choosing `--fuzzy` or **Both** forces **Delete timing** to *After*. That keeps
+a same-directory basis from being deleted before it is used, but the
+destination can temporarily hold both old and new data — roughly twice its
+size, plus backups — until the final delete. On large trees this can be a real
+space cost. **`--fuzzy-tree` alone keeps the chosen delete timing**
+(Before/During/Delay/After); rsync defers only the deletion of a basis it
+actually uses, or of a directory containing one, until the transfer is
+finished.
+
+The Delete timing tooltip repeats the forced-*After* warning and points to the
+Fuzzy basis tooltip for the full trade-off.
+
 ### External tools
 
 The settings have a *Tools* page that lists the tools the context menu of a

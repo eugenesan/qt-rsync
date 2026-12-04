@@ -730,6 +730,14 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   combo->setCurrentIndex(combo->findData(1));
   QVERIFY(dialog.profile().transfer.fuzzy);
   QVERIFY(!dialog.profile().transfer.fuzzyTree);
+  auto* timing = dialog.findChild<QComboBox*>(QStringLiteral("Delete timing"));
+  QVERIFY(timing != nullptr);
+  QCOMPARE(timing->currentData().toInt(),
+           static_cast<int>(core::DeleteTiming::After));
+  QVERIFY(!timing->isEnabled());
+  auto* hint = dialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
+  QVERIFY(hint != nullptr);
+  QVERIFY(hint->text().contains(QStringLiteral("twice")));
 
   core::SyncProfile tree;
   ui::ProfileEditorDialog treeDialog(tree);
@@ -739,6 +747,13 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   treeCombo->setCurrentIndex(treeCombo->findData(2));
   QVERIFY(!treeDialog.profile().transfer.fuzzy);
   QVERIFY(treeDialog.profile().transfer.fuzzyTree);
+  auto* treeTiming =
+      treeDialog.findChild<QComboBox*>(QStringLiteral("Delete timing"));
+  QVERIFY(treeTiming != nullptr);
+  QVERIFY(treeTiming->isEnabled());
+  auto* treeHint = treeDialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
+  QVERIFY(treeHint != nullptr);
+  QVERIFY(treeHint->text().contains(QStringLiteral("deferred")));
 
   core::SyncProfile both;
   ui::ProfileEditorDialog bothDialog(both);
