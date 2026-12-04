@@ -4906,6 +4906,8 @@ void UiTest::escapeClearsSearchAndSearchSelectionReplaces() {
                                QStringLiteral("c.txt")}));
   view.selectPath(QStringLiteral("a.txt"));
   view.selectPath(QStringLiteral("b.txt"));
+  // Search stepping revisits the same row; the selection must survive it.
+  view.selectPath(QStringLiteral("b.txt"));
   auto* source = view.findChildren<QTableView*>().first();
   QCOMPARE(source->selectionModel()->selectedRows().size(), 1);
   const QModelIndex current = source->currentIndex();
@@ -5229,12 +5231,24 @@ void UiTest::searchResultTakesFocusAndEscapeRestoresOrigin() {
   QTRY_VERIFY_WITH_TIMEOUT(sourceView->currentIndex().data(Qt::UserRole).toString() ==
                                QStringLiteral("a.txt"),
                            2000);
-  QTest::keyClick(&window, Qt::Key_G, Qt::ControlModifier);
+  // The shortcut is pressed while the search field itself has focus.
+  QTest::keyClick(search, Qt::Key_G, Qt::ControlModifier);
   auto* jumped = qobject_cast<QTableView*>(QApplication::focusWidget());
   QVERIFY(jumped != nullptr);
   QCOMPARE(jumped, destination);
   QCOMPARE(jumped->currentIndex().data(Qt::UserRole).toString(),
            QStringLiteral("a.txt"));
+  // Stepping to an already-current row must re-select it: focus on a pane
+  // with no selection looked like a dead, invisible focus.
+  QCOMPARE(jumped->selectionModel()->selectedRows().size(), 1);
+  for (QTableView* pane : comparison->findChildren<QTableView*>()) {
+    QCOMPARE(pane->selectionModel()->selectedRows().size(), 1);
+  }
+  const int rowBefore = jumped->currentIndex().row();
+  QTest::keyClick(jumped, Qt::Key_Down);
+  QVERIFY(jumped->currentIndex().row() > rowBefore);
+  QTest::keyClick(&window, Qt::Key_D, Qt::ControlModifier);
+  QVERIFY(qobject_cast<QTableView*>(QApplication::focusWidget()) != nullptr);
 }
 
 void UiTest::overviewMenuOffersUseAsLocation() {

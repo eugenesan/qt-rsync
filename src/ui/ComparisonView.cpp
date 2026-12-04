@@ -563,21 +563,29 @@ int ComparisonView::visibleColumn(int pane) const {
   return 0;
 }
 
+void ComparisonView::selectPaneRow(int pane, int row) {
+  QTableView* view = views_.value(pane, nullptr);
+  if (view == nullptr || view->model() == nullptr) return;
+  const QModelIndex index = view->model()->index(row, visibleColumn(pane));
+  if (!index.isValid()) return;
+  QItemSelectionModel* selection = view->selectionModel();
+  // setCurrentIndex() with ClearAndSelect returns early when the row is
+  // already current: it clears the old selection but does not select the
+  // row again. Search stepping revisits the same row, so select explicitly.
+  selection->clearSelection();
+  selection->select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+  // Keep the view-level current index in step with the selection: Qt's
+  // Up/Down and PageUp/PageDown follow it. QTableView::setCurrentIndex()
+  // clears the selection when the row is already current, so set it on the
+  // selection model with NoUpdate instead.
+  selection->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+  view->scrollTo(index, QAbstractItemView::EnsureVisible);
+}
+
 void ComparisonView::selectRow(int row) {
   if (row < 0 || row >= static_cast<int>(store_.visible.size())) return;
   selecting_ = true;
-  for (QTableView* view : views_) {
-    if (view == nullptr || view->model() == nullptr) continue;
-    const QModelIndex index =
-        view->model()->index(row, visibleColumn(views_.indexOf(view)));
-    if (!index.isValid()) continue;
-    view->selectionModel()->setCurrentIndex(
-        index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-    // Model resets clear the view-level current index; keep it in step with
-    // the selection so Qt's Up/Down and PageUp/PageDown keep working.
-    view->setCurrentIndex(index);
-    view->scrollTo(index, QAbstractItemView::EnsureVisible);
-  }
+  for (int pane = 0; pane < views_.size(); ++pane) selectPaneRow(pane, row);
   selecting_ = false;
 }
 
@@ -1014,18 +1022,9 @@ void ComparisonView::selectPath(const QString& path) {
   const int id = found->second;
   const int row = id < static_cast<int>(store_.row_of_id.size()) ? store_.row_of_id[id] : -1;
   if (row < 0) return;
-  for (QTableView* view : views_) {
-    const QModelIndex index =
-        view->model()->index(row, visibleColumn(views_.indexOf(view)));
-    // setCurrentIndex alone leaves the previous row selected; search results
-    // must replace the selection, not accumulate it.
-    view->selectionModel()->setCurrentIndex(
-        index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-    // Model resets clear the view-level current index; keep it in step with
-    // the selection so Qt's Up/Down and PageUp/PageDown keep working.
-    view->setCurrentIndex(index);
-    view->scrollTo(index, QAbstractItemView::EnsureVisible);
-  }
+  selecting_ = true;
+  for (int pane = 0; pane < views_.size(); ++pane) selectPaneRow(pane, row);
+  selecting_ = false;
 }
 
 int ComparisonView::firstItemRow() const {

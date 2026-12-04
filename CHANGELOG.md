@@ -91,7 +91,10 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   an empty command auto-detects it. It can now diff folders.
 - Tab / Shift+Tab cycle focus between Source, Decisions and Destination.
   Ctrl+G / Ctrl+Shift+G hand focus to the result; Esc in the search field
-  restores the pane and row where the search began.
+  restores the pane and row where the search began. Search stepping to a row
+  that is already current now re-selects it: Qt's `setCurrentIndex()` cleared
+  the selection on a repeated row, leaving a focused pane with no highlight
+  and no working keyboard navigation.
 - Test counts: 78 core and 152 UI cases (230).
 
 ## 0.3.2 — 2026-11-29

@@ -111,6 +111,7 @@ class ComparisonView : public QWidget {
   void onSortIndicatorChanged(int pane, int section, Qt::SortOrder order);
   void onCurrentChanged(int origin, const QModelIndex& index);
   void selectRow(int row);
+  void selectPaneRow(int pane, int row);
   [[nodiscard]] int focusedPane() const;
   void showContextMenuForIndex(int pane, const QModelIndex& index,
                                const QPoint& position);
