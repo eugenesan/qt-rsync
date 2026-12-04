@@ -34,6 +34,38 @@ void splitName(const QString& name, QString* stem, QString* extension) {
 
 }  // namespace
 
+ExternalTool loadDiffTool() {
+  core::storage::Settings settings;
+  ExternalTool tool;
+  tool.isDiff = true;
+  tool.name = settings.value(QStringLiteral("tools/diff/name"),
+                             QStringLiteral("Diff Tool")).toString();
+  // Older versions kept only the command under tools/diff-command.
+  tool.command = settings
+                     .value(QStringLiteral("tools/diff/command"),
+                            settings.value(QStringLiteral("tools/diff-command")))
+                     .toString();
+  tool.options = settings.value(QStringLiteral("tools/diff/options")).toString();
+  tool.enabled =
+      settings.value(QStringLiteral("tools/diff/enabled"), true).toBool();
+  tool.directories =
+      settings.value(QStringLiteral("tools/diff/directories"), false).toBool();
+  if (tool.name.isEmpty()) tool.name = QStringLiteral("Diff Tool");
+  return tool;
+}
+
+void saveDiffTool(const ExternalTool& tool) {
+  core::storage::Settings settings;
+  settings.setValue(QStringLiteral("tools/diff/name"), tool.name);
+  settings.setValue(QStringLiteral("tools/diff/command"), tool.command);
+  settings.setValue(QStringLiteral("tools/diff/options"), tool.options);
+  settings.setValue(QStringLiteral("tools/diff/enabled"), tool.enabled);
+  settings.setValue(QStringLiteral("tools/diff/directories"), tool.directories);
+  // Keep the old key in step for readers that predate the tool entry.
+  settings.setValue(QStringLiteral("tools/diff-command"), tool.command);
+  settings.sync();
+}
+
 QVector<ExternalTool> loadExternalTools() {
   QVector<ExternalTool> tools;
   core::storage::Settings settings;

@@ -1545,6 +1545,25 @@ void CoreTest::fetchSpecAndToolPersistence() {
   QCOMPARE(settings.value(QStringLiteral("tools/external/1/command")).toString(),
            QStringLiteral("kate %d/%f"));
   QVERIFY(!settings.allKeys().join(' ').contains(QStringLiteral("b64:")));
+
+  // The diff tool is the fixed first Tools row, stored in its own keys. An
+  // empty command means automatic detection.
+  ExternalTool diff;
+  diff.isDiff = true;
+  diff.name = QStringLiteral("Diff Tool");
+  diff.command.clear();
+  diff.directories = true;
+  diff.options = QStringLiteral("--wait");
+  saveDiffTool(diff);
+  const ExternalTool loadedDiff = loadDiffTool();
+  QVERIFY(loadedDiff.isDiff);
+  QCOMPARE(loadedDiff.name, QStringLiteral("Diff Tool"));
+  QVERIFY(loadedDiff.command.isEmpty());
+  QVERIFY(loadedDiff.directories);
+  QCOMPARE(loadedDiff.options, QStringLiteral("--wait"));
+  QVERIFY(settings.allKeys().contains(QStringLiteral("tools/diff/directories")));
+  // External tools keep their own numbering.
+  QCOMPARE(loadExternalTools().size(), 1);
 }
 
 void CoreTest::recentProfilesUseModificationTime() {

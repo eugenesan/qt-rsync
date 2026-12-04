@@ -84,7 +84,15 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
   with keys 1–9, the rest in an **Open with ...** submenu. The menu opens with
   Enter or Alt+Enter on a comparison view and supports P/F/R/O/D/Del/X/C/E/Esc
   internally (P copy path, R relative path, X exclude filter, C collapse all).
-- Test counts: 76 core and 145 UI cases (221).
+  A keyboard-opened menu now uses the focused pane's current row, which fixes
+  destination-side menus showing a stale folder and losing the file actions.
+- The diff tool is the fixed first row of the Tools table: rename, options,
+  enable/disable and **Allowed on directories** work like any other tool, and
+  an empty command auto-detects it. It can now diff folders.
+- Tab / Shift+Tab cycle focus between Source, Decisions and Destination.
+  Ctrl+G / Ctrl+Shift+G hand focus to the result; Esc in the search field
+  restores the pane and row where the search began.
+- Test counts: 78 core and 152 UI cases (230).
 
 ## 0.3.2 — 2026-11-29
 

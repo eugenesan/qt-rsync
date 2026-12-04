@@ -48,7 +48,12 @@ class ComparisonView : public QWidget {
   void setRootNames(const QString& source, const QString& destination,
                     bool sourceLocal = true, bool destinationLocal = true);
   void selectPath(const QString& path);
+  // Path and pane of the current row of the focused pane (or pane 0 when
+  // nothing has focus). Used to remember where a search started.
+  [[nodiscard]] QString currentPath(int* pane = nullptr) const;
   void focusPane(int pane);
+  // Moves focus to the next/previous pane, wrapping around.
+  void cycleFocus(int direction);
   // Reveal a folder from the overview: expand its ancestors, keep the row
   // centered in all panes and move the keyboard focus to the list.
   void activatePath(const QString& path);
@@ -89,8 +94,8 @@ class ComparisonView : public QWidget {
 
  public slots:
   void showContextMenu(int pane, const QPoint& position);
-  // Opens the context menu for the current row of the focused (or first)
-  // comparison pane; Ctrl+T and the Menu key use this.
+  // Opens the context menu for the current row of the focused comparison
+  // pane; Enter and Alt+Enter use this.
   void showContextMenuForCurrent();
   void showHeaderMenu(int pane, const QPoint& position);
 
@@ -106,6 +111,9 @@ class ComparisonView : public QWidget {
   void onSortIndicatorChanged(int pane, int section, Qt::SortOrder order);
   void onCurrentChanged(int origin, const QModelIndex& index);
   void selectRow(int row);
+  [[nodiscard]] int focusedPane() const;
+  void showContextMenuForIndex(int pane, const QModelIndex& index,
+                               const QPoint& position);
   [[nodiscard]] int firstItemRow() const;
   int visibleColumn(int pane) const;
   void restoreFocusAfterDecision(const std::vector<int>& oldVisible,

@@ -19,7 +19,15 @@ struct ExternalTool {
   QString options;
   bool enabled = true;
   bool directories = false;
+  // The fixed first item of the Tools list. It is stored separately and
+  // cannot be removed; an empty command means auto-detect.
+  bool isDiff = false;
 };
+
+// The diff tool is a first-class entry in the Tools list but lives in its own
+// settings keys, so the external list keeps its own numbering.
+ExternalTool loadDiffTool();
+void saveDiffTool(const ExternalTool& tool);
 
 QVector<ExternalTool> loadExternalTools();
 void saveExternalTools(const QVector<ExternalTool>& tools);

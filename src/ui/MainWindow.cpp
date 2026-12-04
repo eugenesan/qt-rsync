@@ -90,6 +90,15 @@ namespace {
 
 class PreviewBlockData : public QTextBlockUserData {};
 
+// The context menu sees one ordered list: the fixed diff tool first, then
+// the user's external tools.
+QVector<core::ExternalTool> loadMenuTools() {
+  QVector<core::ExternalTool> tools;
+  tools.append(core::loadDiffTool());
+  tools.append(core::loadExternalTools());
+  return tools;
+}
+
 // Small chevron marks buttons that also carry a right-click menu.
 // A checkable toolbar toggle drawn like a plain button: the badge on its icon
 // (see updateStateIcons()) carries the state instead of a pressed-in look.
@@ -344,6 +353,10 @@ class MainWindow::Private {
   QStringList searchMatches;
   QString searchText;
   int searchPosition = -1;
+  // Where the search was started, so Esc can put the keyboard back.
+  int searchOriginPane = -1;
+  QString searchOriginPath;
+  bool searchOriginValid = false;
   bool cancelled = false;
   bool compareAfterSync = true;
   bool planDirty = false;
@@ -842,7 +855,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
         d_->soundEnabled =
             settings.value(QStringLiteral("sound/enabled"), true).toBool();
         refreshDiagnosticsSettings();
-        d_->externalTools = core::loadExternalTools();
+        d_->externalTools = loadMenuTools();
         d_->comparison->setExternalTools(d_->externalTools);
         applyActionColours();
         updateConflictUi();
@@ -1006,7 +1019,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       }
       reportRsyncProgram();
       refreshDiagnosticsSettings();
-      d_->externalTools = core::loadExternalTools();
+      d_->externalTools = loadMenuTools();
       d_->comparison->setExternalTools(d_->externalTools);
       applyActionColours();
       updateConflictUi();
@@ -1082,6 +1095,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   auto* findAction = editMenu->addAction(QStringLiteral("Find in List"));
   findAction->setShortcut(QKeySequence::Find);
   connect(findAction, &QAction::triggered, this, [this]() {
+    rememberSearchOrigin();
     d_->search->setFocus(Qt::ShortcutFocusReason);
     d_->search->selectAll();
   });
@@ -1214,7 +1228,9 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   d_->appMenuButton->setMenu(appMenu);
   connect(d_->search, &QLineEdit::returnPressed, this,
           &MainWindow::findNext);
-  connect(d_->search, &QLineEdit::textChanged, this, [this](const QString&) {
+  connect(d_->search, &QLineEdit::textChanged, this, [this](const QString& text) {
+    // A search may start by typing into the field rather than Ctrl+F.
+    if (!d_->searchOriginValid && !text.trimmed().isEmpty()) rememberSearchOrigin();
     // Debounce like qpy: once the list has matches, focus the first one
     // instead of leaving the cursor on row zero.
     d_->searchTimer->start();
@@ -1688,6 +1704,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     d_->comparison->redoDecision();
   });
   addKey(QKeySequence::Find, [this]() {
+    rememberSearchOrigin();
     d_->search->setFocus(Qt::ShortcutFocusReason);
     d_->search->selectAll();
   });
@@ -1719,7 +1736,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     queueSetting(QStringLiteral("overview/sync-mode"), sync);
     d_->overview->setSyncMode(d_->comparison->store(), sync);
   });
-  d_->externalTools = core::loadExternalTools();
+  d_->externalTools = loadMenuTools();
   d_->comparison->setExternalTools(d_->externalTools);
   applyActionColours();
   updateConflictUi();
@@ -2052,6 +2069,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     auto* key = static_cast<QKeyEvent*>(event);
     if (watched == d_->search && key->key() == Qt::Key_Escape) {
       d_->search->clear();
+      d_->searchTimer->stop();
+      d_->searchMatches.clear();
+      d_->searchPosition = -1;
+      refreshSearchMatches();
+      restoreSearchFocus();
       return true;
     }
     if ((watched == d_->source || watched == d_->destination) &&
@@ -3597,15 +3619,13 @@ void MainWindow::openDiff(const QString& path) {
       found != store.path_to_id.end() &&
       found->second < static_cast<int>(store.is_dir.size()) &&
       store.is_dir[found->second] != 0;
-  if (path.isEmpty() || isDirectory) {
+  if (path.isEmpty()) {
     QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
-                             QStringLiteral(
-                                 "Only changed regular files can be opened in "
-                                 "a diff tool."));
+                             QStringLiteral("Choose an item to diff."));
     return;
   }
 
-  // Only regular files can be diffed; endpoints may be local or SSH.
+  // Files and folders can be diffed; endpoints may be local or SSH.
   const bool sourceRemote = d_->profile.source.kind == core::EndpointKind::Ssh;
   const bool destinationRemote =
       d_->profile.destination.kind == core::EndpointKind::Ssh;
@@ -3685,15 +3705,20 @@ void MainWindow::openDiff(const QString& path) {
     return;
   }
 
-  // A configured diff command decides where the two files go. Without one
-  // the tool comes from Git's configuration or the first installed fallback,
-  // and gets the two files as its arguments.
-  core::storage::Settings settings;
-  const QString configured =
-      settings.value(QStringLiteral("tools/diff-command")).toString().trimmed();
+  // The first Tools row is the diff tool. An empty command means Git's
+  // configured GUI tool or the first installed fallback; otherwise the
+  // configured command decides where the two sides go.
+  core::ExternalTool diffTool;
+  for (const core::ExternalTool& candidate : d_->externalTools) {
+    if (candidate.isDiff) {
+      diffTool = candidate;
+      break;
+    }
+  }
   QStringList argv;
-  QString toolName = QStringLiteral("the diff tool");
-  if (configured.isEmpty()) {
+  QString toolName = diffTool.name.isEmpty() ? QStringLiteral("the diff tool")
+                                            : diffTool.name;
+  if (diffTool.command.isEmpty()) {
     QString resolveError;
     const core::DiffTool tool = core::resolveDiffTool(&resolveError);
     if (tool.executable.isEmpty()) {
@@ -3706,12 +3731,12 @@ void MainWindow::openDiff(const QString& path) {
     toolName = tool.name;
   } else {
     const core::ToolContext context = core::itemContext(
-        path, false, QFileInfo(source).absolutePath(),
+        path, isDirectory, QFileInfo(source).absolutePath(),
         QFileInfo(destination).absolutePath(), d_->profile.source,
-        d_->profile.destination, QStringLiteral("Diff"));
+        d_->profile.destination, diffTool.name, diffTool.options);
     QString toolError;
-    argv = core::buildToolCommand(configured, core::placeholderValues(context),
-                                  &toolError);
+    argv = core::buildToolCommand(diffTool.command,
+                                  core::placeholderValues(context), &toolError);
     if (argv.isEmpty() || !toolError.isEmpty()) {
       QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
                                toolError);
@@ -4815,7 +4840,25 @@ void MainWindow::refreshSearchMatches() {
           : QStringLiteral("0/%1").arg(d_->searchMatches.size()));
 }
 
-void MainWindow::stepSearch(int direction) {
+void MainWindow::rememberSearchOrigin() {
+  if (d_->searchOriginValid) return;
+  int pane = -1;
+  const QString path = d_->comparison->currentPath(&pane);
+  d_->searchOriginPane = pane < 0 ? 0 : pane;
+  d_->searchOriginPath = path;
+  d_->searchOriginValid = true;
+}
+
+void MainWindow::restoreSearchFocus() {
+  if (!d_->searchOriginValid) return;
+  d_->searchOriginValid = false;
+  if (!d_->searchOriginPath.isEmpty()) {
+    d_->comparison->selectPath(d_->searchOriginPath);
+  }
+  d_->comparison->focusPane(d_->searchOriginPane);
+}
+
+void MainWindow::stepSearch(int direction, bool focusResult) {
   if (d_->searchMatches.isEmpty()) {
     refreshSearchMatches();
     if (d_->searchMatches.isEmpty()) return;
@@ -4823,36 +4866,47 @@ void MainWindow::stepSearch(int direction) {
   const int count = d_->searchMatches.size();
   d_->searchPosition = (d_->searchPosition + direction + count) % count;
   d_->comparison->selectPath(d_->searchMatches.at(d_->searchPosition));
+  // An explicit Ctrl+G/Enter jump hands the keyboard to the list; the
+  // debounced jump while typing keeps the cursor in the search field.
+  if (focusResult) {
+    d_->comparison->focusPane(d_->searchOriginPane < 0
+                                  ? 0
+                                  : d_->searchOriginPane);
+  }
   d_->searchStatus->setText(
       QStringLiteral("%1/%2").arg(d_->searchPosition + 1).arg(count));
 }
 
 void MainWindow::findNext() {
   if (d_->search->text().trimmed().isEmpty()) {
+    rememberSearchOrigin();
     d_->search->setFocus(Qt::ShortcutFocusReason);
     d_->search->selectAll();
     return;
   }
   d_->searchTimer->stop();
+  rememberSearchOrigin();
   if (d_->search->text().trimmed().toLower() != d_->searchText ||
       d_->searchMatches.isEmpty()) {
     refreshSearchMatches();
   }
-  stepSearch(1);
+  stepSearch(1, true);
 }
 
 void MainWindow::findPrevious() {
   if (d_->search->text().trimmed().isEmpty()) {
+    rememberSearchOrigin();
     d_->search->setFocus(Qt::ShortcutFocusReason);
     d_->search->selectAll();
     return;
   }
   d_->searchTimer->stop();
+  rememberSearchOrigin();
   if (d_->search->text().trimmed().toLower() != d_->searchText ||
       d_->searchMatches.isEmpty()) {
     refreshSearchMatches();
   }
-  stepSearch(-1);
+  stepSearch(-1, true);
 }
 
 void MainWindow::editProfile() { editProfileSection(QString()); }

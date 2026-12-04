@@ -114,8 +114,8 @@ without agent/askpass".
   `NativeDelegate/DecisionDelegate/TreeDelegate` paint trees and checkboxes;
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
-- Tests: `tests/test_core.cpp` (76 cases) and `tests/test_ui.cpp` (142 cases)
-  — 221 test functions excluding `initTestCase` — plus the `install` CTest
+- Tests: `tests/test_core.cpp` (78 cases) and `tests/test_ui.cpp` (152 cases)
+  — 230 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -186,7 +186,10 @@ Where Qt deliberately differs from qpy:
    `MainWindow::updateBackupStatus` (load, startup options, profile edits,
    before Sync), with the backup validation messages in front.
 2. **Diff tool resolution** — `core::resolveDiffTool` (ExternalTools.cpp)
-   when `tools/diff-command` is empty.
+   when the first Tools row's command (`tools/diff/command`, formerly
+   `tools/diff-command`) is empty. That row is fixed, allows directories,
+   and shares the Name/Command/Options/Enabled/Directories columns with the
+   external tools.
 3. **Inventory advanced flags** — `inventory_preload` starts the source
    listing with the destination metadata listing. `dest_metadata_two_pass`
    adds an unfiltered listing only for changed paths the filtered one
@@ -347,8 +350,8 @@ round-trips; see `docs/testing.md`.
   diff staging and mismatch reports. ADR-016 records the optional patched-rsync
   `--fuzzy-tree` support: sync-only per-profile option, one-retry fallback
   and a post-sync advisory aggregate.
-- `docs/testing.md` — commands, oracle strategy, current 221-case status
-  (76 core, 145 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 230-case status
+  (78 core, 152 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark, optional patched-rsync integration and remote smoke
   safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote

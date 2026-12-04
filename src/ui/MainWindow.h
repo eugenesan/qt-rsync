@@ -128,7 +128,9 @@ class MainWindow : public QMainWindow {
   bool profileIsModified() const;
   void updateProfileHeader();
   void refreshSearchMatches();
-  void stepSearch(int direction);
+  void stepSearch(int direction, bool focusResult = false);
+  void rememberSearchOrigin();
+  void restoreSearchFocus();
   void applyActionColours();
   void updateConflictUi();
   void updateBackupStatus();

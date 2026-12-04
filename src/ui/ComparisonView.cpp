@@ -36,6 +36,10 @@ class NavigationKeyFilter : public QObject {
     auto it = panes_.constFind(watched);
     if (it == panes_.cend()) return false;
     const int keyValue = key->key();
+    if (keyValue == Qt::Key_Tab || keyValue == Qt::Key_Backtab) {
+      view_->cycleFocus(key->modifiers() & Qt::ShiftModifier ? -1 : 1);
+      return true;
+    }
     if (keyValue == Qt::Key_Return || keyValue == Qt::Key_Enter) {
       view_->showContextMenuForCurrent();
       return true;
@@ -198,6 +202,10 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
   for (int i = 0; i < 3; ++i) {
     views_[i]->installEventFilter(navigationFilter);
     navigationFilter->watch(views_[i], i);
+    // QAbstractScrollArea may hold the focus on its viewport; key events
+    // delivered there never pass through the view's own event filter.
+    views_[i]->viewport()->installEventFilter(navigationFilter);
+    navigationFilter->watch(views_[i]->viewport(), i);
   }
 
   for (int pane = 0; pane < 3; ++pane) {
@@ -1169,8 +1177,12 @@ void ComparisonView::foldAll(bool collapse) {
 }
 
 void ComparisonView::showContextMenu(int pane, const QPoint& position) {
+  showContextMenuForIndex(pane, views_[pane]->indexAt(position), position);
+}
+
+void ComparisonView::showContextMenuForIndex(int pane, const QModelIndex& index,
+                                            const QPoint& position) {
   QTableView* view = views_[pane];
-  const QModelIndex index = view->indexAt(position);
   const QString path = index.data(Qt::UserRole).toString();
   ContextMenu menu(view);
   menu.setToolTipsVisible(true);
@@ -1225,20 +1237,20 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
     }
   }
 
-  // Diff tool and external tools: up to 9 directly in the menu, the rest in
-  // a submenu. Tools without directory support are hidden for folders.
+  // The Tools list starts with the diff tool; up to 9 entries appear
+  // directly in the menu, the rest in a submenu. Tools without directory
+  // support are hidden for folders.
   struct ToolEntry {
     QString name;
     bool diff = false;
   };
   QVector<ToolEntry> tools;
-  if (!path.isEmpty() && !isDirectory) {
-    tools.append({QStringLiteral("Diff Tool"), true});
-  }
-  for (const core::ExternalTool& tool : externalTools_) {
-    if (!tool.enabled) continue;
-    if (isDirectory && !tool.directories) continue;
-    tools.append({tool.name, false});
+  if (!path.isEmpty()) {
+    for (const core::ExternalTool& tool : externalTools_) {
+      if (!tool.enabled) continue;
+      if (isDirectory && !tool.directories) continue;
+      tools.append({tool.name, tool.isDiff});
+    }
   }
   if (!tools.isEmpty()) {
     menu.addSeparator();
@@ -1377,21 +1389,48 @@ void ComparisonView::showContextMenu(int pane, const QPoint& position) {
   menu.exec(view->viewport()->mapToGlobal(position));
 }
 
-void ComparisonView::showContextMenuForCurrent() {
-  int pane = 0;
+int ComparisonView::focusedPane() const {
   for (int candidate = 0; candidate < views_.size(); ++candidate) {
     if (views_.at(candidate)->hasFocus() ||
         views_.at(candidate)->viewport()->hasFocus()) {
-      pane = candidate;
-      break;
+      return candidate;
     }
   }
+  return -1;
+}
+
+QString ComparisonView::currentPath(int* pane) const {
+  const int focus = focusedPane();
+  const int target = focus < 0 ? 0 : focus;
+  if (pane != nullptr) *pane = target;
+  if (target >= views_.size()) return {};
+  const QModelIndex index = views_.at(target)->currentIndex();
+  if (!index.isValid()) return {};
+  return index.data(Qt::UserRole).toString();
+}
+
+void ComparisonView::cycleFocus(int direction) {
+  const int current = focusedPane();
+  const int next = current < 0
+                       ? (direction > 0 ? 0 : static_cast<int>(views_.size()) - 1)
+                       : (current + direction + views_.size()) % views_.size();
+  focusPane(next);
+}
+
+void ComparisonView::showContextMenuForCurrent() {
+  const int focused = focusedPane();
+  const int pane = focused < 0 ? 0 : focused;
   QTableView* view = views_.at(pane);
-  QModelIndex current = view->currentIndex();
+  const QModelIndex current = view->currentIndex();
   if (!current.isValid()) return;
-  current = view->model()->index(current.row(), 0);
-  view->scrollTo(current);
-  showContextMenu(pane, view->visualRect(current).center());
+  // The destination pane hides column 0. Using it for visualRect() gives
+  // an empty rectangle at the top of the viewport, so indexAt() picked a
+  // different (often the root) row and the menu lost the file actions.
+  const QModelIndex visible =
+      view->model()->index(current.row(), visibleColumn(pane));
+  if (!visible.isValid()) return;
+  view->scrollTo(visible);
+  showContextMenuForIndex(pane, visible, view->visualRect(visible).center());
 }
 
 void ComparisonView::showHeaderMenu(int pane, const QPoint& position) {

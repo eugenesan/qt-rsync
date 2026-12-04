@@ -63,6 +63,7 @@
 #include "ui/SyncDialog.h"
 #include "ui/UseAsLocationDialog.h"
 #include "core/Parser.h"
+#include "core/ExternalTools.h"
 #include "core/RsyncCapabilities.h"
 #include "core/Storage.h"
 #include "core/Paths.h"
@@ -294,6 +295,11 @@ class UiTest : public QObject {
   void escapeClearsSearchAndSearchSelectionReplaces();
   void paneAndFilterShortcutsWork();
   void keyboardNavigationAfterPaneShortcut();
+  void tabCyclesComparisonPanes();
+  void destinationContextMenuFollowsKeyboardFocus();
+  void diffToolIsFirstNonRemovableToolsRow();
+  void diffToolCanOpenDirectories();
+  void searchResultTakesFocusAndEscapeRestoresOrigin();
 
   // Ported from qpy (batch A)
   void overviewMenuOffersUseAsLocation();
@@ -4565,6 +4571,10 @@ void UiTest::contextMenuOffersExternalTools() {
   folder.action = core::Action::Create;
   folder.kind = core::Kind::Directory;
   view.setChanges({file, folder});
+  core::ExternalTool diff;
+  diff.name = QStringLiteral("Diff Tool");
+  diff.enabled = true;
+  diff.isDiff = true;
   core::ExternalTool kate;
   kate.name = QStringLiteral("Kate");
   kate.command = QStringLiteral("kate %d/%f");
@@ -4574,7 +4584,7 @@ void UiTest::contextMenuOffersExternalTools() {
   terminal.command = QStringLiteral("xterm -e sh -c 'cd %d'");
   terminal.enabled = true;
   terminal.directories = true;
-  view.setExternalTools({kate, terminal});
+  view.setExternalTools({diff, kate, terminal});
 
   const auto menuAt = [&view, &store = view.store()](const QString& path) {
     QStringList labels;
@@ -5009,6 +5019,222 @@ void UiTest::keyboardNavigationAfterPaneShortcut() {
   QTest::keyClick(focused, Qt::Key_Down);
   QVERIFY(focused->currentIndex().row() > before);
   qputenv("PATH", oldPath);
+}
+
+void UiTest::tabCyclesComparisonPanes() {
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a.txt")}));
+  view.show();
+  QTest::qWait(10);
+  const auto panes = view.findChildren<QTableView*>();
+  QCOMPARE(panes.size(), 3);
+  panes.at(0)->setFocus();
+  QTest::keyClick(panes.at(0), Qt::Key_Tab);
+  QCOMPARE(QApplication::focusWidget(), panes.at(1));
+  QTest::keyClick(panes.at(1), Qt::Key_Tab);
+  QCOMPARE(QApplication::focusWidget(), panes.at(2));
+  QTest::keyClick(panes.at(2), Qt::Key_Tab);
+  QCOMPARE(QApplication::focusWidget(), panes.at(0));
+  QTest::keyClick(panes.at(0), Qt::Key_Tab, Qt::ShiftModifier);
+  QCOMPARE(QApplication::focusWidget(), panes.at(2));
+}
+
+void UiTest::destinationContextMenuFollowsKeyboardFocus() {
+  ui::ComparisonView view;
+  core::Change folder;
+  folder.path = QStringLiteral("docs");
+  folder.kind = core::Kind::Directory;
+  folder.action = core::Action::Create;
+  core::Change file;
+  file.path = QStringLiteral("docs/a.txt");
+  file.kind = core::Kind::File;
+  file.action = core::Action::Create;
+  view.setChanges({folder, file});
+  view.setRootNames(QStringLiteral("src"), QStringLiteral("dst"), true, true);
+  core::ExternalTool diff;
+  diff.name = QStringLiteral("Diff Tool");
+  diff.isDiff = true;
+  diff.enabled = true;
+  view.setExternalTools({diff});
+  view.show();
+  QTest::qWait(10);
+
+  view.selectPath(QStringLiteral("docs/a.txt"));
+  const auto panes = view.findChildren<QTableView*>();
+  QTableView* destination = panes.at(2);
+  destination->setFocus();
+  QCOMPARE(destination->currentIndex().data(Qt::UserRole).toString(),
+           QStringLiteral("docs/a.txt"));
+
+  QStringList labels;
+  const auto openMenuFrom = [&labels](QWidget* target) {
+    labels.clear();
+    QTimer::singleShot(15, [&labels]() {
+      auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+      if (menu == nullptr) return;
+      for (QAction* action : menu->actions()) labels.append(action->text());
+      menu->close();
+    });
+    QTest::keyClick(target, Qt::Key_Return);
+  };
+  openMenuFrom(destination);
+  QVERIFY2(labels.contains(QStringLiteral("docs/a.txt")),
+           qPrintable(labels.join(QLatin1Char('|'))));
+  QVERIFY(labels.contains(QStringLiteral("Open File\tO")));
+  QVERIFY(labels.contains(QStringLiteral("Open with Diff Tool\t1")));
+
+  // The scroll area can hold the focus on its viewport instead of the view.
+  destination->viewport()->setFocus();
+  openMenuFrom(destination->viewport());
+  QVERIFY(labels.contains(QStringLiteral("docs/a.txt")));
+  QVERIFY(labels.contains(QStringLiteral("Open File\tO")));
+}
+
+void UiTest::diffToolIsFirstNonRemovableToolsRow() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+
+  ui::SettingsDialog dialog;
+  QTableWidget* table = nullptr;
+  for (QTableWidget* candidate : dialog.findChildren<QTableWidget*>()) {
+    if (candidate->columnCount() == 5 &&
+        candidate->horizontalHeaderItem(0) != nullptr &&
+        candidate->horizontalHeaderItem(0)->text() == QLatin1String("Name")) {
+      table = candidate;
+    }
+  }
+  QVERIFY(table != nullptr);
+  QVERIFY(table->rowCount() >= 1);
+  QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Diff Tool"));
+  table->selectRow(0);
+  QAbstractButton* remove = buttonWithText(dialog, QStringLiteral("Remove"));
+  QVERIFY(remove != nullptr);
+  remove->click();
+  QCOMPARE(table->rowCount(), 1);
+  QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Diff Tool"));
+
+  // An empty diff command means auto-detect; directories can be enabled.
+  table->item(0, 1)->setText(QString());
+  table->item(0, 4)->setCheckState(Qt::Checked);
+  auto* buttons = dialog.findChild<QDialogButtonBox*>();
+  QVERIFY(buttons != nullptr);
+  for (QAbstractButton* button : buttons->buttons()) {
+    if (button->text().contains(QStringLiteral("OK"))) button->click();
+  }
+  const core::ExternalTool diff = core::loadDiffTool();
+  QVERIFY(diff.isDiff);
+  QVERIFY(diff.command.isEmpty());
+  QVERIFY(diff.directories);
+  core::storage::Settings settings;
+  QCOMPARE(settings.value(QStringLiteral("tools/diff/name")).toString(),
+           QStringLiteral("Diff Tool"));
+}
+
+void UiTest::diffToolCanOpenDirectories() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  const QString source = dir.path() + QStringLiteral("/src");
+  const QString destination = dir.path() + QStringLiteral("/dst");
+  QVERIFY(QDir().mkpath(source + QStringLiteral("/docs")));
+  QVERIFY(QDir().mkpath(destination + QStringLiteral("/docs")));
+
+  const QString marker = dir.path() + QStringLiteral("/diff-args.txt");
+  const QString diffScript = dir.path() + QStringLiteral("/fakediff");
+  QFile diffFile(diffScript);
+  QVERIFY(diffFile.open(QIODevice::WriteOnly | QIODevice::Text));
+  diffFile.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > '" +
+                 marker.toUtf8() + QStringLiteral("'\n").toUtf8());
+  diffFile.close();
+  QVERIFY(diffFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                  QFileDevice::ExeOwner));
+
+  core::storage::Settings settings;
+  settings.setValue(QStringLiteral("tools/diff/command"),
+                    diffScript + QStringLiteral(" %a %A"));
+  settings.setValue(QStringLiteral("tools/diff/directories"), true);
+  settings.sync();
+
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(source + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(destination + QLatin1Char('/'));
+  const QString profilePath = dir.path() + QStringLiteral("/diff.json");
+  core::storage::saveProfile(profilePath, profile);
+
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QVERIFY(QMetaObject::invokeMethod(&window, "loadProfileFile",
+                                    Q_ARG(QString, profilePath)));
+  QVERIFY(QMetaObject::invokeMethod(&window, "openDiff",
+                                    Q_ARG(QString, QStringLiteral("docs"))));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(marker), 2000);
+  const QStringList args = readFile(marker).split(QLatin1Char('\n'),
+                                                  Qt::SkipEmptyParts);
+  QVERIFY(args.contains(source + QStringLiteral("/docs")));
+  QVERIFY(args.contains(destination + QStringLiteral("/docs")));
+}
+
+void UiTest::searchResultTakesFocusAndEscapeRestoresOrigin() {
+  FakeRsync fake("#!/bin/sh\n"
+                 "printf '%s\\n' "
+                 "'>f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|a.txt' "
+                 "'>f+++++++++|qt-rsync|1|qt-rsync|2026-11-23|qt-rsync|b.txt'\n");
+  ui::MainWindow window;
+  const auto edits = QList<QLineEdit*>{window.findChild<QLineEdit*>("source-edit"),
+                                       window.findChild<QLineEdit*>("destination-edit")};
+  edits.at(0)->setText(gSrc);
+  edits.at(1)->setText(gDst);
+  window.show();
+  QTest::qWait(10);
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) button->click();
+  }
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Comparison complete")), 8000);
+
+  auto* comparison = window.findChild<ui::ComparisonView*>();
+  QVERIFY(comparison != nullptr);
+  comparison->selectPath(QStringLiteral("b.txt"));
+  QTest::keyClick(&window, Qt::Key_D, Qt::ControlModifier);
+  auto* destination = qobject_cast<QTableView*>(QApplication::focusWidget());
+  QVERIFY(destination != nullptr);
+  auto* search = window.findChild<QLineEdit*>(QStringLiteral("search-edit"));
+  QVERIFY(search != nullptr);
+  QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+  QCOMPARE(QApplication::focusWidget(), search);
+  search->setText(QStringLiteral("a.txt"));
+  auto* sourceView = comparison->findChildren<QTableView*>().first();
+  QTRY_VERIFY_WITH_TIMEOUT(sourceView->currentIndex().data(Qt::UserRole).toString() ==
+                               QStringLiteral("a.txt"),
+                           2000);
+  QCOMPARE(QApplication::focusWidget(), search);
+
+  QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+  QApplication::sendEvent(search, &escape);
+  QVERIFY(search->text().isEmpty());
+  QCOMPARE(QApplication::focusWidget(), destination);
+  QCOMPARE(destination->currentIndex().data(Qt::UserRole).toString(),
+           QStringLiteral("b.txt"));
+
+  // An explicit Ctrl+G hands the keyboard to the pane where the search began.
+  search->setText(QStringLiteral("a.txt"));
+  QTRY_VERIFY_WITH_TIMEOUT(sourceView->currentIndex().data(Qt::UserRole).toString() ==
+                               QStringLiteral("a.txt"),
+                           2000);
+  QTest::keyClick(&window, Qt::Key_G, Qt::ControlModifier);
+  auto* jumped = qobject_cast<QTableView*>(QApplication::focusWidget());
+  QVERIFY(jumped != nullptr);
+  QCOMPARE(jumped, destination);
+  QCOMPARE(jumped->currentIndex().data(Qt::UserRole).toString(),
+           QStringLiteral("a.txt"));
 }
 
 void UiTest::overviewMenuOffersUseAsLocation() {

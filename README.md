@@ -217,15 +217,20 @@ meld %D %d
 scp %d/%f %U%V%R%W%D/%F
 ```
 
-Each tool also has **Allowed on directories**, off by default; tools without
-it are hidden for folder rows. The same page holds the command of the diff
-tool. An empty field keeps the tool that the system offers, with the
-preference of Git. While editing a tool command, an *Unknown placeholder(s)*
-warning names any placeholder the app does not recognise.
+The **diff tool** is the fixed first row of this table: it can be renamed,
+disabled, given options and enabled on directories, but not removed. An empty
+command uses the tool detected from Git's configuration or the installed
+fallbacks (Meld, KDiff3, Kompare, Vimdiff). With **Allowed on directories**
+it can diff folders as well as files.
+
+Every other tool also has **Allowed on directories**, off by default; tools
+without it are hidden for folder rows. While editing a tool command, an
+*Unknown placeholder(s)* warning names any placeholder the app does not
+recognise.
 
 The context menu lists up to nine tools directly as **Open with TOOL** with
 the keys 1–9; any further tools go into an **Open with ...** submenu. The
-diff tool is the first entry.
+diff tool is the first entry when it is offered for the selected item.
 
 ### Sounds
 
@@ -250,9 +255,10 @@ audio files are bundled with qt-rsync.
 | F9 | the profiles menu |
 | F10 / F11 | cancel a running operation, pause it |
 | F12 | cycle the synchronization method |
-| Ctrl+F | focus the search field |
-| Ctrl+G / Ctrl+Shift+G | find next / previous |
+| Ctrl+F | focus the search field (Esc restores the previous pane and row) |
+| Ctrl+G / Ctrl+Shift+G | find next / previous; focus moves to the result |
 | Ctrl+S / Ctrl+D / Ctrl+N / Ctrl+W | focus the Source / Destination / Decisions / Overview pane |
+| Tab / Shift+Tab | cycle focus between Source, Decisions and Destination |
 | Ctrl+[ / Ctrl+] | focus the Source / Destination location field (Esc ends editing) |
 | Alt / Ctrl+1..6, 8, 9 | click / invert Excluded, the five actions, Show unchanged, the directory filter (there is no 7) |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous layout |
@@ -264,7 +270,7 @@ audio files are bundled with qt-rsync.
 | Ctrl+Up / Ctrl+Down | jump to the parent / first child |
 | Left / Right | fold/unfold a folder, then move to its parent / first child |
 | Ctrl+click | invert the decision filter |
-| Esc | clear the filter field, or end editing in a location field |
+| Esc | clear the filter field, end editing in a location field, or leave the search field |
 | Ctrl+Q | quit |
 
 Inside the context menu: **P** copy path, **F** copy filename, **R** copy
@@ -272,6 +278,11 @@ relative path, **O** open file, **D** open directory / file location,
 **Del** open the delete submenu, **X** open the exclude-via-filter submenu,
 **C** collapse all, **E** expand all, and **1–9** run the corresponding
 **Open with** tool. **Esc** closes the menu.
+
+Typing in the search field moves the selection but keeps the cursor there;
+Ctrl+G, Ctrl+Shift+G and Enter jump to the result and give the keyboard to
+the pane where the search started. Pressing Esc in the search field clears
+the search and restores that pane and its previously selected row.
 
 ## Requirements
 

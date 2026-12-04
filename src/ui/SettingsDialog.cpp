@@ -10,9 +10,6 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -29,39 +26,12 @@
 namespace qt_rsync::ui {
 namespace {
 
-struct ExternalTool {
-  QString name;
-  QString command;
-  QString options;
-  bool enabled = true;
-  bool directories = false;
-};
-
-QJsonObject toolToJson(const ExternalTool& tool) {
-  QJsonObject object;
-  object.insert(QStringLiteral("name"), tool.name);
-  object.insert(QStringLiteral("command"), tool.command);
-  object.insert(QStringLiteral("options"), tool.options);
-  object.insert(QStringLiteral("enabled"), tool.enabled);
-  object.insert(QStringLiteral("directories"), tool.directories);
-  return object;
-}
-
-ExternalTool toolFromJson(const QJsonObject& object) {
-  ExternalTool tool;
-  tool.name = object.value(QStringLiteral("name")).toString();
-  tool.command = object.value(QStringLiteral("command")).toString();
-  tool.options = object.value(QStringLiteral("options")).toString();
-  tool.enabled = object.value(QStringLiteral("enabled")).toBool(true);
-  tool.directories = object.value(QStringLiteral("directories")).toBool(false);
-  return tool;
-}
-
 class ExternalToolDialog : public QDialog {
  public:
-  ExternalToolDialog(QWidget* parent, const ExternalTool* tool)
+  ExternalToolDialog(QWidget* parent, const core::ExternalTool* tool)
       : QDialog(parent) {
-    setWindowTitle(QStringLiteral("External tool"));
+    setWindowTitle(tool != nullptr && tool->isDiff ? QStringLiteral("Diff tool")
+                                                  : QStringLiteral("External tool"));
     resize(560, 460);
     auto* layout = new QVBoxLayout(this);
     auto* form = new QVBoxLayout();
@@ -72,8 +42,14 @@ class ExternalToolDialog : public QDialog {
       (*edit)->setPlaceholderText(placeholder);
       form->addWidget(*edit);
     };
-    addField(QStringLiteral("Name"), QStringLiteral("Kate"), &name_);
-    addField(QStringLiteral("Command"), QStringLiteral("kate %d/%f"),
+    addField(QStringLiteral("Name"),
+             tool != nullptr && tool->isDiff ? QStringLiteral("Diff Tool")
+                                             : QStringLiteral("Kate"),
+             &name_);
+    addField(QStringLiteral("Command"),
+             tool != nullptr && tool->isDiff
+                 ? QStringLiteral("empty detects the diff tool automatically")
+                 : QStringLiteral("kate %d/%f"),
              &command_);
     addField(QStringLiteral("Options"), QStringLiteral("options for the tool"),
              &options_);
@@ -123,6 +99,7 @@ class ExternalToolDialog : public QDialog {
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
     if (tool != nullptr) {
+      isDiff_ = tool->isDiff;
       name_->setText(tool->name);
       command_->setText(tool->command);
       options_->setText(tool->options);
@@ -138,10 +115,15 @@ class ExternalToolDialog : public QDialog {
     });
   }
 
-  ExternalTool tool() const {
-    return {name_->text().trimmed(), command_->text().trimmed(),
-            options_->text().trimmed(), enabled_->isChecked(),
-            directories_->isChecked()};
+  core::ExternalTool tool() const {
+    core::ExternalTool result;
+    result.name = name_->text().trimmed();
+    result.command = command_->text().trimmed();
+    result.options = options_->text().trimmed();
+    result.enabled = enabled_->isChecked();
+    result.directories = directories_->isChecked();
+    result.isDiff = isDiff_;
+    return result;
   }
 
  private:
@@ -151,6 +133,7 @@ class ExternalToolDialog : public QDialog {
   QCheckBox* enabled_ = nullptr;
   QCheckBox* directories_ = nullptr;
   QLabel* warning_ = nullptr;
+  bool isDiff_ = false;
 };
 
 }  // namespace
@@ -331,11 +314,16 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
 
   tabs->addTab(logging, QStringLiteral("Logging"));
 
-  // Tools tab: external tools and the diff command.
+  // Tools tab: the diff tool is the fixed first row, followed by any number
+  // of external tools. Both have the same editable columns and flags.
   auto* tools = new QWidget(tabs);
   auto* toolsLayout = new QVBoxLayout(tools);
   auto* toolsCaption = new QLabel(
-      QStringLiteral("Tools that the context menu offers on an item:"), tools);
+      QStringLiteral(
+          "Tools that the context menu offers on an item. The first row is "
+          "the diff tool: it cannot be removed, and an empty command uses "
+          "the automatically detected diff tool."),
+      tools);
   toolsCaption->setWordWrap(true);
   toolsLayout->addWidget(toolsCaption);
   tools_ = new QTableWidget(0, 5, tools);
@@ -364,113 +352,113 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   toolButtons->addWidget(removeTool);
   toolButtons->addStretch(1);
   toolsLayout->addLayout(toolButtons);
-  auto* diffCaption = new QLabel(
-      QStringLiteral("Diff tool command (empty uses the found tool):"), tools);
-  diffCaption->setWordWrap(true);
-  toolsLayout->addWidget(diffCaption);
-  diffCommand_ = new QLineEdit(tools);
-  diffCommand_->setPlaceholderText(QStringLiteral("meld %a %A"));
-  diffCommand_->setText(
-      settings.value(QStringLiteral("tools/diff-command")).toString());
-  toolsLayout->addWidget(diffCommand_);
-
-  // These two helpers bridge QVector<ExternalTool> and the table widget.
-  const auto setTools = [this](const QVector<ExternalTool>& tools) {
-    tools_->setRowCount(0);
-    for (const ExternalTool& tool : tools) {
-      const int row = tools_->rowCount();
-      tools_->insertRow(row);
-      tools_->setItem(row, 0, new QTableWidgetItem(tool.name));
-      tools_->setItem(row, 1, new QTableWidgetItem(tool.command));
-      tools_->setItem(row, 2, new QTableWidgetItem(tool.options));
-      auto* enabled = new QTableWidgetItem;
-      enabled->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
-                        Qt::ItemIsUserCheckable);
-      enabled->setCheckState(tool.enabled ? Qt::Checked : Qt::Unchecked);
-      tools_->setItem(row, 3, enabled);
-      auto* directories = new QTableWidgetItem;
-      directories->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
-                            Qt::ItemIsUserCheckable);
-      directories->setCheckState(tool.directories ? Qt::Checked : Qt::Unchecked);
-      tools_->setItem(row, 4, directories);
-    }
+  // These helpers bridge the table widget and core::ExternalTool. Row zero
+  // is always the fixed diff tool; the rest are external tools.
+  const auto readTool = [this](int row) {
+    core::ExternalTool tool;
+    if (row < 0 || row >= tools_->rowCount()) return tool;
+    tool.name = tools_->item(row, 0)->text();
+    tool.command = tools_->item(row, 1)->text();
+    tool.options = tools_->item(row, 2)->text();
+    tool.isDiff = row == 0;
+    tool.enabled = tools_->item(row, 3) != nullptr &&
+                   tools_->item(row, 3)->checkState() == Qt::Checked;
+    tool.directories = tools_->item(row, 4) != nullptr &&
+                       tools_->item(row, 4)->checkState() == Qt::Checked;
+    return tool;
   };
-  const auto tableTools = [this]() {
-    QVector<ExternalTool> result;
-    for (int row = 0; row < tools_->rowCount(); ++row) {
-      ExternalTool tool;
-      tool.name = tools_->item(row, 0)->text();
-      tool.command = tools_->item(row, 1)->text();
-      tool.options = tools_->item(row, 2)->text();
-      tool.enabled = tools_->item(row, 3) != nullptr &&
-                     tools_->item(row, 3)->checkState() == Qt::Checked;
-      tool.directories = tools_->item(row, 4) != nullptr &&
-                         tools_->item(row, 4)->checkState() == Qt::Checked;
-      result.append(tool);
-    }
+  const auto appendTool = [this](const core::ExternalTool& tool) {
+    const int row = tools_->rowCount();
+    tools_->insertRow(row);
+    tools_->setItem(row, 0, new QTableWidgetItem(tool.name));
+    tools_->setItem(row, 1, new QTableWidgetItem(tool.command));
+    tools_->setItem(row, 2, new QTableWidgetItem(tool.options));
+    auto* enabled = new QTableWidgetItem;
+    enabled->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
+                      Qt::ItemIsUserCheckable);
+    enabled->setCheckState(tool.enabled ? Qt::Checked : Qt::Unchecked);
+    tools_->setItem(row, 3, enabled);
+    auto* directories = new QTableWidgetItem;
+    directories->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
+                          Qt::ItemIsUserCheckable);
+    directories->setCheckState(tool.directories ? Qt::Checked : Qt::Unchecked);
+    tools_->setItem(row, 4, directories);
+  };
+  const auto setTools = [this, appendTool](const core::ExternalTool& diff,
+                                           const QVector<core::ExternalTool>& tools) {
+    tools_->setRowCount(0);
+    appendTool(diff);
+    for (const core::ExternalTool& tool : tools) appendTool(tool);
+    tools_->setCurrentCell(0, 0);
+  };
+  const auto tableDiff = [readTool]() { return readTool(0); };
+  const auto tableTools = [this, readTool]() {
+    QVector<core::ExternalTool> result;
+    for (int row = 1; row < tools_->rowCount(); ++row) result.append(readTool(row));
     return result;
   };
 
-  QVector<ExternalTool> loadedTools;
-  for (const core::ExternalTool& stored : core::loadExternalTools()) {
-    ExternalTool tool;
-    tool.name = stored.name;
-    tool.command = stored.command;
-    tool.options = stored.options;
-    tool.enabled = stored.enabled;
-    tool.directories = stored.directories;
-    loadedTools.append(tool);
-  }
+  QVector<core::ExternalTool> loadedTools = core::loadExternalTools();
   if (loadedTools.isEmpty()) {
     for (const QString& command :
          settings.value(QStringLiteral("tools/commands")).toStringList()) {
       if (command.trimmed().isEmpty()) continue;
-      loadedTools.append({command.section(' ', 0, 0), command, {}, true});
+      core::ExternalTool tool;
+      tool.name = command.section(' ', 0, 0);
+      tool.command = command;
+      loadedTools.append(tool);
     }
   }
-  setTools(loadedTools);
+  setTools(core::loadDiffTool(), loadedTools);
 
-  connect(addTool, &QPushButton::clicked, tools, [this, setTools, tableTools]() {
-    ExternalToolDialog dialog(this, nullptr);
-    if (dialog.exec() != QDialog::Accepted) return;
-    const ExternalTool tool = dialog.tool();
-    if (tool.name.isEmpty() || tool.command.isEmpty()) {
-      QMessageBox::warning(this, QStringLiteral("External tool"),
-                           QStringLiteral("A tool needs a name and a command."));
-      return;
-    }
-    setTools(tableTools() + QVector<ExternalTool>{tool});
-  });
-  const auto editSelected = [this, setTools, tableTools]() {
+  const auto validTool = [this](const core::ExternalTool& tool) {
+    if (!tool.name.isEmpty() && (!tool.command.isEmpty() || tool.isDiff)) return true;
+    QMessageBox::warning(
+        this, tool.isDiff ? QStringLiteral("Diff tool") : QStringLiteral("External tool"),
+        tool.isDiff ? QStringLiteral("The diff tool needs a name.")
+                    : QStringLiteral("A tool needs a name and a command."));
+    return false;
+  };
+  connect(addTool, &QPushButton::clicked, tools,
+          [this, setTools, tableDiff, tableTools, validTool]() {
+            ExternalToolDialog dialog(this, nullptr);
+            if (dialog.exec() != QDialog::Accepted) return;
+            const core::ExternalTool tool = dialog.tool();
+            if (!validTool(tool)) return;
+            setTools(tableDiff(), tableTools() + QVector<core::ExternalTool>{tool});
+          });
+  const auto editSelected = [this, setTools, tableDiff, tableTools, validTool]() {
     const int row = tools_->currentRow();
-    QVector<ExternalTool> list = tableTools();
-    if (row < 0 || row >= list.size()) return;
-    ExternalToolDialog dialog(this, &list[row]);
+    if (row < 0) return;
+    const bool diff = row == 0;
+    core::ExternalTool tool = diff ? tableDiff() : tableTools().at(row - 1);
+    ExternalToolDialog dialog(this, &tool);
     if (dialog.exec() != QDialog::Accepted) return;
-    const ExternalTool tool = dialog.tool();
-    if (tool.name.isEmpty() || tool.command.isEmpty()) {
-      QMessageBox::warning(this, QStringLiteral("External tool"),
-                           QStringLiteral("A tool needs a name and a command."));
-      return;
+    tool = dialog.tool();
+    if (!validTool(tool)) return;
+    QVector<core::ExternalTool> list = tableTools();
+    if (diff) {
+      setTools(tool, list);
+    } else {
+      list[row - 1] = tool;
+      setTools(tableDiff(), list);
     }
-    list[row] = tool;
-    setTools(list);
   };
   connect(editTool, &QPushButton::clicked, tools, editSelected);
   connect(tools_, &QTableWidget::cellDoubleClicked, tools,
           [editSelected](int, int) { editSelected(); });
   connect(removeTool, &QPushButton::clicked, tools,
-          [this, setTools, tableTools]() {
-            QVector<ExternalTool> list = tableTools();
+          [this, setTools, tableDiff, tableTools]() {
+            QVector<core::ExternalTool> list = tableTools();
             QList<int> rows;
             for (const QModelIndex& index : tools_->selectionModel()->selectedRows()) {
-              rows.append(index.row());
+              rows.append(index.row() - 1);
             }
             std::sort(rows.begin(), rows.end(), std::greater<int>());
             for (int row : rows) {
               if (row >= 0 && row < list.size()) list.removeAt(row);
             }
-            setTools(list);
+            setTools(tableDiff(), list);
           });
 
   tabs->addTab(tools, QStringLiteral("Tools"));
@@ -637,9 +625,11 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       box->setEnabled(false);
     }
   };
-  const auto resetTools = [this]() {
-    tools_->setRowCount(0);
-    diffCommand_->clear();
+  const auto resetTools = [this, setTools]() {
+    core::ExternalTool diff;
+    diff.isDiff = true;
+    diff.name = QStringLiteral("Diff Tool");
+    setTools(diff, {});
   };
   const auto resetAdvanced = [this]() {
     verification_->setChecked(false);
@@ -687,23 +677,30 @@ void SettingsDialog::save() {
                     verification_->isChecked() && verificationRsync_->isChecked());
   settings.setValue(QStringLiteral("logging/enabled"),
                     sessionLogging_->isChecked());
-  QVector<core::ExternalTool> tools;
-  QStringList commands;
-  for (int row = 0; row < tools_->rowCount(); ++row) {
+  const auto readRow = [this](int row) {
     core::ExternalTool tool;
+    if (row < 0 || row >= tools_->rowCount()) return tool;
     tool.name = tools_->item(row, 0)->text();
     tool.command = tools_->item(row, 1)->text();
     tool.options = tools_->item(row, 2)->text();
+    tool.isDiff = row == 0;
     tool.enabled = tools_->item(row, 3) != nullptr &&
                    tools_->item(row, 3)->checkState() == Qt::Checked;
     tool.directories = tools_->item(row, 4) != nullptr &&
                        tools_->item(row, 4)->checkState() == Qt::Checked;
+    return tool;
+  };
+  QVector<core::ExternalTool> tools;
+  QStringList commands;
+  for (int row = 1; row < tools_->rowCount(); ++row) {
+    const core::ExternalTool tool = readRow(row);
     tools.append(tool);
     commands << tool.command;
   }
+  core::ExternalTool diff = readRow(0);
+  if (diff.name.isEmpty()) diff.name = QStringLiteral("Diff Tool");
+  core::saveDiffTool(diff);
   core::saveExternalTools(tools);
-  settings.setValue(QStringLiteral("tools/diff-command"),
-                    diffCommand_->text().trimmed());
   settings.setValue(QStringLiteral("tools/commands"), commands);
   settings.setValue(QStringLiteral("decisions/detect-inherited"), detectInherited_->isChecked());
   const bool rawRsync =
