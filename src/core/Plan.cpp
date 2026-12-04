@@ -428,14 +428,78 @@ QStringList decisionFilterLines(const ExecutionPlan& plan) {
     lines << QStringLiteral("+ ") + patternFor(item);
   }
 
-  // Pass 4: protect deleted paths and exclude the remaining items.
+  // Pass 4: one wildcard rule per excluded directory. Writing a rule for
+  // every descendant made rsync match each file against tens of thousands
+  // of patterns when a large folder was excluded; the directory wildcard
+  // covers the same tree in one line. Included overrides were emitted above
+  // and still win because rsync uses first-match-wins.
+  QStringList sortedExcluded = excludedDirectories.values();
+  sortedExcluded.sort();
+  QSet<QString> topLevelExcluded;
+  for (const QString& path : sortedExcluded) {
+    const QString parent = path.section(QLatin1Char('/'), 0, -2);
+    if (parent.isEmpty() || !excludedDirectories.contains(parent)) {
+      topLevelExcluded.insert(path);
+    }
+  }
+  QStringList sortedTopLevel = topLevelExcluded.values();
+  sortedTopLevel.sort();
+  const auto under = [](const QString& path, const QString& folder) {
+    return path == folder || path.startsWith(folder + QLatin1Char('/'));
+  };
+  // Do not let a broad protect rule hide an explicitly included deletion
+  // (for example, an included destination-only item nested in the folder).
+  // Such a folder keeps the per-item rules; ordinary include overrides are
+  // still safe because the directory wildcard only protects from deletion.
+  QSet<QString> optimizedExcluded;
+  for (const QString& folder : sortedTopLevel) {
+    bool includedDeletion = false;
+    for (const PlanItem& item : plan.items) {
+      if (!item.included || !under(item.path.trimmed(), folder)) continue;
+      if (item.action == Action::Delete ||
+          item.action == Action::DestinationOnly) {
+        includedDeletion = true;
+        break;
+      }
+    }
+    if (!includedDeletion) optimizedExcluded.insert(folder);
+  }
+  QStringList sortedOptimized = optimizedExcluded.values();
+  sortedOptimized.sort();
+  for (const QString& folder : sortedOptimized) {
+    bool needsRule = false;
+    bool needsProtection = false;
+    for (const PlanItem& item : plan.items) {
+      if (item.included || !under(item.path.trimmed(), folder)) continue;
+      if (!plan.deletes && item.action == Action::DestinationOnly) continue;
+      needsRule = true;
+      if (item.action == Action::Delete ||
+          item.action == Action::DestinationOnly) {
+        needsProtection = true;
+      }
+    }
+    if (!needsRule) continue;
+    if (needsProtection) lines << QStringLiteral("P /") + folder +
+                                      QStringLiteral("/***");
+    lines << QStringLiteral("- /") + folder + QStringLiteral("/***");
+  }
+
+  // Pass 5: protect and exclude the remaining individual items. Items under
+  // an excluded directory are already covered by its wildcard rule.
   // Without deletion (Update, New only) a destination-only item is never
-  // touched, so it needs no rule. Writing two per item made rsync match
-  // every file against tens of thousands of patterns: a Verify dry run in
-  // Update mode was CPU-bound and many times slower than the Compare.
+  // touched, so it needs no rule.
   for (const PlanItem& item : plan.items) {
     if (item.included) continue;
     if (!plan.deletes && item.action == Action::DestinationOnly) continue;
+    const QString path = item.path.trimmed();
+    bool covered = false;
+    for (const QString& folder : sortedOptimized) {
+      if (under(path, folder)) {
+        covered = true;
+        break;
+      }
+    }
+    if (covered) continue;
     if (item.action == Action::Delete || item.action == Action::DestinationOnly) {
       lines << QStringLiteral("P ") + patternFor(item);
     }

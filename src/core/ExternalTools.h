@@ -19,6 +19,10 @@ struct ExternalTool {
   QString options;
   bool enabled = true;
   bool directories = false;
+  // CLI tools can send their stdout/stderr to the session journal, and can
+  // run inside a terminal emulator instead of detached with no console.
+  bool journal = false;
+  bool terminal = false;
   // The fixed first item of the Tools list. It is stored separately and
   // cannot be removed; an empty command means auto-detect.
   bool isDiff = false;

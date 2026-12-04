@@ -5,6 +5,25 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, and 0.4.0 on 2026-12-03.
 
+## Unreleased
+
+- The Tools editor gained **Send the tool's output to the Journal** and
+  **Run the tool in a terminal window**; both are shown as columns in the
+  Tools table and stored per tool. Journal mode runs the command in the
+  background and appends its stdout/stderr (with the exit status) to the
+  journal and session log. Terminal mode uses the system terminal emulator;
+  the command line is journaled and Journal mode is disabled while Terminal
+  is selected.
+- Diagnostics from **Include diagnostics in the session log** / `--debug` are
+  now appended to the journal as well as the session log, instead of only the
+  log (or stderr when logging is off).
+- Excluding a large folder now writes one wildcard rule per top-level excluded
+  directory (`P /dir/***`, `- /dir/***`) instead of one protect/exclude pair
+  per descendant. Included items nested below the folder still get their
+  traversal and include rules first, so rsync's first-match behaviour is
+  unchanged. This avoids the huge rule list that made rsync runs hang.
+- Test counts: 80 core and 154 UI cases (234).
+
 ## 0.4.0 — 2026-12-03
 
 - Fuzzy bases are now per-profile choices in Edit Profile → Transfer options:

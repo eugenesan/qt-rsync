@@ -3,9 +3,12 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QString>
 #include <QTime>
 
 #include <cstdio>
+#include <functional>
+#include <utility>
 
 namespace qt_rsync::core {
 
@@ -23,9 +26,23 @@ inline QByteArray& perfLogPath() {
 inline void setPerfEnabled(bool enabled) { perfFlag() = enabled; }
 inline bool perfEnabled() { return perfFlag(); }
 inline void setPerfLogPath(const QByteArray& path) { perfLogPath() = path; }
+// The UI installs a sink so diagnostics reach the journal as well as the log.
+// Without a sink the line still goes to the log file or stderr.
+inline std::function<void(const QString&)>& perfSink() {
+  static std::function<void(const QString&)> sink;
+  return sink;
+}
+inline void setPerfSink(std::function<void(const QString&)> sink) {
+  perfSink() = std::move(sink);
+}
 
 inline void perfLog(const char* phase, qint64 ms) {
   if (!perfFlag()) return;
+  if (const auto& sink = perfSink(); sink) {
+    sink(QString::fromLatin1(phase) + QLatin1Char(' ') + QString::number(ms) +
+         QStringLiteral(" ms"));
+    return;
+  }
   const QByteArray line = QTime::currentTime()
                               .toString(QStringLiteral("HH:mm:ss.zzz"))
                               .toLocal8Bit() +

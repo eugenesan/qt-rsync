@@ -50,6 +50,10 @@ ExternalTool loadDiffTool() {
       settings.value(QStringLiteral("tools/diff/enabled"), true).toBool();
   tool.directories =
       settings.value(QStringLiteral("tools/diff/directories"), false).toBool();
+  tool.journal =
+      settings.value(QStringLiteral("tools/diff/journal"), false).toBool();
+  tool.terminal =
+      settings.value(QStringLiteral("tools/diff/terminal"), false).toBool();
   if (tool.name.isEmpty()) tool.name = QStringLiteral("Diff Tool");
   return tool;
 }
@@ -61,6 +65,8 @@ void saveDiffTool(const ExternalTool& tool) {
   settings.setValue(QStringLiteral("tools/diff/options"), tool.options);
   settings.setValue(QStringLiteral("tools/diff/enabled"), tool.enabled);
   settings.setValue(QStringLiteral("tools/diff/directories"), tool.directories);
+  settings.setValue(QStringLiteral("tools/diff/journal"), tool.journal);
+  settings.setValue(QStringLiteral("tools/diff/terminal"), tool.terminal);
   // Keep the old key in step for readers that predate the tool entry.
   settings.setValue(QStringLiteral("tools/diff-command"), tool.command);
   settings.sync();
@@ -82,6 +88,10 @@ QVector<ExternalTool> loadExternalTools() {
         settings.value(prefix + QStringLiteral("enabled"), true).toBool();
     tool.directories =
         settings.value(prefix + QStringLiteral("directories"), false).toBool();
+    tool.journal =
+        settings.value(prefix + QStringLiteral("journal"), false).toBool();
+    tool.terminal =
+        settings.value(prefix + QStringLiteral("terminal"), false).toBool();
     if (!tool.name.isEmpty() && !tool.command.isEmpty()) tools.append(tool);
   }
   return tools;
@@ -103,6 +113,8 @@ void saveExternalTools(const QVector<ExternalTool>& tools) {
     settings.setValue(prefix + QStringLiteral("options"), tool.options);
     settings.setValue(prefix + QStringLiteral("enabled"), tool.enabled);
     settings.setValue(prefix + QStringLiteral("directories"), tool.directories);
+    settings.setValue(prefix + QStringLiteral("journal"), tool.journal);
+    settings.setValue(prefix + QStringLiteral("terminal"), tool.terminal);
   }
   settings.sync();
 }

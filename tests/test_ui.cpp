@@ -300,6 +300,7 @@ class UiTest : public QObject {
   void destinationContextMenuFollowsKeyboardFocus();
   void diffToolIsFirstNonRemovableToolsRow();
   void diffToolCanOpenDirectories();
+  void externalToolRunsInTerminal();
   void searchResultTakesFocusAndEscapeRestoresOrigin();
   void heldShiftShowsFocusedItemTooltip();
 
@@ -597,10 +598,12 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   QVERIFY(journalNoteFound);
   bool toolsTableFound = false;
   for (QTableWidget* table : dialog.findChildren<QTableWidget*>()) {
-    if (table->columnCount() == 5 &&
+    if (table->columnCount() == 7 &&
         table->horizontalHeaderItem(0) != nullptr &&
         table->horizontalHeaderItem(0)->text() == QLatin1String("Name") &&
-        table->horizontalHeaderItem(4)->text() == QLatin1String("Directories")) {
+        table->horizontalHeaderItem(4)->text() == QLatin1String("Directories") &&
+        table->horizontalHeaderItem(5)->text() == QLatin1String("Journal") &&
+        table->horizontalHeaderItem(6)->text() == QLatin1String("Terminal")) {
       toolsTableFound = true;
     }
   }
@@ -3573,6 +3576,17 @@ void UiTest::debugFlagEnablesDiagnosticsForLaunch() {
   QVERIFY(options.debug);
   window.applyStartupOptions(options);
   QVERIFY(core::perfEnabled());
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
+  }
+  QVERIFY(journal != nullptr);
+  journal->clear();
+  {
+    core::ScopedPerf perf("test.phase");
+  }
+  QVERIFY2(journal->toPlainText().contains(QStringLiteral("test.phase")),
+           qPrintable(journal->toPlainText()));
   // Applying plain options again restores the setting without writing it.
   window.applyStartupOptions(app::StartupOptions{});
   QVERIFY(!core::perfEnabled());
@@ -5105,7 +5119,7 @@ void UiTest::diffToolIsFirstNonRemovableToolsRow() {
   ui::SettingsDialog dialog;
   QTableWidget* table = nullptr;
   for (QTableWidget* candidate : dialog.findChildren<QTableWidget*>()) {
-    if (candidate->columnCount() == 5 &&
+    if (candidate->columnCount() == 7 &&
         candidate->horizontalHeaderItem(0) != nullptr &&
         candidate->horizontalHeaderItem(0)->text() == QLatin1String("Name")) {
       table = candidate;
@@ -5124,6 +5138,8 @@ void UiTest::diffToolIsFirstNonRemovableToolsRow() {
   // An empty diff command means auto-detect; directories can be enabled.
   table->item(0, 1)->setText(QString());
   table->item(0, 4)->setCheckState(Qt::Checked);
+  table->item(0, 5)->setCheckState(Qt::Checked);
+  table->item(0, 6)->setCheckState(Qt::Checked);
   auto* buttons = dialog.findChild<QDialogButtonBox*>();
   QVERIFY(buttons != nullptr);
   for (QAbstractButton* button : buttons->buttons()) {
@@ -5133,6 +5149,8 @@ void UiTest::diffToolIsFirstNonRemovableToolsRow() {
   QVERIFY(diff.isDiff);
   QVERIFY(diff.command.isEmpty());
   QVERIFY(diff.directories);
+  QVERIFY(diff.journal);
+  QVERIFY(diff.terminal);
   core::storage::Settings settings;
   QCOMPARE(settings.value(QStringLiteral("tools/diff/name")).toString(),
            QStringLiteral("Diff Tool"));
@@ -5155,7 +5173,9 @@ void UiTest::diffToolCanOpenDirectories() {
   QFile diffFile(diffScript);
   QVERIFY(diffFile.open(QIODevice::WriteOnly | QIODevice::Text));
   diffFile.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > '" +
-                 marker.toUtf8() + QStringLiteral("'\n").toUtf8());
+                 marker.toUtf8() + QStringLiteral("'\n")
+                     .toUtf8() +
+                 QStringLiteral("echo diff-output\n").toUtf8());
   diffFile.close();
   QVERIFY(diffFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                   QFileDevice::ExeOwner));
@@ -5164,6 +5184,7 @@ void UiTest::diffToolCanOpenDirectories() {
   settings.setValue(QStringLiteral("tools/diff/command"),
                     diffScript + QStringLiteral(" %a %A"));
   settings.setValue(QStringLiteral("tools/diff/directories"), true);
+  settings.setValue(QStringLiteral("tools/diff/journal"), true);
   settings.sync();
 
   core::SyncProfile profile;
@@ -5180,10 +5201,88 @@ void UiTest::diffToolCanOpenDirectories() {
   QVERIFY(QMetaObject::invokeMethod(&window, "openDiff",
                                     Q_ARG(QString, QStringLiteral("docs"))));
   QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(marker), 2000);
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label")) journal = edit;
+  }
+  QVERIFY(journal != nullptr);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      journal->toPlainText().contains(QStringLiteral("Diff Tool: diff-output")),
+      3000);
   const QStringList args = readFile(marker).split(QLatin1Char('\n'),
                                                   Qt::SkipEmptyParts);
   QVERIFY(args.contains(source + QStringLiteral("/docs")));
   QVERIFY(args.contains(destination + QStringLiteral("/docs")));
+}
+
+void UiTest::externalToolRunsInTerminal() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard pathEnv("PATH");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  const QString source = dir.path() + QStringLiteral("/src");
+  const QString destination = dir.path() + QStringLiteral("/dst");
+  QVERIFY(QDir().mkpath(source + QStringLiteral("/docs")));
+  QVERIFY(QDir().mkpath(destination + QStringLiteral("/docs")));
+
+  const QByteArray oldPath = qgetenv("PATH");
+  const QString terminalMarker = dir.path() + QStringLiteral("/terminal-args.txt");
+  const QString diffMarker = dir.path() + QStringLiteral("/diff-args.txt");
+  const QString diffScript = dir.path() + QStringLiteral("/fakediff");
+  QFile diffFile(diffScript);
+  QVERIFY(diffFile.open(QIODevice::WriteOnly | QIODevice::Text));
+  diffFile.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > '" +
+                 diffMarker.toUtf8() + QStringLiteral("'\n").toUtf8());
+  diffFile.close();
+  QVERIFY(diffFile.setPermissions(QFileDevice::ReadOwner |
+                                  QFileDevice::WriteOwner |
+                                  QFileDevice::ExeOwner));
+
+  const QString terminalScript = dir.path() + QStringLiteral("/x-terminal-emulator");
+  QFile terminalFile(terminalScript);
+  QVERIFY(terminalFile.open(QIODevice::WriteOnly | QIODevice::Text));
+  terminalFile.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > '" +
+                     terminalMarker.toUtf8() + QStringLiteral("'\n").toUtf8() +
+                     QStringLiteral("shift\nexec \"$@\"\n").toUtf8());
+  terminalFile.close();
+  QVERIFY(terminalFile.setPermissions(QFileDevice::ReadOwner |
+                                      QFileDevice::WriteOwner |
+                                      QFileDevice::ExeOwner));
+  qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath))
+                      .toLocal8Bit());
+
+  core::storage::Settings settings;
+  settings.setValue(QStringLiteral("tools/diff/command"),
+                    diffScript + QStringLiteral(" %a %A"));
+  settings.setValue(QStringLiteral("tools/diff/directories"), true);
+  settings.setValue(QStringLiteral("tools/diff/terminal"), true);
+  settings.sync();
+
+  core::SyncProfile profile;
+  profile.source = core::parseEndpoint(source + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(destination + QLatin1Char('/'));
+  const QString profilePath = dir.path() + QStringLiteral("/terminal.json");
+  core::storage::saveProfile(profilePath, profile);
+
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QVERIFY(QMetaObject::invokeMethod(&window, "loadProfileFile",
+                                    Q_ARG(QString, profilePath)));
+  QVERIFY(QMetaObject::invokeMethod(&window, "openDiff",
+                                    Q_ARG(QString, QStringLiteral("docs"))));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(diffMarker), 3000);
+  const QStringList terminalArgs =
+      readFile(terminalMarker).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+  QCOMPARE(terminalArgs.value(0), QStringLiteral("-e"));
+  QVERIFY(terminalArgs.contains(diffScript));
+  const QStringList diffArgs =
+      readFile(diffMarker).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+  QVERIFY(diffArgs.contains(source + QStringLiteral("/docs")));
+  QVERIFY(diffArgs.contains(destination + QStringLiteral("/docs")));
 }
 
 void UiTest::searchResultTakesFocusAndEscapeRestoresOrigin() {

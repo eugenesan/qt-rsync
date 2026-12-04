@@ -186,7 +186,9 @@ overview.
 
 - **Filters** (F7) maintains the ordered include and exclude rules. The first
   matching rsync rule wins, and the rules apply to the comparison and to the
-  execution.
+  execution. An excluded folder is written as one wildcard rule for its whole
+  tree, with include rules first for any nested item that was explicitly kept;
+  a large excluded folder no longer creates a rule per descendant.
 - The **backup directory** turns on rsync's `--backup` for everything that is
   changed or removed on the destination. When the backup folder lies inside
   the compared tree, it is protected automatically.
@@ -227,6 +229,19 @@ Every other tool also has **Allowed on directories**, off by default; tools
 without it are hidden for folder rows. While editing a tool command, an
 *Unknown placeholder(s)* warning names any placeholder the app does not
 recognise.
+
+Two more flags suit CLI tools:
+
+- **Send the tool's output to the Journal** runs the command in the background
+  and appends its stdout and stderr, with the exit status, to the journal and
+  session log.
+- **Run the tool in a terminal window** starts the command in the system
+  terminal emulator (`x-terminal-emulator`, Konsole, xfce4-terminal,
+  gnome-terminal, xterm, kitty or Alacritty). The command line is journaled;
+  terminal output stays in the terminal, so Journal mode is disabled while
+  this is selected.
+
+Both flags are visible as columns in the Tools table.
 
 The context menu lists up to nine tools directly as **Open with TOOL** with
 the keys 1–9; any further tools go into an **Open with ...** submenu. The
@@ -465,8 +480,8 @@ qpy-rsync hybrid phase and is documented in ADR-002
 - qt-rsync-native XDG paths; qpy settings and profiles are neither imported
   nor migrated. Profiles are JSON, settings are plain INI values (no base64).
 - Byte-size columns 9/10 are hidden by default; recent profiles are ordered by
-  modification time; timing diagnostics go to the session log and stderr, not
-  to a separate perf-log file.
+  modification time; timing diagnostics go to the session journal/log, not to
+  a separate perf-log file.
 - Verification inside the F8 review dialog and the overview's Visual/Sync modes
   are Qt-only additions at qpy 0.4.1; completion sounds and the unchanged-row
   decision rule are shared with qpy's Python view.
@@ -493,8 +508,8 @@ Qt tests use `Qt6::Test` with the `offscreen` platform, so no X server is
 needed. Settings → Advanced offers one **Include diagnostics in the session
 log** checkbox (`logging/timing`, off by default). It records phase timings
 plus rsync/SSH commands, process state, exit codes and samples of
-stdout/stderr in `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` and standard
-error; the volume is low. It applies immediately, and `--debug` enables the
+stdout/stderr in the journal and
+`$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log`; the volume is low. It applies immediately, and `--debug` enables the
 same diagnostics for one launch without changing the setting. Raw rsync output
 is controlled separately by *Log raw rsync output* in Settings → Logging;
 it requires *Enable logging*, and its sub-options choose Compare, destination

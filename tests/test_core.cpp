@@ -99,6 +99,7 @@ class CoreTest : public QObject {
   void deletedSizeUsesMetadataWithoutDoubleCounting();
   void syntheticDeleteEntersPlan();
   void decisionFilterRulesAndOrdering();
+  void excludedDirectoryUsesOneWildcardRule();
   void includeInsideExcludedFolderIsReopened();
   void retainedDestinationOnlyIsProtected();
   void planFreshnessAcceptsSyntheticDelete();
@@ -762,6 +763,46 @@ void CoreTest::decisionFilterRulesAndOrdering() {
   }));
 }
 
+void CoreTest::excludedDirectoryUsesOneWildcardRule() {
+  // A folder with many descendants must not produce one exclude rule per
+  // file; rsync would match every transfer against the whole list.
+  QVector<Change> changes;
+  changes << makeChange("big", Action::DestinationOnly, Kind::Directory);
+  for (int i = 0; i < 200; ++i) {
+    changes << makeChange(QStringLiteral("big/f%1.bin").arg(i),
+                          Action::DestinationOnly);
+  }
+  changes << makeChange("big/sub", Action::DestinationOnly, Kind::Directory);
+  changes << makeChange("big/sub/deep.bin", Action::DestinationOnly);
+  Decisions decisions;
+  decisions.reconcile(changes, true);
+  decisions.set("big", Decision::Exclude);
+
+  SyncProfile mirror = testProfile();
+  mirror.transfer.mode = SyncMode::Mirror;
+  const auto mirrorPlan = buildExecutionPlan(mirror, changes, decisions);
+  QCOMPARE(decisionFilterLines(mirrorPlan), QStringList({
+      QStringLiteral("P /big/***"),
+      QStringLiteral("- /big/***"),
+  }));
+
+  // In Update there is nothing to protect, but a source-side excluded tree
+  // still needs one wildcard rule.
+  QVector<Change> sourceChanges;
+  sourceChanges << makeChange("big", Action::Create, Kind::Directory);
+  for (int i = 0; i < 200; ++i) {
+    sourceChanges << makeChange(QStringLiteral("big/f%1.bin").arg(i),
+                                Action::Create);
+  }
+  Decisions sourceDecisions;
+  sourceDecisions.reconcile(sourceChanges, true);
+  sourceDecisions.set("big", Decision::Exclude);
+  const auto updatePlan =
+      buildExecutionPlan(testProfile(), sourceChanges, sourceDecisions);
+  QCOMPARE(decisionFilterLines(updatePlan),
+           QStringList{QStringLiteral("- /big/***")});
+}
+
 void CoreTest::includeInsideExcludedFolderIsReopened() {
   // An excluded folder with an included item inside: the rules reopen the
   // folders on the way down with "+" traversal rules, and rsync accepts the
@@ -783,8 +824,6 @@ void CoreTest::includeInsideExcludedFolderIsReopened() {
       QStringLiteral("+ /dir/sub/"),
       QStringLiteral("+ /dir/sub/keep.txt"),
       QStringLiteral("- /dir/***"),
-      QStringLiteral("- /dir/a.txt"),
-      QStringLiteral("- /dir/sub/***"),
   }));
 
   const QString rsync = QStandardPaths::findExecutable(QStringLiteral("rsync"));
@@ -1556,6 +1595,7 @@ void CoreTest::fetchSpecAndToolPersistence() {
   tool.command = QStringLiteral("kate %d/%f");
   tool.options = QStringLiteral("--wait");
   tool.directories = true;
+  tool.journal = true;
   tools.append(tool);
   saveExternalTools(tools);
   const auto loaded = loadExternalTools();
@@ -1564,6 +1604,8 @@ void CoreTest::fetchSpecAndToolPersistence() {
   QCOMPARE(loaded.first().command, QStringLiteral("kate %d/%f"));
   QCOMPARE(loaded.first().options, QStringLiteral("--wait"));
   QVERIFY(loaded.first().directories);
+  QVERIFY(loaded.first().journal);
+  QVERIFY(!loaded.first().terminal);
 
   // Tool settings are plain INI scalars, editable and sync-friendly.
   storage::Settings settings;
@@ -1582,6 +1624,7 @@ void CoreTest::fetchSpecAndToolPersistence() {
   diff.command.clear();
   diff.directories = true;
   diff.options = QStringLiteral("--wait");
+  diff.terminal = true;
   saveDiffTool(diff);
   const ExternalTool loadedDiff = loadDiffTool();
   QVERIFY(loadedDiff.isDiff);
@@ -1589,7 +1632,11 @@ void CoreTest::fetchSpecAndToolPersistence() {
   QVERIFY(loadedDiff.command.isEmpty());
   QVERIFY(loadedDiff.directories);
   QCOMPARE(loadedDiff.options, QStringLiteral("--wait"));
+  QVERIFY(loadedDiff.terminal);
+  QVERIFY(!loadedDiff.journal);
   QVERIFY(settings.allKeys().contains(QStringLiteral("tools/diff/directories")));
+  QVERIFY(settings.allKeys().contains(QStringLiteral("tools/diff/terminal")));
+  QVERIFY(settings.allKeys().contains(QStringLiteral("tools/external/1/journal")));
   // External tools keep their own numbering.
   QCOMPARE(loadExternalTools().size(), 1);
 }

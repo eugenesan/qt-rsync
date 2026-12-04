@@ -99,6 +99,42 @@ QVector<core::ExternalTool> loadMenuTools() {
   return tools;
 }
 
+struct TerminalInvocation {
+  QString program;
+  QStringList arguments;
+};
+
+bool buildTerminalInvocation(const QStringList& command,
+                             TerminalInvocation* invocation, QString* error) {
+  struct Candidate {
+    const char* name;
+    const char* option;
+  };
+  // Debian's alternatives wrapper first; the rest are common fallbacks.
+  // Each accepts the command as separate argv items after its option.
+  static const Candidate candidates[] = {
+      {"x-terminal-emulator", "-e"}, {"konsole", "-e"},
+      {"xfce4-terminal", "-x"},     {"gnome-terminal", "--"},
+      {"xterm", "-e"},              {"kitty", "--"},
+      {"alacritty", "-e"},
+  };
+  for (const Candidate& candidate : candidates) {
+    const QString program =
+        QStandardPaths::findExecutable(QString::fromLatin1(candidate.name));
+    if (program.isEmpty()) continue;
+    invocation->program = program;
+    invocation->arguments = {QString::fromLatin1(candidate.option)};
+    invocation->arguments += command;
+    return true;
+  }
+  if (error != nullptr) {
+    *error = QStringLiteral(
+        "No terminal emulator found. Install x-terminal-emulator, konsole, "
+        "xfce4-terminal, gnome-terminal or xterm.");
+  }
+  return false;
+}
+
 // Small chevron marks buttons that also carry a right-click menu.
 // A checkable toolbar toggle drawn like a plain button: the badge on its icon
 // (see updateStateIcons()) carries the state instead of a pressed-in look.
@@ -1816,6 +1852,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
 }
 
 MainWindow::~MainWindow() {
+  core::setPerfSink({});
   discardTempProfile();
   closeSessionLog();
   if (!d_->tempRoot.isEmpty()) QDir(d_->tempRoot).removeRecursively();
@@ -3747,13 +3784,97 @@ void MainWindow::openDiff(const QString& path) {
       return;
     }
   }
-  if (!QProcess::startDetached(argv.first(), argv.mid(1))) {
+  if (!launchTool(diffTool, argv, QFileInfo(source).absolutePath())) {
     QMessageBox::information(this, QStringLiteral("Diff tool unavailable"),
                              QStringLiteral("Could not start %1.").arg(argv.first()));
     return;
   }
-  appendJournalLine(QStringLiteral("$ ") + argv.join(QLatin1Char(' ')));
   setStatus(QStringLiteral("Opened %1 in %2.").arg(path, toolName));
+}
+
+bool MainWindow::launchTool(const core::ExternalTool& tool,
+                            const QStringList& argv,
+                            const QString& workingDirectory) {
+  if (argv.isEmpty()) {
+    setStatus(QStringLiteral("The tool command is empty."));
+    return false;
+  }
+  const QString name = tool.name.isEmpty() ? argv.first() : tool.name;
+  appendJournalLine(QStringLiteral("$ ") + argv.join(QLatin1Char(' ')));
+
+  if (tool.terminal) {
+    TerminalInvocation invocation;
+    QString error;
+    if (!buildTerminalInvocation(argv, &invocation, &error)) {
+      setStatus(error);
+      return false;
+    }
+    if (!QProcess::startDetached(invocation.program, invocation.arguments,
+                                 workingDirectory)) {
+      setStatus(QStringLiteral("Could not start %1.").arg(invocation.program));
+      return false;
+    }
+    setStatus(QStringLiteral("Started %1 in a terminal.").arg(name));
+    return true;
+  }
+
+  if (tool.journal) {
+    auto* process = new QProcess(this);
+    if (!workingDirectory.isEmpty()) process->setWorkingDirectory(workingDirectory);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    connect(process, &QProcess::readyReadStandardOutput, this,
+            [this, process, name]() {
+              QByteArray buffer =
+                  process->property("journal-buffer").toByteArray();
+              buffer += process->readAllStandardOutput();
+              int newline = -1;
+              while ((newline = buffer.indexOf('\n')) >= 0) {
+                const QString line =
+                    QString::fromLocal8Bit(buffer.left(newline)).trimmed();
+                buffer.remove(0, newline + 1);
+                if (!line.isEmpty()) {
+                  appendJournalLine(QStringLiteral("%1: %2").arg(name, line));
+                }
+              }
+              process->setProperty("journal-buffer", buffer);
+            });
+    connect(process,
+            QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process, name](int code, QProcess::ExitStatus status) {
+              const QString tail = QString::fromLocal8Bit(
+                                       process->property("journal-buffer")
+                                           .toByteArray())
+                                       .trimmed();
+              if (!tail.isEmpty()) {
+                appendJournalLine(QStringLiteral("%1: %2").arg(name, tail));
+              }
+              appendJournalLine(
+                  QStringLiteral("%1 finished (%2, exit %3)")
+                      .arg(name,
+                           status == QProcess::NormalExit
+                               ? QStringLiteral("normal")
+                               : QStringLiteral("crashed"))
+                      .arg(code));
+              process->deleteLater();
+            });
+    process->start(argv.first(), argv.mid(1));
+    if (!process->waitForStarted(2000)) {
+      appendJournalLine(QStringLiteral("%1 could not start: %2")
+                            .arg(name, process->errorString()));
+      setStatus(QStringLiteral("Could not start %1").arg(name));
+      process->deleteLater();
+      return false;
+    }
+    setStatus(QStringLiteral("Started %1; output goes to the journal.").arg(name));
+    return true;
+  }
+
+  if (!QProcess::startDetached(argv.first(), argv.mid(1), workingDirectory)) {
+    setStatus(QStringLiteral("Could not start %1").arg(name));
+    return false;
+  }
+  setStatus(QStringLiteral("Started %1.").arg(name));
+  return true;
 }
 
 void MainWindow::runExternalTool(const QString& name, const QString& path,
@@ -3790,12 +3911,7 @@ void MainWindow::runExternalTool(const QString& name, const QString& path,
   }
   QString workingDirectory = context.pickedDirectory;
   if (!QFileInfo(workingDirectory).isDir()) workingDirectory.clear();
-  appendJournalLine(QStringLiteral("$ ") + argv.join(QLatin1Char(' ')));
-  if (!QProcess::startDetached(argv.first(), argv.mid(1), workingDirectory)) {
-    setStatus(QStringLiteral("Could not start %1").arg(tool.name));
-    return;
-  }
-  setStatus(QStringLiteral("Started %1.").arg(tool.name));
+  launchTool(tool, argv, workingDirectory);
 }
 
 void MainWindow::useAsLocation(const QString& path) {
@@ -4514,6 +4630,9 @@ void MainWindow::refreshDiagnosticsSettings() {
   core::setPerfEnabled(diagnostics);
   core::setPerfLogPath(d_->noLogFileForLaunch ? QByteArray()
                                              : d_->logPath.toLocal8Bit());
+  // Diagnostics are also shown in the journal; appendJournalLine writes the
+  // same line to the session log, so the sink must not double-log.
+  core::setPerfSink([this](const QString& line) { appendJournalLine(line); });
   // The raw rsync log is a separate checkbox but requires the session journal.
   // --no-log-file turns both off for the launch; the review dialog can enable
   // the raw log temporarily for one synchronization.

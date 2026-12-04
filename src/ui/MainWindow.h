@@ -7,6 +7,7 @@
 #include "app/StartupOptions.h"
 #include "core/Change.h"
 #include "core/Command.h"
+#include "core/ExternalTools.h"
 #include "core/Parser.h"
 #include "core/Plan.h"
 #include "ui/SyncDialog.h"
@@ -77,6 +78,10 @@ class MainWindow : public QMainWindow {
   void useAsLocation(const QString& path);
   void runExternalTool(const QString& name, const QString& path, int pane);
   void openDiff(const QString& path);
+  // Starts a tool according to its terminal/journal flags. The command line
+  // is always journaled; returns false when the process could not start.
+  bool launchTool(const core::ExternalTool& tool, const QStringList& argv,
+                  const QString& workingDirectory);
   void setStatus(const QString& text);
   void setProgressStatus(const QString& text);
   void appendJournalLine(const QString& line);
