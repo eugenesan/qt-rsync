@@ -3859,6 +3859,22 @@ void UiTest::decisionsTooltipIsInformative() {
   change.modifiedTime = QStringLiteral("2026-11-23-11:23:22");
   changes.append(change);
 
+  core::Change dir;
+  dir.path = QStringLiteral("docs");
+  dir.action = core::Action::UpdateMetadata;
+  dir.kind = core::Kind::Directory;
+  dir.itemizedCode = QStringLiteral(".d..t......");
+  dir.modifiedTime = QStringLiteral("2026-11-23-11:23:22");
+  changes.append(dir);
+
+  core::Change child;
+  child.path = QStringLiteral("docs/b.txt");
+  child.action = core::Action::Create;
+  child.kind = core::Kind::File;
+  child.size = 2;
+  child.itemizedCode = QStringLiteral(">f+++++++++");
+  changes.append(child);
+
   ui::ComparisonView view;
   view.setChanges(changes);
   auto& store = view.store();
@@ -3877,6 +3893,15 @@ void UiTest::decisionsTooltipIsInformative() {
   QVERIFY(tip.contains(QStringLiteral("Modified:")));
   QVERIFY(tip.contains(QStringLiteral("source 2026-11-23-11:23:22")));
   QVERIFY(tip.contains(QStringLiteral("destination 2026-11-24-10:10:10")));
+
+  const auto dirFound = store.path_to_id.find("docs");
+  QVERIFY(dirFound != store.path_to_id.end());
+  const int dirId = dirFound->second;
+  const QModelIndex dirIndex = decisions.index(store.row_of_id.at(dirId), 4);
+  const QString dirTip = decisions.data(dirIndex, Qt::ToolTipRole).toString();
+  QVERIFY(dirTip.contains(QStringLiteral("Status: metadata")));
+  QVERIFY(dirTip.contains(QStringLiteral("Changed: modification time")));
+  QVERIFY(dirTip.contains(QStringLiteral("Modified:")));
 
   QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole).toString(),
            QStringLiteral("Decisions"));

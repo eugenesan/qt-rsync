@@ -1311,15 +1311,6 @@ class TableModel : public QAbstractTableModel {
       if (index.column() == 4) {
         const bool isDir = id < static_cast<int>(store_->is_dir.size()) &&
                            store_->is_dir[id];
-        if (isDir) {
-          const long long inside = id < static_cast<int>(store_->dir_items.size())
-                                       ? store_->dir_items[id] : 0;
-          QString tip = wrapTooltipText(QString::fromStdString(path));
-          if (inside > 0) {
-            tip += QStringLiteral("\n%1 changed item(s) inside").arg(inside);
-          }
-          return tip;
-        }
         int action = id < static_cast<int>(store_->actions.size())
                          ? store_->actions[id] : NoChange;
         if (id < static_cast<int>(store_->decisions.size()) &&
@@ -1327,6 +1318,13 @@ class TableModel : public QAbstractTableModel {
           action = Delete;
         }
         QString tip = wrapTooltipText(QString::fromStdString(path));
+        if (isDir) {
+          const long long inside = id < static_cast<int>(store_->dir_items.size())
+                                       ? store_->dir_items[id] : 0;
+          if (inside > 0) {
+            tip += QStringLiteral("\n%1 changed item(s) inside").arg(inside);
+          }
+        }
         tip += QStringLiteral("\nStatus: ") +
                QString::fromStdString(action_label(action));
         if (id < static_cast<int>(store_->codes.size()) &&

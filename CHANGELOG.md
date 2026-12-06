@@ -6,6 +6,14 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, and 0.4.1
 on 2026-12-04.
 
+## Unreleased
+
+- Directory tooltips in the Decisions pane now show the same status, changed
+  metadata and source/destination times as file tooltips, in addition to the
+  changed-item count. This fixes metadata-only directory changes showing only
+  the path.
+- Test counts: 80 core and 158 UI cases (238).
+
 ## 0.4.1 — 2026-12-04
 
 - The Journal header now has buttons for the beginning, the previous
