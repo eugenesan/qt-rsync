@@ -1,3 +1,14 @@
+qt-rsync (0.4.2-0) resolute; urgency=medium
+
+  * 0.4.2: directory tooltip metadata fix.
+  * Directory tooltips in the Decisions pane now show the same status,
+    changed metadata and source/destination times as file tooltips, in
+    addition to the changed-item count. Metadata-only folder changes no
+    longer show just the path.
+  * 80 core and 158 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Sun, 06 Dec 2026 19:40:00 -0700
+
 qt-rsync (0.4.1-0) resolute; urgency=medium
 
   * 0.4.1: maintenance release for CLI tools, diagnostics and large-tree

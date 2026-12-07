@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(qt-rsync
-    VERSION 0.4.1
+    VERSION 0.4.2
     DESCRIPTION "A pure Qt/C++ frontend for rsync"
     LANGUAGES CXX)
 

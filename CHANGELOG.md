@@ -3,10 +3,10 @@
 All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
-2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, and 0.4.1
-on 2026-12-04.
+2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, 0.4.1
+on 2026-12-04, and 0.4.2 on 2026-12-06.
 
-## Unreleased
+## 0.4.2 — 2026-12-06
 
 - Directory tooltips in the Decisions pane now show the same status, changed
   metadata and source/destination times as file tooltips, in addition to the
