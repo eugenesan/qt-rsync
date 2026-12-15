@@ -164,6 +164,12 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
       "Settings choice is not changed. --no-log-file still disables both "
       "logs for the launch."));
   options->addWidget(reviewLog_);
+  liveOutput_ = new QCheckBox(QStringLiteral("Show live rsync output"), this);
+  liveOutput_->setToolTip(QStringLiteral(
+      "Open a modeless window that tails the synchronization output while "
+      "it runs. Works for a dry run and a real synchronization. This does "
+      "not require the raw rsync log setting."));
+  options->addWidget(liveOutput_);
   compareAfter_ = new QCheckBox(QStringLiteral("Compare again after synchronization"), this);
   compareAfter_->setChecked(true);
   compareAfter_->setToolTip(QStringLiteral(
@@ -327,6 +333,7 @@ void SyncDialog::updateButtons() {
   synchronize_->setEnabled(!verifying_ && (!required_ || verified_));
   compareAfter_->setEnabled(!verifying_ && !dryRun_->isChecked());
   dryRun_->setEnabled(!verifying_);
+  liveOutput_->setEnabled(!verifying_);
   close_->setText(verifying_ ? QStringLiteral("Stop") : QStringLiteral("Cancel"));
   close_->setToolTip(verifying_ ? QStringLiteral("Stop the verification.")
                                 : QStringLiteral("Close without synchronizing."));
@@ -414,6 +421,11 @@ bool SyncDialog::dryRunRequested() const {
 
 bool SyncDialog::reviewLogRequested() const {
   return reviewLog_ != nullptr && reviewLog_->isChecked();
+}
+
+bool SyncDialog::liveOutputRequested() const {
+  return liveOutput_ != nullptr && liveOutput_->isEnabled() &&
+         liveOutput_->isChecked();
 }
 
 }  // namespace qt_rsync::ui

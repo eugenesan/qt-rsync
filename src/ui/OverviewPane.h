@@ -29,6 +29,8 @@ class OverviewPane : public QWidget {
   void setSyncMode(const model::DataStore& store, bool sync);
   [[nodiscard]] bool syncMode() const { return syncMode_; }
 
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
  signals:
   void folderActivated(const QString& path);
   void excludeRequested(const QString& path);
@@ -47,6 +49,7 @@ class OverviewPane : public QWidget {
   QSet<QString> expandedPaths_;
   bool firstBuild_ = true;
   bool syncMode_ = false;
+  int lastTreeWidth_ = 0;
 };
 
 }  // namespace qt_rsync::ui

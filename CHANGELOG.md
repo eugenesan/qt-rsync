@@ -6,6 +6,48 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, 0.4.1
 on 2026-12-04, and 0.4.2 on 2026-12-06.
 
+## Unreleased
+
+- The review dialog gained **Show live rsync output**: a modeless tail window
+  for both a dry run and a real synchronization. It shows readable itemized
+  lines, collapsing progress updates onto one line, and stays open with a
+  finished marker when the run ends. It does not require raw rsync logging.
+- When backups are enabled, the sync command now also asks rsync for
+  `--info=backup1`, so each `backed up X to Y` operation reaches the raw log
+  and the live-output window. Live lines are coloured by operation: create,
+  update, metadata and delete use the decision colours, commands are yellow,
+  backups pink and tree-basis matches blue.
+- Moved **Warn when the logs together grow above** from Settings → Advanced
+  to Settings → Logging; the label now says the combined size is for this
+  profile's journal and rsync log.
+- Dropped the overview stats strip's "N item(s), size" summary text: the
+  overview tree's Total row already shows both in its Items and Size columns.
+  The default journal/overview split also gives the journal more room.
+- Comparison and overview columns are user-resizable again (Interactive
+  instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
+  Items/Size widths survive.
+- The log viewer opens as wide as the main window.
+- Fixed the log viewer freezing the app (notably mid-compare): a big log
+  no longer feeds its whole 16 MB tail into the 10,000-block document
+  (per-insert front-drops were quadratic); the viewer keeps the newest
+  8,000 lines, excess blocks are trimmed in bulk before batch inserts,
+  polled appends are batched and capped instead of per-line, and the
+  per-line display conversion is a cheap field split instead of a regex
+  plus full record parse.
+- Fixed the live-output window freezing the app on big syncs: lines are now
+  batched per spool tick (painting off during the insert, one coalesced
+  follow-scroll, no wrap layout, cheap field-split itemized formatting, and
+  oversized bursts keep only the newest 2,000 lines with a skipped marker),
+  so progress and Cancel stay responsive.
+- The Log menu gained **View journal log** and **View rsync log**, opening
+  the same coloured shower as a viewer with beginning, previous/next entry
+  and end buttons; the journal and rsync logs are shown readably, with
+  journal timestamps dropped and itemized records formatted like live
+  output. Very large logs show the last 16 MB. The viewer polls the file
+  for new lines, offers a Follow-tail toggle and a Reload button, and
+  reloads itself when the log is cleared or truncated.
+- Test counts: 80 core and 163 UI cases (243).
+
 ## 0.4.2 — 2026-12-06
 
 - Directory tooltips in the Decisions pane now show the same status, changed

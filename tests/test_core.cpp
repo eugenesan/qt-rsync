@@ -916,6 +916,7 @@ void CoreTest::compareSpecUsesDryRunAndDestinationInventory() {
 
 void CoreTest::syncSpecIsWriteCapableAndHasNoDryRun() {
   const auto spec = buildSyncSpec(testProfile());
+  QVERIFY(!spec.arguments.contains(QStringLiteral("--info=backup1")));
   QVERIFY(!spec.arguments.contains(QStringLiteral("--dry-run")));
   QVERIFY(spec.arguments.contains(QStringLiteral("--stats")));
   QVERIFY(!spec.arguments.contains(QStringLiteral("--delete-during")));
@@ -979,6 +980,7 @@ void CoreTest::nestedBackupAddsProtectionRules() {
   profile.backup.directory = QStringLiteral("/src/.backup");
   const QStringList args = buildSyncSpec(profile).arguments;
   QVERIFY(args.contains(QStringLiteral("--backup")));
+  QVERIFY(args.contains(QStringLiteral("--info=backup1")));
   QVERIFY(args.contains(QStringLiteral("--backup-dir=/src/.backup")));
   QVERIFY(args.contains(QStringLiteral("P /.backup/***")));
   QVERIFY(args.contains(QStringLiteral("- /.backup/***")));

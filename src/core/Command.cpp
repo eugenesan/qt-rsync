@@ -138,6 +138,9 @@ QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
   if (fuzzyTree && profile.transfer.fuzzyTree) {
     args << QStringLiteral("--fuzzy-tree") << QStringLiteral("--info=copy1");
   }
+  // Ask rsync to name each backup it makes ("backed up X to Y"). The lines
+  // reach the raw log and the live-output window; they are not journaled.
+  if (profile.backup.enabled()) args << QStringLiteral("--info=backup1");
   args << commonArguments(profile, filterFile);
   args << QStringLiteral("--") << profile.source.rsyncOperand()
        << profile.destination.rsyncOperand();

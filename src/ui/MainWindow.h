@@ -106,6 +106,13 @@ class MainWindow : public QMainWindow {
                      const core::ProcessSpec& spec);
   void recordRsyncOutput(QProcess* process, const QByteArray& bytes);
   void endRsyncRun(QProcess* process);
+  void openLiveOutput(const QString& title, const core::ProcessSpec& spec);
+  void appendLiveOutput(const QString& line);
+  void appendLiveOutputLines(const QStringList& lines);
+  void finishLiveOutput(const QString& status);
+  void viewJournalLog();
+  void viewRsyncLog();
+  void viewLogFile(const QString& path, const QString& title);
   void reportListingProgress(QProcess* process, const QByteArray& bytes,
                              const QString& format);
   QString takeListingText(QProcess* process);

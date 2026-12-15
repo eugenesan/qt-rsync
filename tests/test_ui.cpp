@@ -27,6 +27,7 @@
 #include <QTimer>
 #include <QDialogButtonBox>
 #include <QItemSelectionModel>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -62,6 +63,7 @@
 #include "ui/OverviewPane.h"
 #include "ui/SettingsDialog.h"
 #include "ui/ProfileEditorDialog.h"
+#include "ui/RsyncOutputWindow.h"
 #include "ui/SyncDialog.h"
 #include "ui/UseAsLocationDialog.h"
 #include "core/Parser.h"
@@ -205,6 +207,11 @@ class UiTest : public QObject {
   void logMenuCanClearRsyncLogSeparately();
   void syncDialogOffersDryRunAndLogReview();
   void syncDryRunDoesNotWrite();
+  void syncLiveOutputWindowTailsRuns();
+  void syncLiveOutputHandlesManyLines();
+  void logViewerShowsJournalAndRsyncLogs();
+  void logViewerHandlesLargeLog();
+  void comparisonColumnsAreResizable();
   void startupJournalsRsyncProgramAndCapability();
   void syncJournalsTreeBasisMatches();
   void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
@@ -647,6 +654,18 @@ void UiTest::settingsDefaultsResetOnlyCurrentTab() {
   auto* raw = findBox(QStringLiteral("Log raw rsync output"));
   auto* verification = findBox(QStringLiteral("Require verification"));
   QVERIFY(sound && raw && verification);
+  auto* logSize = tabs->widget(1)->findChild<QSpinBox*>();
+  QVERIFY(logSize != nullptr);
+  QCOMPARE(logSize->value(), 1024);
+  bool perProfileLabel = false;
+  for (QLabel* label : tabs->widget(1)->findChildren<QLabel*>()) {
+    if (label->text().contains(QStringLiteral("this profile's logs"))) {
+      perProfileLabel = true;
+    }
+  }
+  QVERIFY(perProfileLabel);
+  QVERIFY(tabs->widget(3)->findChild<QSpinBox*>() == nullptr);
+  logSize->setValue(5);
   sound->setChecked(false);
   raw->setChecked(true);
   verification->setChecked(true);
@@ -659,12 +678,14 @@ void UiTest::settingsDefaultsResetOnlyCurrentTab() {
   tabs->setCurrentIndex(0);
   defaults->click();
   QVERIFY(!sound->isChecked());
+  QCOMPARE(logSize->value(), 5);
   QVERIFY(raw->isChecked());
   QVERIFY(verification->isChecked());
 
   tabs->setCurrentIndex(1);
   defaults->click();
   QVERIFY(!raw->isChecked());
+  QCOMPARE(logSize->value(), 1024);
   QVERIFY(verification->isChecked());
 
   tabs->setCurrentIndex(3);
@@ -805,6 +826,11 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   QVERIFY(review->isEnabled());
   QVERIFY(!review->isChecked());
   QVERIFY(review->toolTip().contains(QStringLiteral("temporarily")));
+  auto* live = findBox(dialog, QStringLiteral("Show live rsync output"));
+  QVERIFY(live != nullptr);
+  QVERIFY(live->isEnabled());
+  QVERIFY(!live->isChecked());
+  QVERIFY(live->toolTip().contains(QStringLiteral("tails")));
 
   ui::SyncDialog logged(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
                         false, false, QStringLiteral("rsync"), false);
@@ -1037,6 +1063,476 @@ void UiTest::syncDryRunDoesNotWrite() {
   QVERIFY(journal.contains("Synchronization dry run complete; no files were written"));
   QVERIFY(journal.contains("--dry-run"));
   qputenv("PATH", oldPath);
+}
+
+void UiTest::syncLiveOutputWindowTailsRuns() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  QTemporaryDir bin;
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write("#!/bin/sh\n"
+               "case \"$*\" in\n"
+               "  *--list-only*) exit 0 ;;\n"
+               "  *--dry-run*) printf '%s\\n' "
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; "
+               "printf '%s\\n' '      500  50%  1.00MB/s    0:00:01 (xfr#1, to-chk=1/2)'; "
+               "printf '%s\\n' "
+               "'     1000 100%  1.00MB/s    0:00:00 (xfr#1, to-chk=0/2)'; "
+               "printf '%s\\n' 'sent 1 bytes  received 1 bytes'; exit 0 ;;\n"
+               "esac\n"
+               "printf '%s\\n' "
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|b.txt'\n"
+               "printf '%s\\n' "
+               "'found tree basis: old/b.txt => b.txt (copy)'\n"
+               "printf '%s\\n' 'backed up b.txt to b.txt~'\n"
+               "printf '%s\\n' "
+               "'*deleting  |qt-rsync|0|qt-rsync|1969/12/31-17:00:00|qt-rsync|old.txt'\n"
+               "printf '%s\\n' 'sent 1 bytes  received 1 bytes'\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  EnvGuard pathEnv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
+
+  const auto runDialog = [&sync, &window](bool dry) {
+    auto* poll = new QTimer(&window);
+    poll->setInterval(50);
+    QObject::connect(poll, &QTimer::timeout, &window, [poll, dry]() {
+      for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* dialog = dynamic_cast<QDialog*>(widget);
+        if (dialog == nullptr ||
+            dialog->windowTitle() != QLatin1String("Review synchronization")) {
+          continue;
+        }
+        QAbstractButton* go = nullptr;
+        for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+          if (button->text().contains("Synchronize")) go = button;
+        }
+        if (go == nullptr) return;
+        for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+          if (box->text().contains("Dry run instead")) box->setChecked(dry);
+          if (box->text().contains("Show live rsync output")) {
+            box->setChecked(true);
+          }
+        }
+        poll->stop();
+        poll->deleteLater();
+        go->click();
+        return;
+      }
+    });
+    poll->start();
+    sync->click();
+  };
+
+  const auto colourOfLine = [&window](const QString& marker) {
+    auto* liveWindow = window.findChild<ui::RsyncOutputWindow*>();
+    auto* view = window.findChild<QPlainTextEdit*>(
+        QStringLiteral("rsync-output-view"));
+    if (liveWindow == nullptr || view == nullptr) return QString();
+    for (QTextBlock block = view->document()->begin(); block.isValid();
+         block = block.next()) {
+      if (!block.text().contains(marker)) continue;
+      for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        if (it.fragment().isValid() && !it.fragment().text().trimmed().isEmpty()) {
+          return it.fragment().charFormat().foreground().color().name().toLower();
+        }
+      }
+    }
+    return QString();
+  };
+
+  runDialog(true);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().contains("Dry run complete: no files were written"), 8000);
+  auto* live = window.findChild<ui::RsyncOutputWindow*>();
+  QVERIFY(live != nullptr);
+  QVERIFY(live->isVisible());
+  auto* reload = window.findChild<QPushButton*>(
+      QStringLiteral("log-viewer-reload"));
+  QVERIFY(reload != nullptr && !reload->isVisible());
+  QString text = live->text();
+  QVERIFY2(text.contains(QStringLiteral("$ rsync")), qPrintable(text));
+  QVERIFY(text.contains(QStringLiteral("--dry-run")));
+  QVERIFY2(text.contains(QStringLiteral(">f+++++++++ a.txt")), qPrintable(text));
+  QVERIFY(!text.contains(QStringLiteral(">f+++++++++|qt-rsync|")));
+  QCOMPARE(text.count(QStringLiteral("to-chk=")), 1);
+  QVERIFY(text.contains(QStringLiteral("100%")));
+  QVERIFY(text.contains(QStringLiteral("--- Complete ---")));
+  QCOMPARE(colourOfLine(QStringLiteral("$ rsync")), QStringLiteral("#d97706"));
+  QCOMPARE(colourOfLine(QStringLiteral(">f+++++++++ a.txt")),
+           QStringLiteral("#208020"));
+  QCOMPARE(colourOfLine(QStringLiteral("100%")), QStringLiteral("#6b7280"));
+
+  runDialog(false);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      live->text().contains(QStringLiteral("backed up b.txt to b.txt~")), 8000);
+  text = live->text();
+  QVERIFY2(text.contains(QStringLiteral(">f+++++++++ b.txt")), qPrintable(text));
+  QVERIFY(!text.contains(QStringLiteral("a.txt")));
+  QVERIFY(text.contains(QStringLiteral("--- Complete ---")));
+  QCOMPARE(colourOfLine(QStringLiteral("found tree basis:")),
+           QStringLiteral("#2563eb"));
+  QCOMPARE(colourOfLine(QStringLiteral("backed up b.txt")),
+           QStringLiteral("#db2777"));
+  QCOMPARE(colourOfLine(QStringLiteral("*deleting")),
+           QStringLiteral("#ef4444"));
+}
+
+void UiTest::syncLiveOutputHandlesManyLines() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  QTemporaryDir bin;
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write("#!/bin/sh\n"
+               "case \"$*\" in\n"
+               "  *--list-only*) exit 0 ;;\n"
+               "  *--dry-run*) i=0; while [ $i -lt 20000 ]; do "
+               "printf '%s\\n' "
+               "\">f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|f$i.txt\"; "
+               "i=$((i+1)); done; exit 0 ;;\n"
+               "esac\n"
+               "exit 0\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  EnvGuard pathEnv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"),
+                           15000);
+
+  auto* poll = new QTimer(&window);
+  poll->setInterval(50);
+  QObject::connect(poll, &QTimer::timeout, &window, [poll]() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          dialog->windowTitle() != QLatin1String("Review synchronization")) {
+        continue;
+      }
+      QAbstractButton* go = nullptr;
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains("Synchronize")) go = button;
+      }
+      if (go == nullptr) return;
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains("Dry run instead")) box->setChecked(true);
+        if (box->text().contains("Show live rsync output")) {
+          box->setChecked(true);
+        }
+      }
+      poll->stop();
+      poll->deleteLater();
+      go->click();
+      return;
+    }
+  });
+  poll->start();
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().contains("Dry run complete: no files were written"),
+      15000);
+  auto* live = window.findChild<ui::RsyncOutputWindow*>();
+  QVERIFY(live != nullptr);
+  QVERIFY2(live->text().contains(QStringLiteral("f19999.txt")),
+           qPrintable(live->text().right(500)));
+  QVERIFY(live->text().contains(QStringLiteral("--- Complete ---")));
+}
+
+void UiTest::logViewerShowsJournalAndRsyncLogs() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("viewer");
+  profile.source = core::parseEndpoint(QStringLiteral("/src"));
+  profile.destination = core::parseEndpoint(QStringLiteral("/dst"));
+  const QString profilePath =
+      core::paths::profilesDirectory() + QStringLiteral("/viewer.json");
+  core::storage::saveProfile(profilePath, profile);
+
+  const QString journalPath = core::paths::appLogPath(QStringLiteral("viewer"));
+  const QString rsyncPath = core::paths::rsyncLogPath(QStringLiteral("viewer"));
+  QDir().mkpath(QFileInfo(journalPath).absolutePath());
+  {
+    QFile file(journalPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("\n===== qt-rsync session 2026-12-06T13:00:00.000-07:00 =====\n"
+               "2026-12-06T13:00:01.000-07:00 $ rsync --dry-run -- src/ dst/\n"
+               "2026-12-06T13:00:02.000-07:00 detail one\n"
+               "2026-12-06T13:00:03.000-07:00 $ rsync --itemize-changes src/ dst/\n"
+               "2026-12-06T13:00:04.000-07:00 backed up b.txt to b.txt~\n");
+  }
+  {
+    QFile file(rsyncPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("[qt-rsync:synchronization] 2026-12-06T13:00:03.000-07:00\n"
+               ">f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|b.txt\n"
+               "backed up b.txt to b.txt~\n"
+               "\n"
+               "[qt-rsync:dry-run] 2026-12-06T13:01:00.000-07:00\n"
+               "*deleting  |qt-rsync|0|qt-rsync|1969/12/31-17:00:00|qt-rsync|old.txt\n");
+  }
+
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QVERIFY(QMetaObject::invokeMethod(&window, "loadProfileFile",
+                                    Q_ARG(QString, profilePath)));
+  QToolButton* log = nullptr;
+  for (QToolButton* button : window.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Open the journal log")) {
+      log = button;
+    }
+  }
+  QVERIFY(log != nullptr && log->menu() != nullptr);
+  const auto action = [&log](const QString& text) {
+    for (QAction* candidate : log->menu()->actions()) {
+      if (candidate->text() == text) return candidate;
+    }
+    return static_cast<QAction*>(nullptr);
+  };
+  log->menu()->aboutToShow();
+  QAction* viewJournal = action(QStringLiteral("View journal log"));
+  QAction* viewRsync = action(QStringLiteral("View rsync log"));
+  QVERIFY(viewJournal != nullptr && viewRsync != nullptr);
+  QVERIFY(viewJournal->isEnabled());
+  QVERIFY(viewRsync->isEnabled());
+
+  viewJournal->trigger();
+  auto* viewer = window.findChild<ui::RsyncOutputWindow*>();
+  QVERIFY(viewer != nullptr);
+  QCOMPARE(viewer->width(), window.width());
+  QVERIFY(viewer->isViewerMode());
+  QVERIFY(viewer->isVisible());
+  QString text = viewer->text();
+  QVERIFY2(text.contains(QStringLiteral("$ rsync --dry-run")), qPrintable(text));
+  QVERIFY(text.contains(QStringLiteral("backed up b.txt to b.txt~")));
+  QVERIFY(!text.contains(QStringLiteral("2026-12-06T13:00:01")));
+  auto* view = window.findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(view != nullptr);
+  auto* follow = window.findChild<QCheckBox*>(
+      QStringLiteral("rsync-output-follow"));
+  QVERIFY(follow != nullptr && follow->isVisible() && !follow->isChecked());
+  auto* reload = window.findChild<QPushButton*>(
+      QStringLiteral("log-viewer-reload"));
+  QVERIFY(reload != nullptr && reload->isVisible());
+  auto* startBtn = window.findChild<QToolButton*>(
+      QStringLiteral("log-viewer-start"));
+  auto* prevBtn = window.findChild<QToolButton*>(
+      QStringLiteral("log-viewer-prev-entry"));
+  auto* nextBtn = window.findChild<QToolButton*>(
+      QStringLiteral("log-viewer-next-entry"));
+  auto* endBtn = window.findChild<QToolButton*>(
+      QStringLiteral("log-viewer-end"));
+  QVERIFY(startBtn && prevBtn && nextBtn && endBtn);
+  QVERIFY(startBtn->isVisible() && nextBtn->isVisible());
+
+  startBtn->click();
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("qt-rsync session")));
+  nextBtn->click();
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("$ rsync --dry-run")));
+  nextBtn->click();
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("$ rsync --itemize-changes")));
+  prevBtn->click();
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("$ rsync --dry-run")));
+  endBtn->click();
+  // Loading the profile appended its own header after the seeded lines.
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("Profile loaded: viewer.json")));
+
+  viewRsync->trigger();
+  text = viewer->text();
+  QVERIFY2(text.contains(QStringLiteral(">f+++++++++ b.txt")), qPrintable(text));
+  QVERIFY(!text.contains(QStringLiteral(">f+++++++++|qt-rsync|")));
+  QVERIFY(text.contains(QStringLiteral("[qt-rsync:synchronization]")));
+  startBtn->click();
+  nextBtn->click();
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("[qt-rsync:dry-run]")));
+
+  // Lines appended while the viewer is open arrive on their own; a partial
+  // last line waits until its newline lands.
+  {
+    QFile file(rsyncPath);
+    QVERIFY(file.open(QIODevice::Append | QIODevice::Text));
+    file.write("[qt-rsync:watch] 2026-12-06T13:02:00.000-07:00\n"
+               "watch-marker-line\n");
+  }
+  QTRY_VERIFY_WITH_TIMEOUT(viewer->text().contains(
+                               QStringLiteral("watch-marker-line")),
+                           4000);
+  {
+    QFile file(rsyncPath);
+    QVERIFY(file.open(QIODevice::Append | QIODevice::Text));
+    file.write("PARTIAL-TAIL-MARKER");
+  }
+  QTest::qWait(1000);
+  QVERIFY(!viewer->text().contains(QStringLiteral("PARTIAL-TAIL-MARKER")));
+  {
+    QFile file(rsyncPath);
+    QVERIFY(file.open(QIODevice::Append | QIODevice::Text));
+    file.write(" completed\n");
+  }
+  QTRY_VERIFY_WITH_TIMEOUT(viewer->text().contains(
+                               QStringLiteral("PARTIAL-TAIL-MARKER completed")),
+                           4000);
+  reload->click();
+  QVERIFY(viewer->text().contains(QStringLiteral("PARTIAL-TAIL-MARKER completed")));
+}
+
+void UiTest::logViewerHandlesLargeLog() {
+  // Regression: opening a big log fed every line into the capped document
+  // (per-insert front-drops made it quadratic and froze the GUI for tens
+  // of seconds, e.g. mid-compare). The load keeps only the newest lines.
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString path = dir.path() + QStringLiteral("/big-rsync.log");
+  {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("2026-12-06T13:00:00.000-07:00 "
+               ">f+++++++++|qt-rsync|100|qt-rsync||qt-rsync|first-file.bin\n");
+    for (int i = 1; i < 120000; ++i) {
+      file.write(QStringLiteral(
+                     "2026-12-06T13:00:00.000-07:00 "
+                     ">f+++++++++|qt-rsync|100|qt-rsync||qt-rsync|dir/"
+                     "file%1.bin\n")
+                     .arg(i)
+                     .toUtf8());
+    }
+    file.write("2026-12-06T13:00:00.000-07:00 "
+               ">f+++++++++|qt-rsync|100|qt-rsync||qt-rsync|last-file.bin\n");
+  }
+  ui::RsyncOutputWindow viewer;
+  QElapsedTimer clock;
+  clock.start();
+  viewer.showLogFile(QStringLiteral("rsync log"), path);
+  QVERIFY2(clock.elapsed() < 4000,
+           qPrintable(QStringLiteral("load took %1 ms").arg(clock.elapsed())));
+  const QString loaded = viewer.text();
+  QVERIFY(loaded.contains(QStringLiteral(">f+++++++++ last-file.bin")));
+  QVERIFY(!loaded.contains(QStringLiteral("first-file.bin")));
+  QVERIFY(!loaded.contains(QStringLiteral("2026-12-06T13:00:00")));
+
+  // A huge chunk appended between polls (a running compare writing rsync
+  // output) arrives as one capped batch instead of stalling the GUI.
+  {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::Append | QIODevice::Text));
+    for (int i = 0; i < 20000; ++i) {
+      file.write(QStringLiteral("poll-line-%1\n").arg(i).toUtf8());
+    }
+    file.write("poll-last-line\n");
+  }
+  QTRY_VERIFY_WITH_TIMEOUT(
+      viewer.text().contains(QStringLiteral("poll-last-line")), 5000);
+  QVERIFY(viewer.text().contains(QStringLiteral("--- skipped ")));
+  // Entry navigation still works after the capped appends.
+  auto* view = viewer.findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(view != nullptr);
+  auto* startBtn = viewer.findChild<QToolButton*>(
+      QStringLiteral("log-viewer-start"));
+  QVERIFY(startBtn != nullptr);
+  startBtn->click();
+  QVERIFY(view->textCursor().block().isValid());
+}
+
+void UiTest::comparisonColumnsAreResizable() {
+  ui::ComparisonView view;
+  core::Change file;
+  file.path = QStringLiteral("a.txt");
+  file.action = core::Action::Create;
+  file.kind = core::Kind::File;
+  file.size = 1;
+  view.setChanges({file});
+  view.show();
+  QTest::qWait(10);
+  const auto tables = view.findChildren<QTableView*>();
+  QCOMPARE(tables.size(), 3);
+  for (int pane : {0, 2}) {
+    QHeaderView* header = tables.at(pane)->horizontalHeader();
+    const int nameColumn = pane == 0 ? 0 : 5;
+    const int itemsColumn = pane == 0 ? 1 : 6;
+    const int sizeColumn = pane == 0 ? 2 : 7;
+    QCOMPARE(header->sectionResizeMode(nameColumn),
+             QHeaderView::Interactive);
+    QCOMPARE(header->sectionResizeMode(itemsColumn),
+             QHeaderView::Interactive);
+    QCOMPARE(header->sectionResizeMode(sizeColumn),
+             QHeaderView::Interactive);
+    header->resizeSection(itemsColumn, 90);
+    QCOMPARE(header->sectionSize(itemsColumn), 90);
+    header->resizeSection(sizeColumn, 110);
+    QCOMPARE(header->sectionSize(sizeColumn), 110);
+  }
+
+  ui::OverviewPane overview;
+  overview.show();
+  QTest::qWait(10);
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  for (int column = 0; column < 4; ++column) {
+    QCOMPARE(tree->header()->sectionResizeMode(column),
+             QHeaderView::Interactive);
+  }
+  tree->header()->resizeSection(2, 80);
+  QCOMPARE(tree->header()->sectionSize(2), 80);
 }
 
 void UiTest::startupJournalsRsyncProgramAndCapability() {
@@ -4685,15 +5181,19 @@ void UiTest::overviewFollowsActionFilters() {
   connect(&view, &ui::ComparisonView::viewChanged, &overview,
           [&overview, &view]() { overview.rebuildForDecision(view.store()); });
   overview.rebuild(view.store());
-  auto* summary = overview.findChild<QLabel*>(QStringLiteral("statistics-summary"));
-  QVERIFY(summary != nullptr);
-  QVERIFY(summary->text().startsWith(QStringLiteral("2 item(s)")));
+  QVERIFY(overview.findChild<QLabel*>(QStringLiteral("statistics-summary")) ==
+          nullptr);
+  QTreeView* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
+           QStringLiteral("Total"));
 
   auto* update = bar.findChild<QCheckBox*>(QStringLiteral("update-checkbox"));
   QVERIFY(update != nullptr);
   QTest::mouseClick(update, Qt::LeftButton);
   QVERIFY(!bar.actionVisible(1));
-  QVERIFY(summary->text().startsWith(QStringLiteral("1 item(s)")));
+  QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
+           QStringLiteral("Total"));
 }
 
 void UiTest::overviewKeepsExpandedFoldersAcrossDecisions() {
@@ -5038,11 +5538,15 @@ void UiTest::toolbarOrderAndLocationStaleness() {
            QStringLiteral("Open journal log"));
   QCOMPARE(log->menu()->actions().at(1)->text(),
            QStringLiteral("Open rsync log"));
-  QVERIFY(log->menu()->actions().at(2)->isSeparator());
+  QCOMPARE(log->menu()->actions().at(2)->text(),
+           QStringLiteral("View journal log"));
   QCOMPARE(log->menu()->actions().at(3)->text(),
-           QStringLiteral("Clear logs..."));
+           QStringLiteral("View rsync log"));
   QVERIFY(log->menu()->actions().at(4)->isSeparator());
   QCOMPARE(log->menu()->actions().at(5)->text(),
+           QStringLiteral("Clear logs..."));
+  QVERIFY(log->menu()->actions().at(6)->isSeparator());
+  QCOMPARE(log->menu()->actions().at(7)->text(),
            QStringLiteral("Logging settings..."));
   QMetaObject::invokeMethod(log->menu(), "aboutToShow");
   QVERIFY(!log->menu()->actions().at(1)->isEnabled());
@@ -6688,10 +7192,8 @@ void UiTest::overviewVisualCountsExcludedRows() {
   // "a" holds both files; the reported folder "a" itself is a 0 B object
   // of the compared folder.
   QCOMPARE(folders, (QStringList{QStringLiteral("a=120 B"), QStringLiteral("Files=0 B")}));
-  QString stats;
-  for (QLabel* label : pane.findChildren<QLabel*>()) stats += label->text() + QLatin1Char('|');
-  // The two files (folders are not counted here), the tree's 120 B.
-  QVERIFY2(stats.startsWith(QStringLiteral("2 item(s), 120 B|")), qPrintable(stats));
+  QVERIFY(pane.findChild<QLabel*>(QStringLiteral("statistics-summary")) ==
+          nullptr);
 }
 
 namespace {
@@ -7136,7 +7638,7 @@ void UiTest::journalWarnsWhenLogIsLarge() {
     auto* journal = window.findChild<QPlainTextEdit*>();
     QVERIFY(journal != nullptr);
     QVERIFY(journal->toPlainText().contains(
-        QStringLiteral("Warning: the logs reached 1 MB in total")));
+        QStringLiteral("Warning: this profile's logs reached 1 MB in total")));
   }
   QFile::remove(logPath);
   settings.setValue(QStringLiteral("logging/size_warning_mb"), 1024);
@@ -7203,7 +7705,7 @@ void UiTest::rsyncLogSizeIsMonitored() {
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
   QVERIFY2(journalText(window).contains(
-               QStringLiteral("Warning: the logs reached 1 MB in total")),
+               QStringLiteral("Warning: this profile's logs reached 1 MB in total")),
            qPrintable(journalText(window)));
 }
 

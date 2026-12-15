@@ -146,6 +146,9 @@ class ComparisonView : public QWidget {
   QTimer tooltipHoldTimer_;
   QTimer tooltipExpireTimer_;
   bool tooltipShown_ = false;
+  // Last pane widths, so a pane resize is absorbed by the name column while
+  // the other columns keep their user-chosen widths.
+  int paneWidths_[3] = {0, 0, 0};
   QVector<QHash<QString, core::Decision>> decisionHistory_;
   QVector<QHash<QString, core::Decision>> redoHistory_;
   // Per row: it has rows below it and all of them are destination-only.

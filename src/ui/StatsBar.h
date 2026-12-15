@@ -11,8 +11,10 @@ class QLabel;
 
 namespace qt_rsync::ui {
 
-// One-line statistics strip for the overview. Labels rather than painted
-// text, so long entries cannot be clipped and each action keeps a tooltip.
+// One-line statistics strip for the overview: the per-action counts. The
+// item total lives in the overview tree's Total row now. Labels rather than
+// painted text, so long entries cannot be clipped and each action keeps a
+// tooltip.
 class StatsBar : public QWidget {
   Q_OBJECT
  public:
@@ -25,7 +27,6 @@ class StatsBar : public QWidget {
   void refreshIcons();
 
   QHBoxLayout* layout_ = nullptr;
-  QLabel* summary_ = nullptr;
   QVector<QLabel*> icons_;
   QVector<QLabel*> values_;
   QVector<QPair<QString, QString>> entries_;

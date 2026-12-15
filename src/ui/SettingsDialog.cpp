@@ -316,6 +316,24 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
               QStringLiteral("logging/rsync_verification"),
               QStringLiteral("Log the optional second dry run used by Verify."));
   loggingForm->addRow(QString(), rsyncRuns);
+  auto* logSizeRow = new QHBoxLayout();
+  logSizeRow->addWidget(new QLabel(
+      QStringLiteral("Warn when this profile's logs together grow above:"),
+      logging));
+  logSizeWarning_ = new QSpinBox(logging);
+  logSizeWarning_->setRange(1, 1000000);
+  logSizeWarning_->setSuffix(QStringLiteral(" MB"));
+  logSizeWarning_->setValue(
+      settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt());
+  logSizeWarning_->setToolTip(QStringLiteral(
+      "Per profile: write one warning when this profile's journal and raw "
+      "rsync log together reach this size; the warning names both files "
+      "separately. Other profiles' logs are not counted. It appears once per "
+      "session; use the Log button's menu to clear either log. "
+      "Default: 1024 MB."));
+  logSizeRow->addWidget(logSizeWarning_);
+  logSizeRow->addStretch(1);
+  loggingForm->addRow(QString(), logSizeRow);
   const auto updateRsyncLogDependency = [this]() {
     const bool on = sessionLogging_->isChecked() && rawRsync_->isChecked();
     for (QCheckBox* box : {rsyncCompare_, rsyncMetadata_,
@@ -612,22 +630,6 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
           "on. Applies immediately; no restart needed. The --debug startup "
           "option enables it for one launch without changing this setting."));
   advancedLayout->addWidget(timing_);
-  auto* logSizeRow = new QHBoxLayout();
-  logSizeRow->addWidget(new QLabel(
-      QStringLiteral("Warn when the logs together grow above:"), advanced));
-  logSizeWarning_ = new QSpinBox(advanced);
-  logSizeWarning_->setRange(1, 1000000);
-  logSizeWarning_->setSuffix(QStringLiteral(" MB"));
-  logSizeWarning_->setValue(
-      settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt());
-  logSizeWarning_->setToolTip(QStringLiteral(
-      "Write one warning when the journal and the raw rsync log together "
-      "reach this size; the warning names both files separately. It appears "
-      "once per session; use the Log button's menu to clear either log. "
-      "Default: 1024 MB."));
-  logSizeRow->addWidget(logSizeWarning_);
-  logSizeRow->addStretch(1);
-  advancedLayout->addLayout(logSizeRow);
   advancedLayout->addSpacing(24);
   auto* advancedHint = new QLabel(
       QStringLiteral(
@@ -671,6 +673,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       box->setChecked(true);
       box->setEnabled(false);
     }
+    logSizeWarning_->setValue(1024);
   };
   const auto resetTools = [this, setTools]() {
     core::ExternalTool diff;
@@ -686,7 +689,6 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     inventoryPreload_->setChecked(false);
     rsyncProgram_->setText(QStringLiteral("rsync"));
     timing_->setChecked(false);
-    logSizeWarning_->setValue(1024);
   };
   defaults->setToolTip(
       QStringLiteral("Restore the built-in values of the current tab only. "

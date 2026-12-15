@@ -20,17 +20,9 @@ StatsBar::StatsBar(QWidget* parent) : QWidget(parent) {
   layout_ = new QHBoxLayout(this);
   layout_->setContentsMargins(6, 4, 6, 4);
   layout_->setSpacing(4);
-  summary_ = new QLabel(this);
-  summary_->setObjectName(QStringLiteral("statistics-summary"));
-  const QString summaryTip =
-      QStringLiteral(
-          "Selected: the items that are checked in the comparison,\n"
-          "with their total size and the count of each change type. The icons "
-          "below are the same types.");
-  summary_->setToolTip(summaryTip);
-  setToolTip(summaryTip);
-  layout_->addWidget(summary_);
-  layout_->addSpacing(8);
+  setToolTip(QStringLiteral(
+      "Counts by change type for the items summarized in the Total row "
+      "above. The icons are the same types."));
   for (int action = 0; action < 5; ++action) {
     auto* icon = new QLabel(this);
     icon->setToolTip(QString::fromLatin1(actionLabels[action]));
@@ -47,18 +39,11 @@ StatsBar::StatsBar(QWidget* parent) : QWidget(parent) {
 
 void StatsBar::setEntries(const QVector<QPair<QString, QString>>& entries) {
   entries_ = entries;
-  if (!entries_.isEmpty()) {
-    const auto& summary = entries_.at(0);
-    summary_->setText(summary.first);
-    summary_->setStyleSheet(
-        QStringLiteral("color: %1;").arg(summary.second));
-  }
-  for (int index = 1; index < entries_.size(); ++index) {
-    const int action = index - 1;
-    if (action < 0 || action >= values_.size()) continue;
-    values_.at(action)->setText(entries_.at(index).first);
+  for (int action = 0; action < entries_.size(); ++action) {
+    if (action >= values_.size()) break;
+    values_.at(action)->setText(entries_.at(action).first);
     values_.at(action)->setStyleSheet(
-        QStringLiteral("color: %1;").arg(entries_.at(index).second));
+        QStringLiteral("color: %1;").arg(entries_.at(action).second));
   }
   if (actionIcons_.isEmpty()) {
     for (int action = 0; action < 5; ++action) {

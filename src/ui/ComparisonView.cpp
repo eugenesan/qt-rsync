@@ -16,6 +16,7 @@
 #include <QItemSelectionModel>
 #include <QMenu>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QToolTip>
@@ -202,6 +203,7 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
 
   auto* navigationFilter = new NavigationKeyFilter(this, this);
   for (int i = 0; i < 3; ++i) {
+    views_[i]->installEventFilter(this);
     views_[i]->installEventFilter(navigationFilter);
     navigationFilter->watch(views_[i], i);
     // QAbstractScrollArea may hold the focus on its viewport; key events
@@ -227,19 +229,34 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
   connect(keyFilter_, &DecisionKeyFilter::batchFinished,
           this, &ComparisonView::endDecisionBatch);
   // Column widths in the ballpark of qpy-rsync: a wide name column, narrow
-  // Items and Size columns, and a compact decision pane.
+  // Items and Size columns, and a compact decision pane. All visible columns
+  // stay user-resizable (Interactive); the name column is fitted to the
+  // pane width once laid out and absorbs later pane resizes (see
+  // eventFilter), so Items/Size keep the widths the user chose.
   for (int pane : {0, 2}) {
     QHeaderView* header = views_[pane]->horizontalHeader();
     const int nameColumn = pane == 0 ? 0 : 5;
     const int itemsColumn = pane == 0 ? 1 : 6;
     const int sizeColumn = pane == 0 ? 2 : 7;
     header->setStretchLastSection(false);
-    header->setSectionResizeMode(nameColumn, QHeaderView::Stretch);
-    header->setSectionResizeMode(itemsColumn, QHeaderView::Fixed);
-    header->setSectionResizeMode(sizeColumn, QHeaderView::Fixed);
+    header->setMinimumSectionSize(36);
+    header->setSectionResizeMode(nameColumn, QHeaderView::Interactive);
+    header->setSectionResizeMode(itemsColumn, QHeaderView::Interactive);
+    header->setSectionResizeMode(sizeColumn, QHeaderView::Interactive);
     header->resizeSection(itemsColumn, 60);
     header->resizeSection(sizeColumn, 85);
+    header->resizeSection(nameColumn, 320);
   }
+  QTimer::singleShot(0, this, [this]() {
+    for (int pane : {0, 2}) {
+      QHeaderView* header = views_[pane]->horizontalHeader();
+      const int nameColumn = pane == 0 ? 0 : 5;
+      const int fixed = header->sectionSize(pane == 0 ? 1 : 6) +
+                        header->sectionSize(pane == 0 ? 2 : 7);
+      header->resizeSection(nameColumn, qMax(120, header->width() - fixed));
+      paneWidths_[pane] = views_[pane]->width();
+    }
+  });
   QHeaderView* decisionHeader = views_[1]->horizontalHeader();
   decisionHeader->setStretchLastSection(false);
   decisionHeader->setSectionResizeMode(4, QHeaderView::Stretch);
@@ -1189,7 +1206,26 @@ void ComparisonView::foldAll(bool collapse) {
 }
 
 bool ComparisonView::eventFilter(QObject* watched, QEvent* event) {
-  Q_UNUSED(watched)
+  // A pane resize is absorbed by its name column, so manually chosen
+  // Items/Size widths survive window resizes.
+  if (event->type() == QEvent::Resize) {
+    for (int pane : {0, 2}) {
+      if (watched == views_[pane]) {
+        const int width = static_cast<QResizeEvent*>(event)->size().width();
+        const int old = paneWidths_[pane];
+        paneWidths_[pane] = width;
+        if (old > 0 && width != old) {
+          QHeaderView* header = views_[pane]->horizontalHeader();
+          const int nameColumn = pane == 0 ? 0 : 5;
+          header->resizeSection(
+              nameColumn,
+              qMax(80, header->sectionSize(nameColumn) + width - old));
+        }
+        break;
+      }
+    }
+    return false;
+  }
   const auto isKey = [](QEvent::Type type) {
     return type == QEvent::KeyPress || type == QEvent::KeyRelease;
   };

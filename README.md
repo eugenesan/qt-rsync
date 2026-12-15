@@ -157,7 +157,19 @@ and blank lines around each block, not a prefix on every line. The journal
 header has buttons to jump to the beginning, the previous operation, the next
 operation or the end; each operation starts at a yellow `$ ` command line.
 Journal timestamps are rounded to seconds and slightly faded; the session log
-keeps the full date and millisecond timestamps.
+keeps the full date and millisecond timestamps. Check **Show live rsync
+output** in the same dialog to open a modeless tail window during the run
+(dry or real): itemized lines are shown readably, progress updates collapse
+onto one line, and the window stays open with a finished marker afterwards.
+When backups are enabled the command also passes `--info=backup1`, so each
+`backed up X to Y` reaches the raw log and this window. Lines are coloured
+by operation — create/update/metadata/delete use the decision colours,
+backups are pink and tree-basis matches blue (brightened on dark palettes).
+The Log button menu also has **View journal log** / **View rsync log**,
+which open the same shower as a viewer with beginning, previous/next entry
+and end buttons. The viewer polls the file for new lines (partial lines wait
+for their newline), has a Follow-tail toggle and a Reload button, and
+reloads itself if the log is cleared.
 
 ![The review dialog of a synchronization](resources/sync-dialog.png)
 
@@ -194,7 +206,8 @@ overview.
   tree, with include rules first for any nested item that was explicitly kept;
   a large excluded folder no longer creates a rule per descendant.
 - The **backup directory** turns on rsync's `--backup` for everything that is
-  changed or removed on the destination. When the backup folder lies inside
+  changed or removed on the destination, and syncs pass `--info=backup1` so
+  rsync names each backup it makes. When the backup folder lies inside
   the compared tree, it is protected automatically.
 - **Save Profile** (F2) and **Load Profile** (F3) store the endpoints, the
   method, the rules and the backup settings. Profile locks prevent two
@@ -547,7 +560,8 @@ same diagnostics for one launch without changing the setting. Raw rsync output
 is controlled separately by *Log raw rsync output* in Settings → Logging;
 it requires *Enable logging*, and its sub-options choose Compare, destination
 metadata, Synchronization and Verification. `--no-log-file` disables both logs
-for one launch, and the size warning checks the combined size of both files.
+for one launch, and Settings → Logging's size warning checks the combined
+size of this profile's two logs.
 
 The qpy-rsync suite in `/home/user/Develop/src/qpy-rsync/tests/unit` is the
 behavioural oracle. `docs/bootstrap.md` is a hand-off prompt for continuing

@@ -80,6 +80,7 @@
 #include "ui/OverviewPane.h"
 #include "ui/ProfileEditorDialog.h"
 #include "ui/SettingsDialog.h"
+#include "ui/RsyncOutputWindow.h"
 #include "ui/SyncDialog.h"
 #include "ui/UseAsLocationDialog.h"
 #include "ui/LockedProfileDialog.h"
@@ -97,6 +98,23 @@ QVector<core::ExternalTool> loadMenuTools() {
   tools.append(core::loadDiffTool());
   tools.append(core::loadExternalTools());
   return tools;
+}
+
+// The live-output window shows rsync's own lines in readable form: an
+// itemized record in the internal out-format becomes "<code> <path>".
+// Progress, summary, tree-basis and stderr lines pass through unchanged.
+// This runs per line on a big sync, so it is a plain field split, not a full
+// record parse.
+QString liveOutputDisplayLine(const QString& clean) {
+  if (!core::looksLikeItemizedRecord(clean)) return clean;
+  const QStringList fields = clean.split(QStringLiteral("|qt-rsync|"));
+  if (fields.size() != 4) return clean;
+  QString code = fields.at(0).trimmed();
+  // A record glued onto a progress update keeps only its last 11 chars.
+  if (code.size() > 11 && code.at(code.size() - 12) == QLatin1Char(')')) {
+    code = code.right(11);
+  }
+  return code + QLatin1Char(' ') + fields.at(3);
 }
 
 struct TerminalInvocation {
@@ -428,7 +446,7 @@ class MainWindow::Private {
   core::ProcessSpec compareSpec;
   core::ProcessSpec verifySpec;
   bool previewRequested = false;
-  int overviewWidth = 620;
+  int overviewWidth = 460;
   QString locationBaselineSource;
   QString locationBaselineDestination;
   bool staleFromLocation = false;
@@ -518,6 +536,10 @@ class MainWindow::Private {
   // synchronization follows with the stored spec.
   bool syncDryRun = false;
   bool reviewSyncLog = false;
+  bool liveOutputRequested = false;
+  QPointer<RsyncOutputWindow> liveOutputWindow;
+  QPointer<RsyncOutputWindow> logViewerWindow;
+  QVector<QString> actionColours;
   bool fuzzyTreeUnavailable = false;
   // Advisory basis matches from the current synchronization, journaled as
   // one aggregate line when the run ends.
@@ -921,9 +943,25 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       connect(openRsync, &QAction::triggered, button, [this]() {
         openRsyncLog();
       });
+      QAction* viewJournal = menu->addAction(QStringLiteral("View journal log"));
+      viewJournal->setToolTip(QStringLiteral(
+          "Show <profile>-journal.log in the log viewer, with the same "
+          "colouring and operation navigation as the journal pane."));
+      connect(viewJournal, &QAction::triggered, button,
+              [this]() { viewJournalLog(); });
+      QAction* viewRsync = menu->addAction(QStringLiteral("View rsync log"));
+      viewRsync->setToolTip(QStringLiteral(
+          "Show <profile>-rsync.log in the log viewer, with itemized lines "
+          "shown readably and the same colouring as live output."));
+      connect(viewRsync, &QAction::triggered, button,
+              [this]() { viewRsyncLog(); });
       connect(menu, &QMenu::aboutToShow, button,
-              [this, openRsync]() {
+              [this, openRsync, viewJournal, viewRsync]() {
                 openRsync->setEnabled(d_->rsyncLogEnabledBySettings);
+                viewJournal->setEnabled(!d_->logPath.isEmpty() &&
+                                        QFile::exists(d_->logPath));
+                viewRsync->setEnabled(QFile::exists(
+                    core::paths::rsyncLogPath(d_->logProfile)));
               });
       menu->addSeparator();
       QAction* clearLogs = menu->addAction(QStringLiteral("Clear logs..."));
@@ -1488,7 +1526,9 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
           &MainWindow::useAsLocation);
   logSplitter->setStretchFactor(0, 1);
   logSplitter->setStretchFactor(1, 0);
-  logSplitter->setSizes({680, 620});
+  // The overview no longer needs room for a summary label, so it starts
+  // narrower and the journal gets the larger share by default.
+  logSplitter->setSizes({800, 460});
   logPanelLayout->addWidget(logSplitter);
   splitter->addWidget(logPanel);
   splitter->setSizes({500, 280});
@@ -1626,9 +1666,14 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
         QRegularExpression(QStringLiteral("[\r\n]")));
     d_->operationLineBuffer = lines.takeLast();
     lines += errorText.split(QRegularExpression(QStringLiteral("[\r\n]+")));
+    // Collect the live lines first and flush them as one batch below: a
+    // per-line window insert on a big sync starved the GUI thread (and with
+    // it the progress bar and Cancel).
+    QStringList liveLines;
     for (const QString& line : std::as_const(lines)) {
       const QString clean = line.trimmed();
       if (clean.isEmpty()) continue;
+      liveLines.append(clean);
       if (const auto progress = core::parseSyncProgress(clean)) {
         d_->progress->setValue(progress->percent);
         const bool changed = progress->percent != d_->lastSyncPercent;
@@ -1666,6 +1711,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       }
       if (core::isRsyncSummaryLine(clean)) appendJournalLine(clean);
     }
+    appendLiveOutputLines(liveLines);
   };
   d_->stdoutHandlers.insert(d_->operationProcess, [this, readOperationOutput]() {
     readOperationOutput(d_->operationProcess);
@@ -3262,6 +3308,7 @@ void MainWindow::synchronize() {
   if (result != QDialog::Accepted) return;
   d_->compareAfterSync = dialog.compareAfterSync();
   d_->reviewSyncLog = dialog.reviewLogRequested();
+  d_->liveOutputRequested = dialog.liveOutputRequested();
   if (d_->reviewSyncLog && !d_->noLogFileForLaunch) {
     d_->previousRawRsyncLogging = d_->rawRsyncLogging;
     d_->restoreRawRsyncLogging = true;
@@ -3296,9 +3343,11 @@ void MainWindow::synchronize() {
     d_->progress->show();
     d_->progress->setValue(0);
     setProgressStatus(QStringLiteral("Synchronization dry run..."));
+    openLiveOutput(QStringLiteral("synchronization dry run"), dry);
     startRsyncProcess(d_->operationProcess, dry);
     return;
   }
+  openLiveOutput(QStringLiteral("synchronization"), spec);
   startSynchronization(spec);
 }
 
@@ -3372,8 +3421,8 @@ void MainWindow::checkLogSizes() {
   d_->logSizeWarned = true;
   appendJournalLine(
       QStringLiteral(
-          "Warning: the logs reached %1 MB in total (journal %2, rsync log "
-          "%3). Use the Log button's menu to clear either log.")
+          "Warning: this profile's logs reached %1 MB in total (journal %2, "
+          "rsync log %3). Use the Log button's menu to clear either log.")
           .arg(d_->logSizeWarningMb)
           .arg(model::qpy_format_size(journalBytes),
                model::qpy_format_size(rsyncBytes)));
@@ -3396,12 +3445,16 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
                          QStringLiteral("Verification stopped."), true);
     }
     const bool wasDryRun = d_->syncDryRun;
+    const QString last = d_->operationLineBuffer.trimmed();
+    d_->operationLineBuffer.clear();
+    if (!last.isEmpty()) appendLiveOutput(last);
     d_->syncing = false;
     d_->verifying = false;
     d_->syncDryRun = false;
     d_->progress->hide();
     d_->spools[d_->operationProcess].detach();
     endRsyncRun(d_->operationProcess);
+    finishLiveOutput(QStringLiteral("Cancelled"));
     setStatus(wasDryRun ? QStringLiteral("Synchronization dry run cancelled")
                         : QStringLiteral("Operation cancelled"));
     return;
@@ -3416,6 +3469,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     const QString last = d_->operationLineBuffer.trimmed();
     d_->operationLineBuffer.clear();
     if (!last.isEmpty()) {
+      appendLiveOutput(last);
       bool handled = false;
       if (d_->syncing || d_->syncDryRun) {
         if (const auto basis = core::parseTreeBasisLine(last)) {
@@ -3437,6 +3491,16 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     recordRsyncOutput(d_->operationProcess, tail);
     recordRsyncOutput(d_->operationProcess, errorTail);
     d_->operationStderr += core::cleanQtNoise(QString::fromLocal8Bit(errorTail));
+    // Anything flushed after the line handler ran still belongs in the
+    // live window.
+    appendLiveOutputLines(
+        QString::fromLocal8Bit(tail)
+            .split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
+                   Qt::SkipEmptyParts));
+    appendLiveOutputLines(core::cleanQtNoise(QString::fromLocal8Bit(errorTail))
+                              .split(QRegularExpression(
+                                         QStringLiteral("[\\r\\n]+")),
+                                     Qt::SkipEmptyParts));
   }
   endRsyncRun(d_->operationProcess);
   journalTreeBasisSummary();
@@ -3473,6 +3537,13 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->progress->setValue(0);
     setProgressStatus(QStringLiteral(
         "Synchronizing... (retry without --fuzzy-tree)"));
+    if (d_->liveOutputWindow != nullptr) {
+      d_->liveOutputWindow->appendLine(QString());
+      d_->liveOutputWindow->appendLine(
+          QStringLiteral("--- retry without --fuzzy-tree ---"));
+      d_->liveOutputWindow->appendLine(QStringLiteral("$ ") +
+                                       retry.shellCommand());
+    }
     beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization (retry)"),
                   retry);
     startRsyncProcess(d_->operationProcess, retry);
@@ -3486,11 +3557,13 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
                         failure());
       setStatus(QStringLiteral("Synchronization dry run failed: %1")
                     .arg(failure()));
+      finishLiveOutput(QStringLiteral("Failed"));
       return;
     }
     appendJournalLine(QStringLiteral(
         "Synchronization dry run complete; no files were written."));
     setStatus(QStringLiteral("Dry run complete: no files were written."));
+    finishLiveOutput(QStringLiteral("Complete"));
     if (d_->reviewSyncLog) openRsyncLog();
     restoreTemporaryRsyncLog();
     return;
@@ -3514,6 +3587,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
       appendJournalLine(QStringLiteral("Synchronization failed: ") + failure());
       setStatus(QStringLiteral("Synchronization failed: %1").arg(failure()));
       playCompletionSound(QStringLiteral("error"));
+      finishLiveOutput(QStringLiteral("Failed"));
       return;
     }
     const auto& summary = d_->plan.summary;
@@ -3526,6 +3600,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
                   : QStringLiteral(
                         "Synchronization complete: click Compare to refresh results."));
     playCompletionSound(QStringLiteral("success"));
+    finishLiveOutput(QStringLiteral("Complete"));
     // Reviewing the raw log comes before the post-sync comparison when both
     // were chosen in the review dialog.
     if (d_->reviewSyncLog) openRsyncLog();
@@ -3736,6 +3811,7 @@ QStringList MainWindow::writeMismatchReports(const core::VerificationLists& list
 
 void MainWindow::onOperationError(QProcess::ProcessError error) {
   Q_UNUSED(error)
+  finishLiveOutput(QStringLiteral("Failed"));
   setOperationControls(false);
   setStatus(QStringLiteral("Operation failed: %1")
                           .arg(d_->operationProcess->errorString()));
@@ -4190,6 +4266,73 @@ void MainWindow::beginRsyncRun(QProcess* process, const QString& label,
   run.label = label;
   run.clock.start();
   d_->rsyncRuns.insert(process, run);
+}
+
+void MainWindow::openLiveOutput(const QString& title,
+                                const core::ProcessSpec& spec) {
+  if (!d_->liveOutputRequested) return;
+  if (d_->liveOutputWindow == nullptr) {
+    d_->liveOutputWindow = new RsyncOutputWindow(this);
+    if (!d_->actionColours.isEmpty()) {
+      d_->liveOutputWindow->setActionColours(d_->actionColours);
+    }
+  }
+  d_->liveOutputWindow->beginRun(title, spec.shellCommand());
+}
+
+void MainWindow::appendLiveOutput(const QString& line) {
+  if (!d_->liveOutputRequested || d_->liveOutputWindow == nullptr) return;
+  if (!(d_->syncing || d_->syncDryRun)) return;
+  d_->liveOutputWindow->appendLine(liveOutputDisplayLine(line.trimmed()));
+}
+
+void MainWindow::appendLiveOutputLines(const QStringList& lines) {
+  if (!d_->liveOutputRequested || d_->liveOutputWindow == nullptr) return;
+  if (!(d_->syncing || d_->syncDryRun)) return;
+  QStringList display;
+  display.reserve(lines.size());
+  for (const QString& line : lines) {
+    const QString clean = line.trimmed();
+    if (!clean.isEmpty()) display.append(liveOutputDisplayLine(clean));
+  }
+  // A tail view does not need every line of a huge burst; keep the newest
+  // chunk (with a marker) instead of letting one flush stall the GUI.
+  constexpr int kMaxLiveBatch = 2000;
+  if (display.size() > kMaxLiveBatch) {
+    const int skipped = display.size() - kMaxLiveBatch;
+    display.remove(0, skipped);
+    display.prepend(QStringLiteral("--- skipped %1 line(s) ---").arg(skipped));
+  }
+  d_->liveOutputWindow->appendLines(display);
+}
+
+void MainWindow::finishLiveOutput(const QString& status) {
+  if (!d_->liveOutputRequested || d_->liveOutputWindow == nullptr) return;
+  d_->liveOutputRequested = false;
+  d_->liveOutputWindow->finishRun(status);
+}
+
+void MainWindow::viewLogFile(const QString& path, const QString& title) {
+  if (path.isEmpty() || !QFile::exists(path)) {
+    setStatus(QStringLiteral("The %1 log has no records yet.").arg(title));
+    return;
+  }
+  if (d_->logViewerWindow == nullptr) {
+    d_->logViewerWindow = new RsyncOutputWindow(this);
+    if (!d_->actionColours.isEmpty()) {
+      d_->logViewerWindow->setActionColours(d_->actionColours);
+    }
+  }
+  d_->logViewerWindow->showLogFile(title, path);
+}
+
+void MainWindow::viewJournalLog() {
+  viewLogFile(d_->logPath, QStringLiteral("journal log"));
+}
+
+void MainWindow::viewRsyncLog() {
+  viewLogFile(core::paths::rsyncLogPath(d_->logProfile),
+              QStringLiteral("rsync log"));
 }
 
 namespace {
@@ -4680,9 +4823,16 @@ void MainWindow::applyActionColours() {
     // An empty value is the user's "do not mark this action" choice.
     colours.append(value);
   }
+  d_->actionColours = colours;
   if (d_->comparison != nullptr) d_->comparison->setActionColours(colours);
   if (d_->filterBar != nullptr) d_->filterBar->setActionColours(colours);
   if (d_->overview != nullptr) d_->overview->setActionColours(colours);
+  if (d_->liveOutputWindow != nullptr) {
+    d_->liveOutputWindow->setActionColours(colours);
+  }
+  if (d_->logViewerWindow != nullptr) {
+    d_->logViewerWindow->setActionColours(colours);
+  }
 }
 
 void MainWindow::applyLayoutMode(const QString& mode) {
@@ -4751,7 +4901,15 @@ void MainWindow::restoreWindowState() {
   if (!splitter.isEmpty()) d_->mainSplitter->setSizes(splitter);
   const QList<int> logSplitter = core::storage::decodeIntList(
       settings.value(QStringLiteral("main-window/log-splitter")).toString());
-  if (!logSplitter.isEmpty()) d_->logSplitter->setSizes(logSplitter);
+  if (!logSplitter.isEmpty()) {
+    d_->logSplitter->setSizes(logSplitter);
+    // The overview used to need room for the stats summary; shrink a wider
+    // saved split once so the journal gets the space back.
+    const QList<int> sizes = d_->logSplitter->sizes();
+    if (sizes.size() == 2 && sizes.at(1) > 480) {
+      d_->logSplitter->setSizes({sizes.at(0) + sizes.at(1) - 480, 480});
+    }
+  }
 }
 
 void MainWindow::saveWindowState() {

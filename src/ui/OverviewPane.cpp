@@ -9,7 +9,9 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QTreeView>
 
 #include <functional>
@@ -158,23 +160,48 @@ OverviewPane::OverviewPane(QWidget* parent)
   tree_->header()->setSectionsClickable(true);
   tree_->header()->setSortIndicatorShown(true);
   tree_->header()->setDefaultAlignment(Qt::AlignHCenter);
-  // The item column owns the remaining width; the numeric columns keep their
-  // width and the last one ends exactly at the viewport edge.
-  tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-  for (int column = 1; column <= 3; ++column) {
-    tree_->header()->setSectionResizeMode(column, QHeaderView::Fixed);
+  // All columns stay user-resizable (Interactive). The item column is
+  // fitted to the remaining width once laid out and absorbs later tree
+  // resizes (see eventFilter), so Share/Items/Size keep chosen widths.
+  tree_->header()->setMinimumSectionSize(36);
+  for (int column = 0; column <= 3; ++column) {
+    tree_->header()->setSectionResizeMode(column, QHeaderView::Interactive);
   }
   tree_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   tree_->header()->setFixedHeight(qMax(16, tree_->fontMetrics().height() + 2));
+  tree_->header()->resizeSection(0, 260);
   tree_->header()->resizeSection(1, 96);
   tree_->header()->resizeSection(2, 64);
   tree_->header()->resizeSection(3, 84);
+  tree_->installEventFilter(this);
+  QTimer::singleShot(0, this, [this]() {
+    QHeaderView* header = tree_->header();
+    const int fixed =
+        header->sectionSize(1) + header->sectionSize(2) + header->sectionSize(3);
+    header->resizeSection(0, qMax(120, header->width() - fixed));
+    lastTreeWidth_ = tree_->width();
+  });
   layout->addWidget(tree_);
   layout->addWidget(stats_);
 }
 
 void OverviewPane::setActionColours(const QVector<QString>& colours) {
   stats_->setActionColours(colours);
+}
+
+bool OverviewPane::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == tree_ && event->type() == QEvent::Resize) {
+    const int width = static_cast<QResizeEvent*>(event)->size().width();
+    const int old = lastTreeWidth_;
+    lastTreeWidth_ = width;
+    if (old > 0 && width != old) {
+      QHeaderView* header = tree_->header();
+      header->resizeSection(
+          0, qMax(100, header->sectionSize(0) + width - old));
+    }
+    return false;
+  }
+  return QWidget::eventFilter(watched, event);
 }
 
 void OverviewPane::showFolderMenu(const QString& path,
@@ -299,8 +326,8 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
 
 void OverviewPane::updateStats(const model::DataStore& store) {
   core::ScopedPerf perf("ui.overviewStats");
-  int count = 0, creates = 0, updates = 0, metadata = 0, deletes = 0, kept = 0;
-  long long size = 0, deletedSize = 0;
+  int creates = 0, updates = 0, metadata = 0, deletes = 0, kept = 0;
+  long long deletedSize = 0;
   // The same objects the tree counts: shown rows, excluded or not (collapsed
   // folders do not matter), in Visual mode; what Synchronize will do in Sync
   // mode.
@@ -317,8 +344,6 @@ void OverviewPane::updateStats(const model::DataStore& store) {
       // so "Show only excluded" summarizes what is left out.
       continue;
     }
-    ++count;
-    size += store.object_size(id);  // the same size the tree adds up
     if (id < static_cast<int>(store.decisions.size()) &&
         store.decisions[id] == model::DeleteRequest) {
       action = model::Delete;
@@ -335,8 +360,6 @@ void OverviewPane::updateStats(const model::DataStore& store) {
     return model::qpy_format_size(bytes);
   };
   stats_->setEntries({
-      {QStringLiteral("%1 item(s), %2").arg(count).arg(formatSize(size)),
-       QStringLiteral("#9CA3AF")},
       {QString::number(creates), QStringLiteral("#208020")},
       {QString::number(updates), QStringLiteral("#eab308")},
       {QString::number(metadata), QStringLiteral("#7c3aed")},
