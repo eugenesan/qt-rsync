@@ -1684,25 +1684,23 @@ class TableModel : public QAbstractTableModel {
         "Item", "Items", "Size", "Modified", "Decisions",
         "Item", "Items", "Size", "Modified", "Size (bytes)", "Size (bytes)"};
     if (section == 4) {
-      // The column header is an icon, not the word: the layers icon
-      // stands for the decision toggles, and the modified count (when
-      // any) is the only text beside it. The word and what the column
-      // does live in the tooltip.
+      // The header text is a compact "=>" marker (the word and what the
+      // column does live in the tooltip); the modified count is not
+      // repeated here — the excluded toggle and the overview show it.
+      // Modified decisions tint the marker bold orange.
       const int modified = store_->modified_decisions;
-      if (role == Qt::DecorationRole) {
-        QIcon icon = QIcon::fromTheme(
-            QStringLiteral("edit-select-all-layers-symbolic"));
-        if (icon.isNull()) {
-          icon = QIcon::fromTheme(QStringLiteral("edit-select-all"));
-        }
-        if (icon.isNull() && QApplication::style() != nullptr) {
-          icon = QApplication::style()->standardIcon(
-              QStyle::SP_DialogApplyButton);
-        }
-        return icon;
-      }
       if (role == Qt::DisplayRole) {
-        return modified > 0 ? QString::number(modified) : QString();
+        return QStringLiteral("=>");
+      }
+      if (role == Qt::FontRole) {
+        if (modified <= 0) return {};
+        QFont font = QApplication::font();
+        font.setBold(true);
+        return font;
+      }
+      if (role == Qt::ForegroundRole) {
+        return modified > 0 ? QVariant(QColor(QStringLiteral("#EA580C")))
+                            : QVariant();
       }
       if (role == Qt::ToolTipRole) {
         QString tip = QStringLiteral(
@@ -1710,12 +1708,14 @@ class TableModel : public QAbstractTableModel {
             "untick to include it again.");
         tip += modified > 0
                    ? QStringLiteral(
-                         "\n\n%1 modified: decisions differ from the rsync "
-                         "proposal. Right-click an item to reset its "
-                         "decision.")
+                         "\n\nState: changed — %1 decision(s) differ from "
+                         "the default (the rsync proposal). Right-click "
+                         "an item to reset its decision.")
                          .arg(modified)
                    : QStringLiteral(
-                         "\n\nRight-click an item to reset its decision.");
+                         "\n\nState: unchanged — no decisions differ from "
+                         "the default (the rsync proposal). Right-click "
+                         "an item to reset its decision.");
         return tip;
       }
       return {};

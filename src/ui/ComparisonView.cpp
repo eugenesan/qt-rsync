@@ -113,6 +113,29 @@ class DecisionTableView : public QTableView {
   using QTableView::QTableView;
 };
 
+// The decisions header has a single visible section between the two
+// panes, and Breeze paints no right separator for it there (the
+// neighboring headers rely on separators between their own sections).
+// Let the base class paint background, text and the bottom edge as
+// usual, then overlay just the missing right separator on the
+// viewport (QHeaderView paints into its viewport, not into itself).
+class DecisionHeaderView : public QHeaderView {
+ public:
+  using QHeaderView::QHeaderView;
+
+ protected:
+  void paintEvent(QPaintEvent* event) override {
+    QHeaderView::paintEvent(event);
+    QPainter painter(viewport());
+    if (!painter.isActive()) return;
+    const int sectionX = sectionViewportPosition(4);
+    if (sectionX < 0 || sectionSize(4) <= 0) return;
+    const int right = sectionX + sectionSize(4) - 1;
+    painter.setPen(QColor(128, 128, 128, 115));
+    painter.drawLine(right, 0, right, height() - 1);
+  }
+};
+
 int logicalSortColumn(int section) {
   switch (section) {
     case 0: case 5: return 0;
@@ -152,6 +175,9 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
   for (int pane = 0; pane < 3; ++pane) {
     auto* view = pane == 1 ? static_cast<QTableView*>(new DecisionTableView(this))
                            : new QTableView(this);
+    if (pane == 1) {
+      view->setHorizontalHeader(new DecisionHeaderView(Qt::Horizontal, view));
+    }
     view->verticalHeader()->hide();
     view->setFrameShape(QFrame::NoFrame);
     if (pane != 2) {
@@ -180,8 +206,8 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     views_[1]->setColumnHidden(column, column != 4);
   }
   for (int column : {0, 1, 2, 3, 4, 8, 9, 10}) views_[2]->setColumnHidden(column, true);
-  // Icon-only header (plus the modified count): the pane only needs to
-  // fit the centered checkbox and the right-aligned action glyph.
+  // The header is just the "=>" marker: the pane only needs to fit the
+  // centered checkbox and the right-aligned action glyph.
   views_[1]->setFixedWidth(58);
   for (QTableView* view : views_) {
     view->verticalHeader()->setDefaultSectionSize(22);
@@ -212,6 +238,9 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     // QAbstractScrollArea may hold the focus on its viewport; key events
     // delivered there never pass through the view's own event filter.
     views_[i]->viewport()->installEventFilter(navigationFilter);
+    // Viewport resizes (e.g. the destination pane's vertical scrollbar
+    // appearing) must also trigger the name-column clamp.
+    views_[i]->viewport()->installEventFilter(this);
     navigationFilter->watch(views_[i]->viewport(), i);
   }
 
@@ -250,24 +279,37 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     header->resizeSection(sizeColumn, 85);
     header->resizeSection(nameColumn, 320);
   }
-  QTimer::singleShot(0, this, [this]() {
-    for (int pane : {0, 2}) {
-      QHeaderView* header = views_[pane]->horizontalHeader();
-      const int nameColumn = pane == 0 ? 0 : 5;
-      const int fixed = header->sectionSize(pane == 0 ? 1 : 6) +
-                        header->sectionSize(pane == 0 ? 2 : 7);
-      header->resizeSection(nameColumn, qMax(120, header->width() - fixed));
-      paneWidths_[pane] = views_[pane]->width();
-    }
-  });
+  QTimer::singleShot(0, this, [this]() { fitNameColumns(); });
   QHeaderView* decisionHeader = views_[1]->horizontalHeader();
   decisionHeader->setStretchLastSection(false);
-  decisionHeader->setSectionResizeMode(4, QHeaderView::Stretch);
-  decisionHeader->setStyleSheet(QStringLiteral(
-      "QHeaderView::section { border: 1px solid palette(mid); }"));
+  // Interactive (like every other section) rather than Stretch: Breeze
+  // does not paint a lone stretch section's background/border at all,
+  // and a flat stylesheet background looks pressed next to the themed
+  // sections. The pane has a fixed width, so the section size is too.
+  // Interactive sections get the full themed painting (background and
+  // the light bottom edge), but Breeze draws no vertical separators
+  // around this lone section between the two panes -- add only those.
+  // (A full border here would override the themed bottom edge with a
+  // dark one and make the section look pressed.)
+  decisionHeader->setSectionResizeMode(4, QHeaderView::Interactive);
+  // Without this the default minimum section size (60) overrides the
+  // 58px resize below, pushing the section's right edge (and our
+  // painted separator) outside the 58px pane.
+  decisionHeader->setMinimumSectionSize(36);
+  decisionHeader->resizeSection(4, 58);
+  decisionHeader->setDefaultAlignment(Qt::AlignCenter);
+  // No sort indicator on this header (its column is not a sort
+  // column): showing the indicator area left-aligns the "=>" text and
+  // suppresses the themed section borders.
+  decisionHeader->setSortIndicatorShown(false);
+  // Full border in translucent gray (matches the neighbors' separator
+  // tone in both themes); left/right-only borders did not render.
+  // (No stylesheet: DecisionHeaderView paints the missing edges.)
   // The sort indicator belongs to the shared tree, so show it on every pane
-  // that has the corresponding column.
-  for (int pane = 0; pane < 3; ++pane) {
+  // that has the corresponding column. The decisions pane has none (its
+  // column is not a sort column): setting one there reserves indicator
+  // space that left-aligns the "=>" text.
+  for (int pane : {0, 2}) {
     QHeaderView* header = views_[pane]->horizontalHeader();
     header->setSortIndicatorShown(true);
     const int section = sortSectionFor(0, pane);
@@ -411,12 +453,30 @@ QList<int> ComparisonView::destinationColumnWidths() const {
   return widths;
 }
 
+void ComparisonView::fitNameColumns() {
+  for (int pane : {0, 2}) {
+    if (pane >= static_cast<int>(views_.size())) continue;
+    QHeaderView* header = views_[pane]->horizontalHeader();
+    const int nameColumn = pane == 0 ? 0 : 5;
+    const int fixed = header->sectionSize(pane == 0 ? 1 : 6) +
+                      header->sectionSize(pane == 0 ? 2 : 7);
+    // Fit to the viewport, not the full header width: the destination
+    // pane shows a vertical scrollbar on long lists, and fitting to the
+    // wider header width left a permanent horizontal overflow.
+    const int viewportWidth = views_[pane]->viewport()->width();
+    header->resizeSection(nameColumn,
+                          qMax(120, viewportWidth - fixed));
+    paneWidths_[pane] = views_[pane]->width();
+  }
+}
+
 void ComparisonView::setSourceColumnWidths(const QList<int>& widths) {
   if (views_.isEmpty()) return;
   QHeaderView* header = views_.at(0)->horizontalHeader();
   for (int i = 0; i < widths.size() && i < 4; ++i) {
     if (widths.at(i) > 0) header->resizeSection(i, widths.at(i));
   }
+  QTimer::singleShot(0, this, [this]() { fitNameColumns(); });
 }
 
 void ComparisonView::setDestinationColumnWidths(const QList<int>& widths) {
@@ -425,6 +485,7 @@ void ComparisonView::setDestinationColumnWidths(const QList<int>& widths) {
   for (int i = 0; i < widths.size() && i < 4; ++i) {
     if (widths.at(i) > 0) header->resizeSection(5 + i, widths.at(i));
   }
+  QTimer::singleShot(0, this, [this]() { fitNameColumns(); });
 }
 
 void ComparisonView::setActionColours(const QVector<QString>& colours) {
@@ -537,20 +598,31 @@ void ComparisonView::applyDestinationMetadata(
 }
 
 void ComparisonView::resetDecision(const QString& path) {
+  const std::vector<int> oldVisible = store_.visible;
   decisions_.reset(path);
   decisionHistory_.append(decisions_.explicitItemsAsHash());
   syncDecisionsToStore();
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
+  restoreFocusAfterDecision(oldVisible, {path});
   emit decisionChanged();
   emit undoAvailable(true);
 }
 
 void ComparisonView::resetSubtreeDecisions(const QString& path) {
+  const std::vector<int> oldVisible = store_.visible;
+  QStringList affected{path};
+  const QString prefix =
+      path.endsWith(QLatin1Char('/')) ? path : path + QLatin1Char('/');
+  for (auto it = decisions_.explicitItemsAsHash().cbegin();
+       it != decisions_.explicitItemsAsHash().cend(); ++it) {
+    if (it.key().startsWith(prefix)) affected.append(it.key());
+  }
   decisions_.resetSubtree(path);
   syncDecisionsToStore();
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
+  restoreFocusAfterDecision(oldVisible, affected);
   redoHistory_.clear();
   emit redoAvailable(false);
   emit decisionChanged();
@@ -558,10 +630,17 @@ void ComparisonView::resetSubtreeDecisions(const QString& path) {
 }
 
 void ComparisonView::resetAllDecisions() {
+  const std::vector<int> oldVisible = store_.visible;
+  QStringList affected;
+  for (auto it = decisions_.explicitItemsAsHash().cbegin();
+       it != decisions_.explicitItemsAsHash().cend(); ++it) {
+    affected.append(it.key());
+  }
   decisions_.clear();
   syncDecisionsToStore();
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
+  restoreFocusAfterDecision(oldVisible, affected);
   redoHistory_.clear();
   emit redoAvailable(false);
   emit decisionChanged();
@@ -736,12 +815,26 @@ void ComparisonView::restoreFocusAfterDecision(
 bool ComparisonView::undoDecision() {
   core::ScopedPerf perf("ui.undoDecision");
   if (decisionHistory_.isEmpty()) return false;
-  redoHistory_.append(decisions_.explicitItemsAsHash());
+  const std::vector<int> oldVisible = store_.visible;
+  const QHash<QString, core::Decision> before =
+      decisions_.explicitItemsAsHash();
+  redoHistory_.append(before);
   if (redoHistory_.size() > 100) redoHistory_.removeFirst();
   decisions_.replace(decisionHistory_.takeLast());
   syncDecisionsToStore();
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
+  // Land on the first item whose decision the undo changed (e.g. the
+  // item restored from exclusion), like applyDecision does.
+  const QHash<QString, core::Decision> after = decisions_.explicitItemsAsHash();
+  QStringList affected;
+  for (auto it = before.cbegin(); it != before.cend(); ++it) {
+    if (after.value(it.key()) != it.value()) affected.append(it.key());
+  }
+  for (auto it = after.cbegin(); it != after.cend(); ++it) {
+    if (!before.contains(it.key())) affected.append(it.key());
+  }
+  restoreFocusAfterDecision(oldVisible, affected);
   emit decisionChanged();
   emit undoAvailable(!decisionHistory_.isEmpty());
   emit redoAvailable(true);
@@ -751,12 +844,24 @@ bool ComparisonView::undoDecision() {
 bool ComparisonView::redoDecision() {
   core::ScopedPerf perf("ui.redoDecision");
   if (redoHistory_.isEmpty()) return false;
-  decisionHistory_.append(decisions_.explicitItemsAsHash());
+  const std::vector<int> oldVisible = store_.visible;
+  const QHash<QString, core::Decision> before =
+      decisions_.explicitItemsAsHash();
+  decisionHistory_.append(before);
   if (decisionHistory_.size() > 100) decisionHistory_.removeFirst();
   decisions_.replace(redoHistory_.takeLast());
   syncDecisionsToStore();
   store_.rebuild_visible();
   for (model::TableModel* model : models_) model->reset();
+  const QHash<QString, core::Decision> after = decisions_.explicitItemsAsHash();
+  QStringList affected;
+  for (auto it = before.cbegin(); it != before.cend(); ++it) {
+    if (after.value(it.key()) != it.value()) affected.append(it.key());
+  }
+  for (auto it = after.cbegin(); it != after.cend(); ++it) {
+    if (!before.contains(it.key())) affected.append(it.key());
+  }
+  restoreFocusAfterDecision(oldVisible, affected);
   emit decisionChanged();
   emit undoAvailable(true);
   emit redoAvailable(!redoHistory_.isEmpty());
@@ -1263,16 +1368,34 @@ bool ComparisonView::eventFilter(QObject* watched, QEvent* event) {
   // Items/Size widths survive window resizes.
   if (event->type() == QEvent::Resize) {
     for (int pane : {0, 2}) {
-      if (watched == views_[pane]) {
-        const int width = static_cast<QResizeEvent*>(event)->size().width();
+      const bool isView = watched == views_[pane];
+      const bool isViewport = watched == views_[pane]->viewport();
+      if (isView || isViewport) {
+        const int width = isView
+                              ? static_cast<QResizeEvent*>(event)->size().width()
+                              : views_[pane]->width();
         const int old = paneWidths_[pane];
-        paneWidths_[pane] = width;
-        if (old > 0 && width != old) {
-          QHeaderView* header = views_[pane]->horizontalHeader();
-          const int nameColumn = pane == 0 ? 0 : 5;
+        if (isView) paneWidths_[pane] = width;
+        QHeaderView* header = views_[pane]->horizontalHeader();
+        const int nameColumn = pane == 0 ? 0 : 5;
+        const int itemsColumn = pane == 0 ? 1 : 6;
+        const int sizeColumn = pane == 0 ? 2 : 7;
+        if (isView && old > 0 && width != old) {
           header->resizeSection(
               nameColumn,
               qMax(80, header->sectionSize(nameColumn) + width - old));
+        }
+        // Absolute clamp against the viewport width (not the full view
+        // width: the destination pane's vertical scrollbar narrows the
+        // viewport, and fitting to the wider header width left a
+        // permanent horizontal overflow). Delta absorption alone also
+        // leaves a restored too-wide name column overflowing forever.
+        const int fixed = header->sectionSize(itemsColumn) +
+                          header->sectionSize(sizeColumn);
+        const int viewportWidth = views_[pane]->viewport()->width();
+        const int fitted = qMax(80, viewportWidth - fixed);
+        if (header->sectionSize(nameColumn) > fitted) {
+          header->resizeSection(nameColumn, fitted);
         }
         break;
       }

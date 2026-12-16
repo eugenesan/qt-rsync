@@ -316,7 +316,11 @@ class UiTest : public QObject {
   void overviewWidthPersistsAcrossRuns();
   void overviewWidthSurvivesWideLayoutRestart();
   void columnWidthsPersistAcrossRuns();
+  void destinationColumnsRefitOnShrink();
   void dialogSizesPersistAndReset();
+  void undoRestoresSelectionAndFocus();
+  void decisionsPaneFocusesWithPointer();
+  void ctrl9InvertsDirectoriesFilterOnly();
   void toolbarOrderAndLocationStaleness();
   void escapeClearsSearchAndSearchSelectionReplaces();
   void paneAndFilterShortcutsWork();
@@ -4522,17 +4526,30 @@ void UiTest::decisionsTooltipIsInformative() {
   QVERIFY(dirTip.contains(QStringLiteral("Changed: modification time")));
   QVERIFY(dirTip.contains(QStringLiteral("Modified:")));
 
-  QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole).toString(),
-           QString());
-  QVERIFY(!decisions.headerData(4, Qt::Horizontal, Qt::DecorationRole)
-               .value<QIcon>()
-               .isNull());
+  QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole)
+               .toString()
+               .trimmed(),
+           QStringLiteral("=>"));
+  QVERIFY(decisions.headerData(4, Qt::Horizontal, Qt::DecorationRole)
+              .value<QIcon>()
+              .isNull());
+  QVERIFY(!decisions.headerData(4, Qt::Horizontal, Qt::FontRole)
+               .value<QFont>()
+               .bold());
   store.modified_decisions = 1;
-  QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole).toString(),
-           QStringLiteral("1"));
+  QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole)
+               .toString()
+               .trimmed(),
+           QStringLiteral("=>"));
+  QVERIFY(decisions.headerData(4, Qt::Horizontal, Qt::FontRole)
+              .value<QFont>()
+              .bold());
+  QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::ForegroundRole)
+               .value<QColor>(),
+           QColor(QStringLiteral("#EA580C")));
   QVERIFY(decisions.headerData(4, Qt::Horizontal, Qt::ToolTipRole)
               .toString()
-              .contains(QStringLiteral("1 modified")));
+              .contains(QStringLiteral("State: changed — 1 decision(s)")));
 }
 
 void UiTest::useAsLocationDialogChoices() {
@@ -5217,9 +5234,10 @@ void UiTest::swapEndpointTexts() {
 }
 
 void UiTest::decisionsHeaderFollowsEachDecision() {
-  // The Decisions header shows an icon plus the count of decisions that
-  // differ from rsync's proposal, following every edit, matching the
-  // core's count; the word and explanation live in the tooltip.
+  // The Decisions header marker is tinted bold orange while decisions
+  // differ from rsync's proposal (the count itself lives in the
+  // excluded toggle and the overview); the word and explanation live
+  // in the tooltip.
   QVector<core::Change> changes =
       fileChanges({QStringLiteral("keep.txt"), QStringLiteral("dir/a.txt")});
   for (const QString& path : {QStringLiteral("remote/x.txt"), QStringLiteral("remote/y.txt"),
@@ -5236,9 +5254,12 @@ void UiTest::decisionsHeaderFollowsEachDecision() {
   const auto header = [&]() {
     return model->headerData(4, Qt::Horizontal, Qt::DisplayRole).toString();
   };
-  QCOMPARE(header(), QString());
+  QCOMPARE(header().trimmed(), QStringLiteral("=>"));
+  QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
+              .toString()
+              .contains(QStringLiteral("State: unchanged")));
   view.applyDecision(QStringLiteral("keep.txt"), static_cast<int>(core::Decision::Exclude));
-  QCOMPARE(header(), QStringLiteral("1"));
+  QCOMPARE(header().trimmed(), QStringLiteral("=>"));
   view.applyDecision(QStringLiteral("gone.txt"), static_cast<int>(core::Decision::Include));
   // Defaults: a destination-only folder is excluded, a folder with changes
   // included; deciding the same is not a modification.
@@ -5248,12 +5269,15 @@ void UiTest::decisionsHeaderFollowsEachDecision() {
   QCOMPARE(view.store().modified_decisions, view.decisions().modifiedCount(changes));
   QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
               .toString()
-              .contains(QStringLiteral("2 modified")));
+              .contains(QStringLiteral("State: changed — 2 decision(s)")));
   QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
               .toString()
               .contains(QStringLiteral("Decisions")));
   while (view.undoDecision()) {}
-  QCOMPARE(header(), QString());
+  QCOMPARE(header().trimmed(), QStringLiteral("=>"));
+  QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
+              .toString()
+              .contains(QStringLiteral("State: unchanged")));
 }
 
 void UiTest::checkStateEditsGoThroughTheDecisionStore() {
@@ -5849,8 +5873,11 @@ void UiTest::startupControlsAndDialogDefaults() {
   QVERIFY(!pause->isEnabled());
   const QList<QTableView*> tables = window.findChildren<QTableView*>();
   QVERIFY(tables.size() == 3);
-  QVERIFY(tables[1]->horizontalHeader()->styleSheet().contains(
-      QStringLiteral("border")));
+  // No stylesheet on the Decisions header: the custom header view
+  // paints the edges the theme skips for this lone section.
+  QVERIFY(tables[1]->horizontalHeader()->styleSheet().isEmpty());
+  QCOMPARE(tables[1]->horizontalHeader()->sectionResizeMode(4),
+           QHeaderView::Interactive);
 
   int rightClickHints = 0;
   for (QToolButton* button : window.findChildren<QToolButton*>()) {
@@ -6136,6 +6163,45 @@ void UiTest::columnWidthsPersistAcrossRuns() {
   }
 }
 
+void UiTest::destinationColumnsRefitOnShrink() {
+  // Regression: restored column widths from a wider window (or a manual
+  // widening) left the destination pane overflowing with a permanent
+  // horizontal scrollbar; shrinking the window must clamp the name
+  // column back to fitting, not just absorb the size delta.
+  ui::ComparisonView view;
+  // Enough rows that the destination pane's vertical scrollbar shows
+  // (it is the only pane without ScrollBarAlwaysOff), narrowing its
+  // viewport below the header width.
+  QStringList names;
+  for (int i = 0; i < 200; ++i) {
+    names.append(QStringLiteral("file%04d.txt").arg(i));
+  }
+  view.setChanges(fileChanges(names));
+  view.resize(1280, 480);
+  view.show();
+  QTest::qWait(20);
+  const auto tables = view.findChildren<QTableView*>();
+  QVERIFY(tables.size() >= 3);
+  QTableView* dest = tables.at(2);
+  view.setDestinationColumnWidths({900, 60, 85, 85});
+  QTest::qWait(10);
+  const auto visibleTotal = [&dest]() {
+    QHeaderView* header = dest->horizontalHeader();
+    return header->sectionSize(5) + header->sectionSize(6) +
+           header->sectionSize(7);
+  };
+  // The deferred refit after restoring already clamps the name column
+  // to the pane, so no permanent horizontal scrollbar remains.
+  QVERIFY(visibleTotal() <= dest->viewport()->width());
+
+  view.resize(800, 600);
+  QTest::qWait(20);
+  QVERIFY2(visibleTotal() <= dest->viewport()->width(),
+           qPrintable(QStringLiteral("total=%1 viewport=%2")
+                          .arg(visibleTotal())
+                          .arg(dest->viewport()->width())));
+}
+
 void UiTest::dialogSizesPersistAndReset() {
   QTemporaryDir dir;
   QVERIFY(dir.isValid());
@@ -6184,6 +6250,75 @@ void UiTest::dialogSizesPersistAndReset() {
   QVERIFY(settings.value(QStringLiteral("main-window/geometry")).isNull());
   QVERIFY(settings.value(QStringLiteral("dialogs/settings/size")).isNull());
   QVERIFY(settings.value(QStringLiteral("dialogs/test-dialog/size")).isNull());
+}
+
+void UiTest::undoRestoresSelectionAndFocus() {
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt"),
+                               QStringLiteral("c.txt")}));
+  view.show();
+  QTest::qWait(20);
+  const auto tables = view.findChildren<QTableView*>();
+  QVERIFY(tables.size() >= 3);
+  view.selectPath(QStringLiteral("b.txt"));
+  tables.at(0)->setFocus();
+  QCOMPARE(QApplication::focusWidget(), tables.at(0));
+
+  view.applyDecision(QStringLiteral("b.txt"),
+                     static_cast<int>(core::Decision::Exclude));
+  QVERIFY(QApplication::focusWidget() == tables.at(0));
+
+  QVERIFY(view.undoDecision());
+  QTest::qWait(10);
+  // The restored item is current again, in the pane that had focus.
+  const QModelIndex current = tables.at(0)->currentIndex();
+  QVERIFY(current.isValid());
+  QCOMPARE(current.data(Qt::UserRole).toString(), QStringLiteral("b.txt"));
+  QCOMPARE(QApplication::focusWidget(), tables.at(0));
+}
+
+void UiTest::decisionsPaneFocusesWithPointer() {
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
+  view.show();
+  QTest::qWait(20);
+  const auto tables = view.findChildren<QTableView*>();
+  QVERIFY(tables.size() >= 3);
+  view.selectPath(QStringLiteral("a.txt"));
+  tables.at(0)->setFocus();
+  QCOMPARE(QApplication::focusWidget(), tables.at(0));
+
+  // Clicking another row in the decisions pane focuses the pane AND
+  // selects that row (the delegate consumes the press, so it must do
+  // both itself).
+  QTableView* decisions = tables.at(1);
+  const QModelIndex bIndex =
+      decisions->model()->index(decisions->currentIndex().row() + 1, 4);
+  QVERIFY(bIndex.isValid());
+  const QPoint pos = decisions->visualRect(bIndex).center();
+  QTest::mouseClick(decisions->viewport(), Qt::LeftButton, Qt::NoModifier, pos);
+  QCOMPARE(QApplication::focusWidget(), decisions);
+  QCOMPARE(decisions->currentIndex().data(Qt::UserRole).toString(),
+           QStringLiteral("b.txt"));
+}
+
+void UiTest::ctrl9InvertsDirectoriesFilterOnly() {
+  ui::ActionFilterBar bar;
+  bar.show();
+  QTest::qWait(10);
+  auto* directories =
+      bar.findChild<QCheckBox*>(QStringLiteral("directories-checkbox"));
+  auto* create = bar.findChild<QCheckBox*>(QStringLiteral("create-checkbox"));
+  QVERIFY(directories != nullptr && create != nullptr);
+  QVERIFY(!directories->isChecked());
+  QVERIFY(create->isChecked());
+
+  QTest::keyClick(&bar, Qt::Key_9, Qt::ControlModifier);
+  QVERIFY(directories->isChecked());
+  QVERIFY(create->isChecked());  // Ctrl+9 must not invert the action filters
+
+  QTest::keyClick(&bar, Qt::Key_9, Qt::ControlModifier);
+  QVERIFY(!directories->isChecked());
 }
 
 void UiTest::toolbarOrderAndLocationStaleness() {

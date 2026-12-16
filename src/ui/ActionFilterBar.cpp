@@ -186,6 +186,8 @@ ActionFilterBar::ActionFilterBar(QWidget* parent) : QWidget(parent) {
   layout->insertWidget(0, undo_);
   connect(undo_, &QToolButton::clicked, this, &ActionFilterBar::undoRequested);
 
+  directories_->installEventFilter(this);
+
   const auto all = allBoxes();
   for (QCheckBox* box : all) {
     box->installEventFilter(this);
@@ -210,7 +212,7 @@ QVector<QCheckBox*> ActionFilterBar::allBoxes() const {
 
 bool ActionFilterBar::eventFilter(QObject* watched, QEvent* event) {
   auto* box = qobject_cast<QCheckBox*>(watched);
-  if (box == nullptr || !allBoxes().contains(box)) {
+  if (box == nullptr || (box != directories_ && !allBoxes().contains(box))) {
     return QWidget::eventFilter(watched, event);
   }
   if (event->type() == QEvent::MouseButtonPress) {
@@ -281,6 +283,13 @@ void ActionFilterBar::applyInverse(QCheckBox* box) {
   // a slow click can exceed any timeout and get inverted twice.
   if (inverseHandled_) return;
   inverseHandled_ = true;
+  // The directories toggle is not part of the decision-filter group:
+  // inverting it just flips it (the generic paths below would leave it
+  // untouched and invert everything else instead).
+  if (box == directories_) {
+    box->setChecked(!box->isChecked());
+    return;
+  }
   const QVector<QCheckBox*> boxes = allBoxes();
   if (box == excluded_) {
     bool onlyExcluded = box->isChecked();

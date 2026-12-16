@@ -4,6 +4,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QStyleOptionViewItem>
+#include <QTableView>
 
 #include "ui/Icons.h"
 
@@ -40,6 +41,18 @@ bool NativeDelegate::editorEvent(QEvent* event, QAbstractItemModel*,
   const int id = store_->visible[row];
 
   if (pane_ == 1 && index.column() == 4) {
+    // Consuming the click here keeps the view from focusing/selecting
+    // itself on some platforms (the press returns before the view
+    // updates its current index), so do both explicitly: clicking the
+    // decisions pane must focus it and select the clicked row like any
+    // other pane.
+    if (option.widget != nullptr) {
+      auto* view = const_cast<QWidget*>(option.widget);
+      view->setFocus(Qt::MouseFocusReason);
+      if (auto* table = qobject_cast<QTableView*>(view)) {
+        table->setCurrentIndex(index);
+      }
+    }
     // The root row and delete decisions carry no checkbox. Consume the click
     // so it cannot turn into an exclude decision.
     if (store_->paths[id] == DataStore::root_path() ||

@@ -117,6 +117,11 @@ class ComparisonView : public QWidget {
 
  private:
   void syncDecisionsToStore();
+  // Fits both name columns to their panes' current widths (used at
+  // startup and deferred after column-width restores, so a restored
+  // too-wide column cannot leave a permanent horizontal scrollbar
+  // regardless of restore/fit ordering).
+  void fitNameColumns();
   void refreshConflictRows();
   void refreshModifiedCount();
   const std::vector<char>& destinationOnlyBelow();

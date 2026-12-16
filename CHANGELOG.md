@@ -27,6 +27,19 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
   Items/Size widths survive.
 - The log viewer opens as wide as the main window.
+- Comparison panes clamp their name column to the pane width on resize
+  (and first layout, and again deferred after column-width restores),
+  so restored or manually widened columns no longer leave a permanent
+  horizontal scrollbar with clipped Size values. The Decisions header
+  section is Interactive like the others so the theme paints its
+  outline/background consistently.
+- Decisions column header is now a centered "=>" marker tinted bold
+  orange while decisions are modified (word and explanation in its
+  tooltip, which now also states changed/unchanged and how many
+  decisions differ from the default; no count in the header), with the
+  same outline as the other headers. Undo/redo/reset keep the selection
+  on the affected item, clicking the Decisions pane focuses it, and
+  Ctrl+9 correctly inverts only the directories filter toggle.
 - Dialog sizes persist across runs (saved when a dialog closes, restored
   on next open; positions stay centered as before), and Settings →
   General gained a “Reset window and dialog sizes” button that forgets
@@ -114,7 +127,7 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   output. Very large logs show the last 16 MB. The viewer polls the file
   for new lines, offers a Follow-tail toggle and a Reload button, and
   reloads itself when the log is cleared or truncated.
-- Test counts: 80 core and 175 UI cases (255).
+- Test counts: 80 core and 179 UI cases (259).
 
 ## 0.4.2 — 2026-12-06
 
