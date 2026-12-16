@@ -82,6 +82,7 @@
 #include "ui/SettingsDialog.h"
 #include "ui/RsyncOutputWindow.h"
 #include "ui/SyncDialog.h"
+#include "ui/WindowHints.h"
 #include "ui/UseAsLocationDialog.h"
 #include "ui/LockedProfileDialog.h"
 #include "ui/Icons.h"
@@ -865,6 +866,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   };
   const auto showClearLogsDialog = [this, truncateLog](bool rsyncOnly) {
     QDialog prompt(this);
+    applyCloseOnlyHints(prompt);
     prompt.setWindowTitle(QStringLiteral("Clear Logs"));
     auto* layout = new QVBoxLayout(&prompt);
     auto* note = new QLabel(
@@ -983,6 +985,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   };
   connect(d_->filtersButton, &QAbstractButton::clicked, this, [this]() {
     QDialog dialog(this);
+    applyCloseOnlyHints(dialog);
     dialog.setWindowTitle(QStringLiteral("Filters"));
     dialog.resize(640, 560);
     auto* layout = new QVBoxLayout(&dialog);
@@ -1248,6 +1251,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
 
   const auto showHowTo = [this]() {
     QMessageBox box(this);
+    applyCloseOnlyHints(box);
     box.setWindowTitle(QStringLiteral("How to use qt-rsync"));
     box.setTextFormat(Qt::RichText);
     box.setText(
@@ -3684,6 +3688,7 @@ void MainWindow::finishVerification(const QVector<core::Change>& actualChanges,
   // search and compare, not a text box with hundreds of thousands of lines.
   QMessageBox box(d_->syncDialog != nullptr ? static_cast<QWidget*>(d_->syncDialog.data())
                                             : static_cast<QWidget*>(this));
+  applyCloseOnlyHints(box);
   box.setIcon(QMessageBox::Warning);
   box.setWindowTitle(QStringLiteral("Verification mismatch"));
   box.setText(secondDryRun
@@ -4716,6 +4721,7 @@ void MainWindow::saveCurrentProfile() {
   }
   const bool modified = profileIsModified();
   QMessageBox box(this);
+  applyCloseOnlyHints(box);
   box.setWindowTitle(QStringLiteral("Save profile"));
   box.setText(
       QStringLiteral("Profile: %1\nState: %2\n\nSave the current profile settings?")

@@ -1,5 +1,7 @@
 #include "ui/LockedProfileDialog.h"
 
+#include "ui/WindowHints.h"
+
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -16,6 +18,7 @@ const char* kLockedMessage = "Still open in another instance.";
 LockedResult promptLockedProfile(QWidget* parent, const QString& path,
                                  const QString& suggestedName) {
   QDialog dialog(parent);
+  applyCloseOnlyHints(dialog);
   dialog.setWindowTitle(QStringLiteral("Profile already open"));
   auto* layout = new QVBoxLayout(&dialog);
   layout->addWidget(new QLabel(

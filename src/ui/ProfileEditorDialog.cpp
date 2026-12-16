@@ -25,6 +25,7 @@
 #include "core/Filter.h"
 #include "ui/FilterEditorWidget.h"
 #include "ui/Icons.h"
+#include "ui/WindowHints.h"
 
 namespace qt_rsync::ui {
 namespace {
@@ -67,6 +68,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                                          QWidget* parent,
                                          const QString& section, bool snapshot)
     : QDialog(parent), profile_(profile) {
+  applyCloseOnlyHints(*this);
   if (snapshot) {
     // Only the widgets are needed for the default-value snapshot.
     (void)section;

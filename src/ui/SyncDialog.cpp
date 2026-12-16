@@ -1,5 +1,7 @@
 #include "ui/SyncDialog.h"
 
+#include "ui/WindowHints.h"
+
 #include <QCheckBox>
 #include <QEvent>
 #include <QFileInfo>
@@ -51,6 +53,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        bool verified, bool secondDryRun,
                        const QString& rsyncProgram, bool fuzzyTree)
     : QDialog(parent), verified_(verified) {
+  applyCloseOnlyHints(*this);
   setWindowTitle(QStringLiteral("Review synchronization"));
   // Wide rather than tall: room for long command and rule lines and for the
   // buttons, and the journal behind it stays visible.

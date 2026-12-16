@@ -20,6 +20,7 @@
 #include <QWidget>
 
 #include "core/Parser.h"
+#include "ui/WindowHints.h"
 
 namespace qt_rsync::ui {
 
@@ -85,7 +86,7 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
   actionColours_ = defaultActionColours();
   setWindowTitle(QStringLiteral("rsync output"));
   setModal(false);
-  setWindowFlags(windowFlags() | Qt::WindowMinMaxButtonsHint);
+  applyCloseOnlyHints(*this);
   resize(900, 540);
   if (parent != nullptr) {
     const QRect frame = parent->window()->frameGeometry();
@@ -202,6 +203,16 @@ void RsyncOutputWindow::beginRun(const QString& title,
   if (!commandLine.isEmpty()) {
     appendLine(QStringLiteral("$ ") + commandLine);
   }
+  // Same reused-window state handling as showLogFile(): clear a stale
+  // maximized/minimized flag without showing (showNormal() on a hidden
+  // widget would map it at the maximized geometry), restoring the
+  // captured normal size first.
+  if (!isVisible() &&
+      (windowState() & (Qt::WindowMaximized | Qt::WindowMinimized)) != 0) {
+    const QSize normalSize = normalGeometry().size();
+    setWindowState(Qt::WindowNoState);
+    if (!normalSize.isEmpty()) resize(normalSize);
+  }
   show();
   raise();
   activateWindow();
@@ -220,15 +231,16 @@ void RsyncOutputWindow::showLogFile(const QString& title, const QString& path) {
   }
   loadLogFile();
   tailTimer_->start();
-  // Open as wide as the app window itself.
-  if (parentWidget() != nullptr) {
-    const QRect frame = parentWidget()->window()->frameGeometry();
-    const int appWidth = parentWidget()->window()->width();
-    resize(qMax(400, appWidth), height());
-    const int x = frame.x() + (frame.width() - width()) / 2;
-    const int y = qBound(frame.top(), this->y(),
-                         qMax(frame.top(), frame.bottom() - height()));
-    move(x, y);
+  // No forced size: the window opens at its default size (or the size the
+  // user last resized it to). Only clear a stale maximized/minimized flag
+  // a hidden reused window might carry, without showing it (showNormal()
+  // on a hidden widget would map it at the maximized geometry and
+  // overwrite the normal geometry with it).
+  if (!isVisible() &&
+      (windowState() & (Qt::WindowMaximized | Qt::WindowMinimized)) != 0) {
+    const QSize normalSize = normalGeometry().size();
+    setWindowState(Qt::WindowNoState);
+    if (!normalSize.isEmpty()) resize(normalSize);
   }
   show();
   raise();

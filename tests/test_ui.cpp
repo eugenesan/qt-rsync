@@ -211,6 +211,8 @@ class UiTest : public QObject {
   void syncLiveOutputHandlesManyLines();
   void logViewerShowsJournalAndRsyncLogs();
   void logViewerHandlesLargeLog();
+  void logViewerReopenAfterMaximizeKeepsGeometry();
+  void dialogsOfferCloseButtonOnly();
   void comparisonColumnsAreResizable();
   void startupJournalsRsyncProgramAndCapability();
   void syncJournalsTreeBasisMatches();
@@ -1351,7 +1353,7 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
   viewJournal->trigger();
   auto* viewer = window.findChild<ui::RsyncOutputWindow*>();
   QVERIFY(viewer != nullptr);
-  QCOMPARE(viewer->width(), window.width());
+  QCOMPARE(viewer->width(), 900);  // default size; no forced app width
   QVERIFY(viewer->isViewerMode());
   QVERIFY(viewer->isVisible());
   QString text = viewer->text();
@@ -1433,6 +1435,115 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
                            4000);
   reload->click();
   QVERIFY(viewer->text().contains(QStringLiteral("PARTIAL-TAIL-MARKER completed")));
+}
+
+void UiTest::logViewerReopenAfterMaximizeKeepsGeometry() {
+  // Regression: the viewer is a reused window. A maximized state carried
+  // across a close/reopen cycle corrupted its geometry (window came back
+  // off-screen or at the wrong size and could not be resized). The
+  // close-only guard now prevents the maximized state entirely, and a
+  // reopen keeps the previous normal geometry.
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("viewer");
+  profile.source = core::parseEndpoint(QStringLiteral("/src"));
+  profile.destination = core::parseEndpoint(QStringLiteral("/dst"));
+  const QString profilePath =
+      core::paths::profilesDirectory() + QStringLiteral("/viewer.json");
+  core::storage::saveProfile(profilePath, profile);
+  const QString journalPath = core::paths::appLogPath(QStringLiteral("viewer"));
+  QDir().mkpath(QFileInfo(journalPath).absolutePath());
+  {
+    QFile file(journalPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("\n===== qt-rsync session 2026-12-06T13:00:00.000-07:00 =====\n");
+  }
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QVERIFY(QMetaObject::invokeMethod(&window, "loadProfileFile",
+                                    Q_ARG(QString, profilePath)));
+  auto* viewer = window.findChild<ui::RsyncOutputWindow*>();
+  QVERIFY(viewer == nullptr);
+  // Open the viewer through the Log menu, as a user does.
+  QToolButton* log = nullptr;
+  for (QToolButton* button : window.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Open the journal log")) {
+      log = button;
+    }
+  }
+  QVERIFY(log != nullptr && log->menu() != nullptr);
+  QAction* viewJournal = nullptr;
+  for (QAction* candidate : log->menu()->actions()) {
+    if (candidate->text() == QLatin1String("View journal log")) {
+      viewJournal = candidate;
+    }
+  }
+  QVERIFY(viewJournal != nullptr);
+  log->menu()->aboutToShow();
+  viewJournal->trigger();
+  viewer = window.findChild<ui::RsyncOutputWindow*>();
+  QVERIFY(viewer != nullptr && viewer->isVisible());
+  const QRect normalBefore = viewer->geometry();
+  // The close-only guard reverts any maximize attempt right away, so the
+  // window can never enter the maximized state that used to corrupt its
+  // geometry across a close/reopen cycle.
+  viewer->showMaximized();
+  QTest::qWait(10);
+  QVERIFY(!(viewer->windowState() & Qt::WindowMaximized));
+  viewer->close();
+  QVERIFY(!viewer->isVisible());
+  log->menu()->aboutToShow();
+  viewJournal->trigger();
+  QVERIFY(viewer->isVisible());
+  QVERIFY(!(viewer->windowState() & Qt::WindowMaximized));
+  QCOMPARE(viewer->geometry().size(), normalBefore.size());
+  QCOMPARE(viewer->geometry().x(), normalBefore.x());
+}
+
+void UiTest::dialogsOfferCloseButtonOnly() {
+  // Every dialog is a dependent window of the main window: it must offer
+  // only the close button in its decoration (no minimize/maximize, whose
+  // maximized transient state overrides the app and restores badly),
+  // while staying resizable by its borders.
+  const auto closeOnly = [](const QWidget& window) {
+    const Qt::WindowFlags flags = window.windowFlags();
+    return flags.testFlag(Qt::WindowCloseButtonHint) &&
+           !flags.testFlag(Qt::WindowMinimizeButtonHint) &&
+           !flags.testFlag(Qt::WindowMaximizeButtonHint);
+  };
+  ui::RsyncOutputWindow viewer;
+  QVERIFY(closeOnly(viewer));
+  // KWin draws min/max buttons on resizable dialogs regardless of the
+  // hints, so the state changes themselves are reverted immediately.
+  viewer.showMaximized();
+  QTest::qWait(10);
+  QVERIFY(!(viewer.windowState() & Qt::WindowMaximized));
+  viewer.showMinimized();
+  QTest::qWait(10);
+  QVERIFY(!(viewer.windowState() & Qt::WindowMinimized));
+
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("flags");
+  const core::ExecutionPlan plan;
+  ui::SyncDialog sync(profile, plan, QStringLiteral("/nonexistent/filters"));
+  QVERIFY(closeOnly(sync));
+
+  ui::SettingsDialog settings;
+  QVERIFY(closeOnly(settings));
+
+  ui::ProfileEditorDialog editor(profile);
+  QVERIFY(closeOnly(editor));
+
+  ui::UseAsLocationDialog useAs(QStringLiteral("sub"), QStringLiteral("/src"),
+                                QStringLiteral("/dst"));
+  QVERIFY(closeOnly(useAs));
 }
 
 void UiTest::logViewerHandlesLargeLog() {

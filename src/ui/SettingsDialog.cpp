@@ -1,5 +1,7 @@
 #include "ui/SettingsDialog.h"
 
+#include "ui/WindowHints.h"
+
 #include "core/ExternalTools.h"
 
 #include <QCheckBox>
@@ -30,6 +32,7 @@ class ExternalToolDialog : public QDialog {
  public:
   ExternalToolDialog(QWidget* parent, const core::ExternalTool* tool)
       : QDialog(parent) {
+    applyCloseOnlyHints(*this);
     setWindowTitle(tool != nullptr && tool->isDiff ? QStringLiteral("Diff tool")
                                                   : QStringLiteral("External tool"));
     resize(560, 460);
@@ -179,6 +182,7 @@ void SettingsDialog::showSection(const QString& section) {
 }
 
 SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
+  applyCloseOnlyHints(*this);
   setWindowTitle(QStringLiteral("Settings"));
   resize(720, 600);
   core::storage::Settings settings;

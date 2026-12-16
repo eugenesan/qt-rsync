@@ -27,6 +27,21 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
   Items/Size widths survive.
 - The log viewer opens as wide as the main window.
+- The log viewer no longer opens at the main window's width; it keeps its
+  default size (or the size last chosen for it).
+- All dialogs (log viewer, live output, sync review, settings, editors,
+  prompts) are now strictly dependent windows with close-only decoration:
+  minimize/maximize hints are stripped and any maximize/minimize state
+  change (window-manager buttons are drawn by KWin regardless of hints,
+  and shortcuts bypass them) is instantly reverted, so a dialog can no
+  longer override the main window or restore at a wrong geometry. They
+  remain resizable by their borders.
+- Fixed the log viewer/live-output window coming back unusable after being
+  maximized and reopened: the reused window's stale maximized/minimized
+  state is now cleared without showing it (showNormal() on a hidden window
+  maps it at the maximized geometry and overwrites its normal geometry),
+  so it reopens at its normal size and unmaximizing and border-resizing
+  work again.
 - Fixed the log viewer freezing the app (notably mid-compare): a big log
   no longer feeds its whole 16 MB tail into the 10,000-block document
   (per-insert front-drops were quadratic); the viewer keeps the newest
@@ -46,7 +61,7 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   output. Very large logs show the last 16 MB. The viewer polls the file
   for new lines, offers a Follow-tail toggle and a Reload button, and
   reloads itself when the log is cleared or truncated.
-- Test counts: 80 core and 163 UI cases (243).
+- Test counts: 80 core and 165 UI cases (245).
 
 ## 0.4.2 — 2026-12-06
 

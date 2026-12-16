@@ -116,7 +116,7 @@ without agent/askpass".
   dialogs: Settings, ProfileEditor, Sync, UseAsLocation, LockedProfile,
   FilterEditorWidget; `Icons.cpp` builds procedural and themed icons.
 - Tests: `tests/test_core.cpp` (80 cases) and `tests/test_ui.cpp` (162 cases)
-  — 243 test functions excluding `initTestCase` — plus the `install` CTest
+  — 245 test functions excluding `initTestCase` — plus the `install` CTest
   target. Both suites sandbox XDG config/state/cache into a `QTemporaryDir`
   and use a fake rsync on `PATH`. `tests/bench_large.cpp` is an opt-in
   large-tree benchmark (`-DQT_RSYNC_BUILD_BENCH=ON`), not in CTest
@@ -351,8 +351,8 @@ round-trips; see `docs/testing.md`.
   diff staging and mismatch reports. ADR-016 records the optional patched-rsync
   `--fuzzy-tree` support: sync-only per-profile option, one-retry fallback
   and a post-sync advisory aggregate.
-- `docs/testing.md` — commands, oracle strategy, current 243-case status
-  (80 core, 163 UI) plus `install`, sandboxing, deliberate N/A differences,
+- `docs/testing.md` — commands, oracle strategy, current 245-case status
+  (80 core, 165 UI) plus `install`, sandboxing, deliberate N/A differences,
   diagnostics, benchmark, optional patched-rsync integration and remote smoke
   safety.
 - `README.md` — user guide with CLI example, Files and locations, Remote
