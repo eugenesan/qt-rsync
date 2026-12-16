@@ -130,6 +130,52 @@ class ShareDelegate : public QStyledItemDelegate {
   }
 };
 
+// Draws a size's unit in italic when the setting is on: the Size column,
+// and the Δ size inside the Total root row's label. Everything else
+// falls back to the default delegate.
+class SizeUnitDelegate : public QStyledItemDelegate {
+ public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+  void paint(QPainter* painter, const QStyleOptionViewItem& option,
+             const QModelIndex& index) const override {
+    const QString text = index.data(Qt::DisplayRole).toString();
+    QString numberPart;
+    QString unitPart;
+    const bool totalRow =
+        index.column() == 0 && !index.parent().isValid() &&
+        text.startsWith(QLatin1String("Total - Δ "));
+    if (!model::sizeFormatSettings().italicUnits ||
+        !(index.column() == 3 || totalRow) ||
+        !model::splitSizeUnit(text, &numberPart, &unitPart)) {
+      QStyledItemDelegate::paint(painter, option, index);
+      return;
+    }
+    QStyleOptionViewItem blank(option);
+    initStyleOption(&blank, index);
+    blank.text.clear();
+    blank.icon = QIcon();
+    const QWidget* widget = blank.widget;
+    QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
+    style->drawPrimitive(QStyle::PE_PanelItemViewItem, &blank, painter, widget);
+    painter->save();
+    painter->setPen(option.state & QStyle::State_Selected
+                        ? option.palette.color(QPalette::HighlightedText)
+                        : option.palette.color(QPalette::Text));
+    const QRect area = option.rect.adjusted(4, 0, -4, 0);
+    painter->setFont(option.font);
+    painter->drawText(area, Qt::AlignLeft | Qt::AlignVCenter, numberPart);
+    QFont italic = option.font;
+    italic.setItalic(true);
+    painter->setFont(italic);
+    QRect unitRect = area;
+    unitRect.setLeft(area.left() +
+                     QFontMetrics(option.font).horizontalAdvance(numberPart));
+    painter->drawText(unitRect, Qt::AlignLeft | Qt::AlignVCenter, unitPart);
+    painter->restore();
+  }
+};
+
 }  // namespace
 
 OverviewPane::OverviewPane(QWidget* parent)
@@ -156,6 +202,8 @@ OverviewPane::OverviewPane(QWidget* parent)
   // Share is the default order; its indicator is shown on the Share header.
   tree_->sortByColumn(1, Qt::DescendingOrder);
   tree_->setItemDelegateForColumn(1, new ShareDelegate(tree_));
+  tree_->setItemDelegateForColumn(3, new SizeUnitDelegate(tree_));
+  tree_->setItemDelegateForColumn(0, new SizeUnitDelegate(tree_));
   tree_->header()->setStretchLastSection(false);
   tree_->header()->setSectionsClickable(true);
   tree_->header()->setSortIndicatorShown(true);
@@ -327,7 +375,11 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
 void OverviewPane::updateStats(const model::DataStore& store) {
   core::ScopedPerf perf("ui.overviewStats");
   int creates = 0, updates = 0, metadata = 0, deletes = 0, kept = 0;
+  long long createdSize = 0;
+  long long updatedDelta = 0;  // sum of (new - old) over updated items
+  long long metadataSize = 0;
   long long deletedSize = 0;
+  long long keptSize = 0;
   // The same objects the tree counts: shown rows, excluded or not (collapsed
   // folders do not matter), in Visual mode; what Synchronize will do in Sync
   // mode.
@@ -348,25 +400,59 @@ void OverviewPane::updateStats(const model::DataStore& store) {
         store.decisions[id] == model::DeleteRequest) {
       action = model::Delete;
     }
-    if (action == model::Create) ++creates;
-    else if (action == model::Update) ++updates;
-    else if (action == model::Metadata) ++metadata;
-    else if (action == model::Delete) {
+    const auto sourceSize = [&store, id]() {
+      return id < static_cast<int>(store.sizes.size())
+                 ? qMax(0LL, store.sizes[id])
+                 : 0LL;
+    };
+    const auto destSize = [&store, id]() {
+      return id < static_cast<int>(store.dest_sizes.size())
+                 ? qMax(0LL, store.dest_sizes[id])
+                 : 0LL;
+    };
+    if (action == model::Create) {
+      ++creates;
+      createdSize += sourceSize();
+    } else if (action == model::Update) {
+      ++updates;
+      updatedDelta += sourceSize() - destSize();
+    } else if (action == model::Metadata) {
+      ++metadata;
+      metadataSize += sourceSize();
+    } else if (action == model::Delete) {
       ++deletes;
-      if (id < static_cast<int>(store.dest_sizes.size())) deletedSize += store.dest_sizes[id];
-    } else if (action == model::DestOnly) ++kept;
+      deletedSize += destSize();
+    } else if (action == model::DestOnly) {
+      ++kept;
+      keptSize += destSize();
+    }
   }
   const auto formatSize = [](long long bytes) {
-    return model::qpy_format_size(bytes);
+    return model::qpy_format_size_ui_rich(qMax(0LL, bytes));
   };
+  const auto formatSigned = [](long long bytes) {
+    return model::qpy_format_size_signed_ui_rich(bytes);
+  };
+  // Signs (add/remove) belong to the size, not the count; the signed
+  // formatter omits the sign for a zero size.
   stats_->setEntries({
-      {QString::number(creates), QStringLiteral("#208020")},
-      {QString::number(updates), QStringLiteral("#eab308")},
-      {QString::number(metadata), QStringLiteral("#7c3aed")},
-      {QStringLiteral("%1 (%2)").arg(deletes).arg(formatSize(deletedSize)),
+      {QStringLiteral("%1 %2").arg(creates).arg(formatSigned(createdSize)),
+       QStringLiteral("#208020")},
+      {QStringLiteral("%1 %2").arg(updates).arg(formatSigned(updatedDelta)),
+       QStringLiteral("#eab308")},
+      {QStringLiteral("%1 %2").arg(metadata).arg(formatSize(metadataSize)),
+       QStringLiteral("#7c3aed")},
+      {QStringLiteral("%1 %2").arg(deletes).arg(formatSigned(-deletedSize)),
        QStringLiteral("#ef4444")},
-      {QString::number(kept), QStringLiteral("#a05020")},
+      {QStringLiteral("%1 %2").arg(kept).arg(formatSize(keptSize)),
+       QStringLiteral("#a05020")},
   });
+  // Net change of the destination's total size if the counted items are
+  // applied: new items add their size, deleted items free theirs, and
+  // updated items contribute the growth of their new version. Shown in
+  // the overview tree's Total root row.
+  const long long changeSize = createdSize - deletedSize + updatedDelta;
+  model_->setChangeSize(changeSize);
 
 }
 

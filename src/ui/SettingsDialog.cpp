@@ -5,6 +5,7 @@
 #include "core/ExternalTools.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -212,6 +213,55 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       general);
   generalHint->setWordWrap(true);
   generalLayout->addWidget(generalHint);
+
+  auto* sizesBox = new QGroupBox(QStringLiteral("Size format"), general);
+  auto* sizesLayout = new QFormLayout(sizesBox);
+  sizeBase_ = new QComboBox(sizesBox);
+  sizeBase_->addItems({QStringLiteral("Binary (KiB, 1024-based)"),
+                       QStringLiteral("Decimal (KB, 1000-based)")});
+  sizeBase_->setCurrentIndex(
+      settings.value(QStringLiteral("sizes/binary"), false).toBool() ? 0 : 1);
+  sizeBase_->setToolTip(QStringLiteral(
+      "Binary units divide by 1024 (KiB, MiB); decimal by 1000 (KB, MB). "
+      "This choice also applies to sizes written in the journal and logs; "
+      "the other size options below apply to displayed sizes only."));
+  sizesLayout->addRow(QStringLiteral("Units"), sizeBase_);
+  sizeDecimals_ = new QSpinBox(sizesBox);
+  sizeDecimals_->setRange(0, 3);
+  sizeDecimals_->setValue(
+      qBound(0, settings.value(QStringLiteral("sizes/decimals"), 2).toInt(), 3));
+  sizeDecimals_->setToolTip(
+      QStringLiteral("Decimal places shown for sizes (0 shows whole units)."));
+  sizesLayout->addRow(QStringLiteral("Decimal places"), sizeDecimals_);
+  sizeMaxLength_ = new QSpinBox(sizesBox);
+  sizeMaxLength_->setRange(3, 8);
+  // Fall back to the previous digits key (+1 for the decimal point).
+  const int storedLength =
+      settings.contains(QStringLiteral("sizes/max_length"))
+          ? settings.value(QStringLiteral("sizes/max_length"), 4).toInt()
+          : settings.contains(QStringLiteral("sizes/max_digits"))
+                ? settings.value(QStringLiteral("sizes/max_digits"), 4).toInt() + 1
+                : 4;
+  sizeMaxLength_->setValue(qBound(3, storedLength, 8));
+  sizeMaxLength_->setToolTip(QStringLiteral(
+      "Maximum length of the number itself, counting the decimal point. "
+      "Longer numbers first lose decimal places instead of jumping to "
+      "the next unit (with 3: 145.4 KB shows as 145 KB); the unit "
+      "promotes only when the whole part alone is too long."));
+  sizesLayout->addRow(QStringLiteral("Number length"), sizeMaxLength_);
+  sizeSpace_ = new QCheckBox(QStringLiteral("Space between number and unit"),
+                             sizesBox);
+  sizeSpace_->setChecked(
+      settings.value(QStringLiteral("sizes/space"), true).toBool());
+  sizesLayout->addRow(QString(), sizeSpace_);
+  sizeItalicUnits_ =
+      new QCheckBox(QStringLiteral("Italic units"), sizesBox);
+  sizeItalicUnits_->setChecked(
+      settings.value(QStringLiteral("sizes/italic_units"), false).toBool());
+  sizeItalicUnits_->setToolTip(QStringLiteral(
+      "Show size units (KB, KiB, MB, ...) in italic in displayed sizes."));
+  sizesLayout->addRow(QString(), sizeItalicUnits_);
+  generalLayout->addWidget(sizesBox);
 
   auto* coloursBox = new QGroupBox(QStringLiteral("Decision colours"), general);
   auto* coloursLayout = new QVBoxLayout(coloursBox);
@@ -661,6 +711,11 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   layout->addLayout(buttonRow);
   const auto resetGeneral = [this, defaultColours]() {
     sound_->setChecked(false);
+    sizeBase_->setCurrentIndex(1);
+    sizeDecimals_->setValue(2);
+    sizeMaxLength_->setValue(4);
+    sizeSpace_->setChecked(true);
+    sizeItalicUnits_->setChecked(false);
     for (int row = 0; row < defaultColours.size(); ++row) {
       const QString colour = defaultColours.at(row).second;
       colours_->item(row, 1)->setText(colour);
@@ -713,6 +768,14 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
 void SettingsDialog::save() {
   core::storage::Settings settings;
   settings.setValue(QStringLiteral("sound/enabled"), sound_->isChecked());
+  settings.setValue(QStringLiteral("sizes/binary"),
+                    sizeBase_->currentIndex() == 0);
+  settings.setValue(QStringLiteral("sizes/decimals"), sizeDecimals_->value());
+  settings.setValue(QStringLiteral("sizes/max_length"),
+                    sizeMaxLength_->value());
+  settings.setValue(QStringLiteral("sizes/space"), sizeSpace_->isChecked());
+  settings.setValue(QStringLiteral("sizes/italic_units"),
+                    sizeItalicUnits_->isChecked());
   const QStringList colourKeys = core::storage::actionColourKeys();
   for (int row = 0; row < colours_->rowCount() && row < colourKeys.size(); ++row) {
     const bool marked =

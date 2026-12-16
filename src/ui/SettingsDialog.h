@@ -9,6 +9,7 @@ class QTableWidget;
 class QTabWidget;
 
 class QCheckBox;
+class QComboBox;
 
 namespace qt_rsync::ui {
 
@@ -26,6 +27,11 @@ class SettingsDialog : public QDialog {
  private:
   QTabWidget* tabs_ = nullptr;
   QCheckBox* sound_ = nullptr;
+  QComboBox* sizeBase_ = nullptr;
+  QSpinBox* sizeDecimals_ = nullptr;
+  QSpinBox* sizeMaxLength_ = nullptr;
+  QCheckBox* sizeSpace_ = nullptr;
+  QCheckBox* sizeItalicUnits_ = nullptr;
   QCheckBox* timing_ = nullptr;
   QSpinBox* logSizeWarning_ = nullptr;
   QCheckBox* verification_ = nullptr;

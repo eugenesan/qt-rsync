@@ -27,6 +27,31 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
   Items/Size widths survive.
 - The log viewer opens as wide as the main window.
+- Settings → General gained an “Italic units” size-format option:
+  displayed size units are drawn italic in the comparison panes, the
+  overview tree (including the Total Δ) and the stats strip.
+- Every plain-text tooltip now follows the app rule (≤40% of the window
+  width, per paragraph at most two lines, then elided) via a global
+  filter; the stats tooltip lost its "signed (new − old)" wording that
+  rendered as tofu boxes. Size format defaults are now decimal units,
+  2 decimal places, number length 4.
+- Overview stats entries now read "62 +698.5 KiB" style (sign on the
+  size, plain space instead of "•"), Metadata and Keep show sizes too,
+  the strip has one colored tooltip for all categories, and the digit
+  limit is now a number-length limit that cuts decimal places before
+  promoting to the next unit.
+- The estimated net destination size change (Δ) moved from the stats
+  strip into the overview tree's Total root row ("Total - Δ ..."), and
+  the stats strip uses "+ 62•698.5 KiB" style entries separated by "⁞".
+- Settings → General gained a Size format group: binary (KiB) or decimal
+  (KB) units, decimal places, a digit limit that promotes to the next
+  unit (e.g. 3 digits turns 234.4 KB into 0.23 MB), and an optional space
+  between number and unit. The unit base applies everywhere including
+  journal/log text; the other options apply to displayed sizes only.
+- Overview stats strip: Create now shows the new items' total size and
+  Update the signed net differential (new − old), in the same style as
+  Delete's size; a Δ label at the strip's right end shows the estimated
+  net change of destination size (new − deleted + Σ(new − old)).
 - The log viewer no longer opens at the main window's width; it keeps its
   default size (or the size last chosen for it).
 - All dialogs (log viewer, live output, sync review, settings, editors,
@@ -61,7 +86,7 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   output. Very large logs show the last 16 MB. The viewer polls the file
   for new lines, offers a Follow-tail toggle and a Reload button, and
   reloads itself when the log is cleared or truncated.
-- Test counts: 80 core and 165 UI cases (245).
+- Test counts: 80 core and 168 UI cases (248).
 
 ## 0.4.2 — 2026-12-06
 

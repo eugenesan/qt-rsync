@@ -7,6 +7,7 @@
 #include <QIcon>
 
 #include "app/StartupOptions.h"
+#include "model/DataStore.h"
 #include "ui/MainWindow.h"
 
 namespace qt_rsync::app {
@@ -29,6 +30,9 @@ class TooltipStyle : public QProxyStyle {
 
 void installTooltipStyle(QApplication& app) {
   app.setStyle(new TooltipStyle(app.style()));
+  // Every plain-text tooltip follows the app width/wrap rule (see
+  // ToolTipWrapFilter), not just the ones that opt in when setting text.
+  app.installEventFilter(new model::ToolTipWrapFilter(&app));
 }
 
 int run(int argc, char** argv) {

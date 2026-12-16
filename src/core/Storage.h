@@ -39,6 +39,7 @@ class Settings {
   [[nodiscard]] QVariant value(const QString& key,
                                const QVariant& fallback = {}) const;
   void setValue(const QString& key, const QVariant& value);
+  [[nodiscard]] bool contains(const QString& key) const;
   void remove(const QString& key);
   void sync();
   void clear();

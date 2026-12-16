@@ -11,6 +11,10 @@
 #include <QIcon>
 #include <QVector>
 #include <QWidget>
+#include <QHelpEvent>
+#include <QToolTip>
+
+#include <cmath>
 
 namespace qt_rsync::model {
 inline const char* const kStaleHelpText =
@@ -59,6 +63,38 @@ inline QString wrapTooltipText(const QString& text, int maxLines = 2) {
   return lines.join(QLatin1Char('\n'));
 }
 
+// Enforces the app-wide tooltip rule at display time for every plain-text
+// tooltip: at most 40% of the app window's width, each paragraph spans at
+// most two lines, further text is elided. Rich-text tooltips (they carry
+// markup, e.g. the colored stats tooltip) are left to Qt's own wrapping.
+class ToolTipWrapFilter : public QObject {
+ public:
+  using QObject::QObject;
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() != QEvent::ToolTip) {
+      return QObject::eventFilter(watched, event);
+    }
+    auto* widget = qobject_cast<QWidget*>(watched);
+    if (widget == nullptr) return false;
+    const QString text = widget->toolTip();
+    if (text.isEmpty() || text.contains(QLatin1Char('<'))) return false;
+    const auto* help = static_cast<QHelpEvent*>(event);
+    QStringList wrappedLines;
+    for (const QString& paragraph : text.split(QLatin1Char('\n'))) {
+      if (paragraph.trimmed().isEmpty()) {
+        wrappedLines.append(QString());
+      } else {
+        wrappedLines += wrapTooltipText(paragraph).split(QLatin1Char('\n'));
+      }
+    }
+    QToolTip::showText(help->globalPos(), wrappedLines.join(QLatin1Char('\n')),
+                       widget);
+    return true;
+  }
+};
+
 }  // namespace qt_rsync::model
 
 #include "core/Change.h"
@@ -100,17 +136,166 @@ using PathIndex = std::unordered_map<std::string, int, PathHash, std::equal_to<>
 enum Action { Create = 0, Update = 1, Metadata = 2, Delete = 3, DestOnly = 4, NoChange = 5 };
 enum Decision { Inherit = 0, Include = 1, Exclude = 2, DeleteRequest = 3 };
 
+// Display settings for sizes (Settings → General). The binary/decimal
+// choice applies everywhere, including journal/log text; the remaining
+// options apply only to UI elements (qpy_format_size_ui). Journal and log
+// lines keep the historical format (one decimal, a space, promotion only
+// at the unit base) through qpy_format_size.
+struct SizeFormatSettings {
+  bool binary = false;   // KiB/MiB (1024) vs KB/MB (1000)
+  int decimals = 2;      // decimal places in UI sizes
+  int maxLength = 4;     // number length (digits incl. point) before
+                         // cutting decimals / promoting the unit
+  bool space = true;     // space between number and unit in UI sizes
+  bool italicUnits = false;  // italic unit text in UI sizes
+};
+
+inline SizeFormatSettings& sizeFormatSettings() {
+  static SizeFormatSettings settings;
+  return settings;
+}
+
+namespace size_format_detail {
+inline const char* const* units(bool binary) {
+  static const char* const binaryUnits[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+  static const char* const decimalUnits[] = {"B", "KB", "MB", "GB", "TB"};
+  return binary ? binaryUnits : decimalUnits;
+}
+
+struct FormattedSize {
+  QString number;
+  QString unit;
+};
+
+inline FormattedSize formatParts(long long bytes, bool binary, int decimals,
+                                 int maxLength) {
+  const char* const* unitNames = units(binary);
+  const double base = binary ? 1024.0 : 1000.0;
+  double value = static_cast<double>(qMax(0LL, bytes));
+  int unit = 0;
+  int places = decimals;
+  // Standard promotion by the unit base first.
+  while (unit < 4 && value >= base) {
+    value /= base;
+    ++unit;
+  }
+  for (;;) {
+    if (unit == 0) {
+      const QString text =
+          QString::number(static_cast<long long>(value));
+      if (text.size() <= maxLength || unit == 4) {
+        return {text, QString::fromLatin1(unitNames[unit])};
+      }
+      value /= base;
+      ++unit;
+      places = decimals;
+      continue;
+    }
+    const double scale = std::pow(10.0, places);
+    const double rounded = std::round(value * scale) / scale;
+    if (rounded >= base && unit < 4) {  // rounding overflowed the unit
+      value /= base;
+      ++unit;
+      places = decimals;
+      continue;
+    }
+    const QString text = QString::number(rounded, 'f', places);
+    if (text.size() <= maxLength || unit == 4) {
+      return {text, QString::fromLatin1(unitNames[unit])};
+    }
+    if (places > 0) {
+      --places;  // cut decimals before jumping to the next unit
+      continue;
+    }
+    value /= base;  // the whole part alone is too long: promote
+    ++unit;
+    places = decimals;
+  }
+}
+
+inline QString format(long long bytes, bool binary, int decimals,
+                      int maxLength, bool space) {
+  const FormattedSize parts = formatParts(bytes, binary, decimals, maxLength);
+  return parts.number + (space ? QStringLiteral(" ") : QString()) +
+         parts.unit;
+}
+}  // namespace size_format_detail
+
+// Splits a formatted size ("1.5 KiB", "240KB", "+1.3 MB") into its number
+// part (sign, digits, point and any space) and trailing unit, for
+// delegates that draw the unit in italic. False when there is no unit
+// preceded by a digit.
+inline bool splitSizeUnit(const QString& text, QString* numberPart,
+                          QString* unitPart) {
+  int start = text.size();
+  while (start > 0 && text.at(start - 1).isLetter()) --start;
+  if (start == text.size()) return false;
+  bool hasDigit = false;
+  for (int i = 0; i < start; ++i) {
+    if (text.at(i).isDigit()) hasDigit = true;
+  }
+  if (!hasDigit) return false;
+  *numberPart = text.left(start);
+  *unitPart = text.mid(start);
+  return true;
+}
+
+// Journal/log formatting: historical one-decimal form, but the
+// binary/decimal unit choice applies here too.
 inline QString qpy_format_size(long long bytes) {
-  static const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+  const bool binary = sizeFormatSettings().binary;
+  const double base = binary ? 1024.0 : 1000.0;
+  const char* const* unitNames = size_format_detail::units(binary);
   double value = static_cast<double>(bytes);
   for (int i = 0; i < 5; ++i) {
-    if (value < 1024.0 || i == 4) {
-      if (i == 0) return QString::number(static_cast<long long>(value)) + " B";
-      return QString::number(value, 'f', 1) + " " + QString(units[i]);
+    if (value < base || i == 4) {
+      if (i == 0) {
+        return QString::number(static_cast<long long>(value)) +
+               QStringLiteral(" ") + unitNames[i];
+      }
+      return QString::number(value, 'f', 1) + QStringLiteral(" ") +
+             unitNames[i];
     }
-    value /= 1024.0;
+    value /= base;
   }
   return {};
+}
+
+// Full UI formatting with the user's size settings.
+inline QString qpy_format_size_ui(long long bytes) {
+  const SizeFormatSettings& settings = sizeFormatSettings();
+  return size_format_detail::format(bytes, settings.binary, settings.decimals,
+                                    settings.maxLength, settings.space);
+}
+
+inline QString qpy_format_size_signed_ui(long long bytes) {
+  if (bytes > 0) return QStringLiteral("+") + qpy_format_size_ui(bytes);
+  if (bytes < 0) return QStringLiteral("-") + qpy_format_size_ui(-bytes);
+  return qpy_format_size_ui(0);
+}
+
+// Rich-text variants for QLabel-style widgets: the unit is wrapped in
+// <i> tags when the italic-units setting is on, plain otherwise.
+inline QString qpy_format_size_ui_rich(long long bytes) {
+  const SizeFormatSettings& settings = sizeFormatSettings();
+  const size_format_detail::FormattedSize parts =
+      size_format_detail::formatParts(bytes, settings.binary,
+                                      settings.decimals, settings.maxLength);
+  QString text = parts.number + (settings.space ? QStringLiteral(" ")
+                                                : QString());
+  return settings.italicUnits ? text + QLatin1String("<i>") + parts.unit +
+                                     QLatin1String("</i>")
+                              : text + parts.unit;
+}
+
+inline QString qpy_format_size_signed_ui_rich(long long bytes) {
+  if (bytes > 0) {
+    return QStringLiteral("+") + qpy_format_size_ui_rich(bytes);
+  }
+  if (bytes < 0) {
+    return QStringLiteral("-") + qpy_format_size_ui_rich(-bytes);
+  }
+  return qpy_format_size_ui_rich(0);
 }
 
 struct DataStore {
@@ -1425,13 +1610,13 @@ class TableModel : public QAbstractTableModel {
                            ? store_->dir_size[id]
                            : (id < static_cast<int>(store_->sizes.size())
                                   ? store_->sizes[id] : 0);
-      return qpy_format_size(size);
+      return qpy_format_size_ui(size);
     }
     if (column == 7 || column == 10) {
       long long size = id < static_cast<int>(store_->dest_sizes.size())
                            ? store_->dest_sizes[id] : 0;
       if (size == 0 && !is_dir) return QString();
-      return qpy_format_size(size);
+      return qpy_format_size_ui(size);
     }
     if (column == 3) return QString::fromStdString(time);
     if (column == 8) {
@@ -1663,6 +1848,21 @@ class OverviewModel : public QAbstractItemModel {
 
   [[nodiscard]] int mode() const { return mode_; }
 
+  // Estimated net size change on the destination, shown in the Total
+  // root row's label ("Total - Δ ..."). Set by the pane that counted the
+  // same rows for the stats strip, after every build/recount.
+  void setChangeSize(long long bytes) {
+    change_size_ = bytes;
+    if (total_ == nullptr) return;
+    total_->name = "Total - Δ " +
+                   qpy_format_size_signed_ui(bytes).toStdString();
+    total_->sort_name = QString::fromStdString(total_->name);
+    if (built_) {
+      const QModelIndex totalIndex = index(0, 0);
+      emit dataChanged(totalIndex, totalIndex);
+    }
+  }
+
   // Recounts the folders' direct objects after a decision or filter change
   // without rebuilding the tree, when the same folders and "Files" rows
   // are needed: the nodes, their expansion state and the selection survive;
@@ -1815,7 +2015,7 @@ class OverviewModel : public QAbstractItemModel {
         return QString::number(static_cast<int>(share * 100.0 + 0.5)) + "%";
       }
       case 2: return QVariant(static_cast<qlonglong>(item->total_count));
-      case 3: return qpy_format_size(item->total_size);
+      case 3: return qpy_format_size_ui(item->total_size);
     }
     return {};
   }
@@ -1939,6 +2139,7 @@ class OverviewModel : public QAbstractItemModel {
   std::uint64_t built_generation_ = 0;
   bool built_ = false;
   long long grand_total_ = 1;
+  long long change_size_ = 0;
 };
 
 

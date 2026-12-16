@@ -11,10 +11,11 @@ class QLabel;
 
 namespace qt_rsync::ui {
 
-// One-line statistics strip for the overview: the per-action counts. The
-// item total lives in the overview tree's Total row now. Labels rather than
-// painted text, so long entries cannot be clipped and each action keeps a
-// tooltip.
+// One-line statistics strip for the overview: the per-action counts and
+// sizes. The item total lives in the overview tree's Total row now (with
+// the net size change Δ). Labels rather than painted text, so long entries
+// cannot be clipped. One tooltip for the whole strip explains every
+// category in its display colour.
 class StatsBar : public QWidget {
   Q_OBJECT
  public:

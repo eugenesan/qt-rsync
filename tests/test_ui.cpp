@@ -66,6 +66,7 @@
 #include "ui/RsyncOutputWindow.h"
 #include "ui/SyncDialog.h"
 #include "ui/UseAsLocationDialog.h"
+#include "ui/StatsBar.h"
 #include "core/Parser.h"
 #include "core/ExternalTools.h"
 #include "core/RsyncCapabilities.h"
@@ -294,6 +295,9 @@ class UiTest : public QObject {
   void swapEndpointTexts();
   void overviewFollowsActionFilters();
   void overviewKeepsExpandedFoldersAcrossDecisions();
+  void overviewStatsShowSizesAndChange();
+  void sizeFormatSettingsApply();
+  void toolTipsFollowAppWidthRule();
   void contextMenuOffersExternalTools();
   void foldingRefreshesViewsAndOverview();
   void collapseAllKeepsTheRootAndTopLevelFolders();
@@ -599,7 +603,7 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   qputenv("XDG_STATE_HOME", dir.path().toUtf8());
   ui::SettingsDialog dialog;
   QCOMPARE(dialog.findChildren<QTabWidget*>().size(), 1);
-  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 13);
+  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 15);
   bool journalNoteFound = false;
   for (QLabel* label : dialog.findChildren<QLabel*>()) {
     // The log-file setting is gone; the journal path follows the profile.
@@ -936,7 +940,7 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
   QVERIFY(checked);
   const QString allLabels = labels.join(QLatin1Char('\n'));
   QVERIFY(allLabels.contains("Session journal"));
-  QVERIFY(allLabels.contains("4.0 KiB"));
+  QVERIFY(allLabels.contains("4.10 KB"));
   QFile rawFile(cache + QStringLiteral("/session-rsync.log"));
   QVERIFY(rawFile.open(QIODevice::ReadOnly));
   QCOMPARE(rawFile.size(), 0);
@@ -5297,14 +5301,204 @@ void UiTest::overviewFollowsActionFilters() {
   QTreeView* tree = overview.findChild<QTreeView*>();
   QVERIFY(tree != nullptr);
   QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
-           QStringLiteral("Total"));
+           QStringLiteral("Total - Δ +2 B"));
 
   auto* update = bar.findChild<QCheckBox*>(QStringLiteral("update-checkbox"));
   QVERIFY(update != nullptr);
   QTest::mouseClick(update, Qt::LeftButton);
   QVERIFY(!bar.actionVisible(1));
   QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
-           QStringLiteral("Total"));
+           QStringLiteral("Total - Δ +1 B"));
+}
+
+void UiTest::overviewStatsShowSizesAndChange() {
+  const model::SizeFormatSettings savedFormat = model::sizeFormatSettings();
+  model::sizeFormatSettings() =
+      model::SizeFormatSettings{true, 1, 5, true};
+  const auto restoreFormat = [&savedFormat]() {
+    model::sizeFormatSettings() = savedFormat;
+  };
+  // Create shows the new items' total size, Update the signed net
+  // differential (new - old), Delete the deleted total (as before), and
+  // the Δ label the estimated net target change:
+  //   3072 (new) - 4096 (deleted) + (2000 - 1000) (updates) = -24.
+  ui::ComparisonView view;
+  QVector<core::Change> changes;
+  const auto add = [&changes](const QString& path, core::Action action,
+                              long long size, long long destSize) {
+    core::Change change;
+    change.path = path;
+    change.action = action;
+    change.kind = core::Kind::File;
+    change.size = size;
+    change.destinationSize = destSize;
+    changes.append(change);
+  };
+  add(QStringLiteral("new1.txt"), core::Action::Create, 2048, 0);
+  add(QStringLiteral("new2.txt"), core::Action::Create, 1024, 0);
+  add(QStringLiteral("upd1.txt"), core::Action::UpdateContent, 3000, 1000);
+  add(QStringLiteral("upd2.txt"), core::Action::UpdateContent, 500, 1500);
+  add(QStringLiteral("del1.txt"), core::Action::Delete, 4096, 4096);
+  add(QStringLiteral("meta1.txt"), core::Action::UpdateMetadata, 100, 100);
+  add(QStringLiteral("keep1.txt"), core::Action::DestinationOnly, 0, 700);
+  view.setChanges(changes);
+  // Destination sizes arrive via the async destination listing, as in the
+  // running app.
+  view.applyDestinationMetadata({
+      {QStringLiteral("upd1.txt"), {1000, QString()}},
+      {QStringLiteral("upd2.txt"), {1500, QString()}},
+      {QStringLiteral("del1.txt"), {4096, QString()}},
+      {QStringLiteral("meta1.txt"), {100, QString()}},
+      {QStringLiteral("keep1.txt"), {700, QString()}},
+  });
+
+  ui::OverviewPane overview;
+  overview.rebuild(view.store());
+  auto* stats = overview.findChild<ui::StatsBar*>();
+  QVERIFY(stats != nullptr);
+  QStringList texts;
+  for (QLabel* label : stats->findChildren<QLabel*>()) {
+    if (!label->text().isEmpty()) texts.append(label->text());
+  }
+  QCOMPARE(texts, QStringList({QStringLiteral("2 +3.0 KiB"),
+                               QStringLiteral("⁞"),
+                               QStringLiteral("2 +1000 B"),
+                               QStringLiteral("⁞"),
+                               QStringLiteral("1 100 B"),
+                               QStringLiteral("⁞"),
+                               QStringLiteral("1 -4.0 KiB"),
+                               QStringLiteral("⁞"),
+                               QStringLiteral("1 700 B")}));
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
+           QStringLiteral("Total - Δ -24 B"));
+  restoreFormat();
+}
+
+void UiTest::toolTipsFollowAppWidthRule() {
+  QWidget window;
+  window.resize(1000, 600);
+  window.show();
+  QTest::qWait(10);
+  const QString wrapped = model::wrapTooltipText(
+      QStringLiteral("Off by default: the source is listed only when you "
+                     "ask to show unchanged items. Turn on to list source "
+                     "and destination together after each compare, so "
+                     "showing unchanged needs no extra rsync work at all."));
+  const QStringList lines = wrapped.split(QLatin1Char('\n'));
+  QVERIFY(lines.size() >= 1 && lines.size() <= 2);
+  const QFontMetrics metrics(QApplication::font());
+  for (const QString& line : lines) {
+    QVERIFY(metrics.horizontalAdvance(line) <= model::tooltipWidth());
+  }
+  QVERIFY(wrapped.endsWith(QChar(0x2026)));  // elided, not just cut off
+
+  // The stats strip has the one colored tooltip, without the signed /
+  // parenthetical wording (its Unicode minus rendered as tofu boxes),
+  // and no per-widget tooltips.
+  ui::StatsBar stats;
+  stats.setEntries({
+      {QStringLiteral("2 +3.0 KiB"), QStringLiteral("#208020")},
+      {QStringLiteral("2 +1000 B"), QStringLiteral("#eab308")},
+      {QStringLiteral("1 100 B"), QStringLiteral("#7c3aed")},
+      {QStringLiteral("1 -4.0 KiB"), QStringLiteral("#ef4444")},
+      {QStringLiteral("1 700 B"), QStringLiteral("#a05020")},
+  });
+  const QString tip = stats.toolTip();
+  QVERIFY(tip.contains(QStringLiteral("size differential")));
+  QVERIFY(!tip.contains(QStringLiteral("signed")));
+  QVERIFY(!tip.contains(QChar(0x2212)));
+  for (const char* label : {"Create", "Update", "Metadata only", "Delete",
+                            "Keep in Destination"}) {
+    QVERIFY(tip.contains(QString::fromLatin1(label)));
+  }
+  for (QLabel* label : stats.findChildren<QLabel*>()) {
+    QVERIFY2(label->toolTip().isEmpty(), qPrintable(label->text()));
+  }
+}
+
+void UiTest::sizeFormatSettingsApply() {
+  const model::SizeFormatSettings saved = model::sizeFormatSettings();
+  const auto restore = [&saved]() { model::sizeFormatSettings() = saved; };
+
+  // Defaults: decimal units, two decimals, number length 4 (incl. point).
+  model::sizeFormatSettings() = model::SizeFormatSettings{};
+  QCOMPARE(model::qpy_format_size_ui(240026), QStringLiteral("240 KB"));
+  QCOMPARE(model::qpy_format_size_ui(1536), QStringLiteral("1.54 KB"));
+  QCOMPARE(model::qpy_format_size_ui(999), QStringLiteral("999 B"));
+
+  // Binary units with the previous one-decimal/length-5 presentation.
+  model::sizeFormatSettings().binary = true;
+  model::sizeFormatSettings().decimals = 1;
+  model::sizeFormatSettings().maxLength = 5;
+  QCOMPARE(model::qpy_format_size_ui(240026), QStringLiteral("234.4 KiB"));
+  QCOMPARE(model::qpy_format_size_ui(1536), QStringLiteral("1.5 KiB"));
+
+  // Length limit cuts decimals first instead of promoting the unit:
+  // with length 3, 234.40 KiB loses its decimals and stays in KiB.
+  model::sizeFormatSettings().decimals = 2;
+  model::sizeFormatSettings().maxLength = 3;
+  QCOMPARE(model::qpy_format_size_ui(240026), QStringLiteral("234 KiB"));
+  // Only when the whole part alone is too long does the unit promote:
+  // 1023 KiB does not fit length 3 even without decimals.
+  model::sizeFormatSettings().decimals = 1;
+  QCOMPARE(model::qpy_format_size_ui(1023 * 1024), QStringLiteral("1.0 MiB"));
+
+  // Decimal units, no space, zero decimals.
+  model::sizeFormatSettings() = saved;
+  model::sizeFormatSettings().binary = false;
+  model::sizeFormatSettings().decimals = 0;
+  model::sizeFormatSettings().maxLength = 5;
+  model::sizeFormatSettings().space = false;
+  QCOMPARE(model::qpy_format_size_ui(240026), QStringLiteral("240KB"));
+  QCOMPARE(model::qpy_format_size_ui(1536), QStringLiteral("2KB"));
+
+  // The journal/log formatter follows only the binary/decimal choice:
+  // one decimal and a space regardless of the UI options.
+  QCOMPARE(model::qpy_format_size(240026), QStringLiteral("240.0 KB"));
+  model::sizeFormatSettings().binary = true;
+  QCOMPARE(model::qpy_format_size(240026), QStringLiteral("234.4 KiB"));
+
+  // Signed UI format for differentials and the Δ total.
+  model::sizeFormatSettings() = saved;
+  model::sizeFormatSettings().binary = true;
+  model::sizeFormatSettings().decimals = 1;
+  model::sizeFormatSettings().maxLength = 5;
+  model::sizeFormatSettings().space = true;
+  QCOMPARE(model::qpy_format_size_signed_ui(1000), QStringLiteral("+1000 B"));
+  QCOMPARE(model::qpy_format_size_signed_ui(-24), QStringLiteral("-24 B"));
+  QCOMPARE(model::qpy_format_size_signed_ui(0), QStringLiteral("0 B"));
+
+  // Rich variants wrap the unit in italic markup only when enabled.
+  model::sizeFormatSettings().italicUnits = true;
+  QCOMPARE(model::qpy_format_size_ui_rich(1536),
+           QStringLiteral("1.5 <i>KiB</i>"));
+  QCOMPARE(model::qpy_format_size_signed_ui_rich(-1536),
+           QStringLiteral("-1.5 <i>KiB</i>"));
+  model::sizeFormatSettings().italicUnits = false;
+  QCOMPARE(model::qpy_format_size_ui_rich(1536), QStringLiteral("1.5 KiB"));
+
+  // Painting the size columns with italic units must not crash.
+  model::sizeFormatSettings().italicUnits = true;
+  {
+    ui::ComparisonView view;
+    QVector<core::Change> changes;
+    core::Change change;
+    change.path = QStringLiteral("f.txt");
+    change.action = core::Action::Create;
+    change.kind = core::Kind::File;
+    change.size = 1536;
+    changes.append(change);
+    view.setChanges(changes);
+    view.show();
+    ui::OverviewPane overview;
+    overview.rebuild(view.store());
+    overview.show();
+    QTest::qWait(10);
+  }
+
+  restore();
 }
 
 void UiTest::overviewKeepsExpandedFoldersAcrossDecisions() {
@@ -7292,7 +7486,7 @@ void UiTest::overviewVisualCountsExcludedRows() {
   QVERIFY(tree != nullptr);
   QAbstractItemModel* model = tree->model();
   const QModelIndex total = model->index(0, 0);
-  QCOMPARE(model->data(total).toString(), QStringLiteral("Total"));
+  QCOMPARE(model->data(total).toString(), QStringLiteral("Total - Δ +120 B"));
   QCOMPARE(model->data(total.siblingAtColumn(3)).toString(), QStringLiteral("120 B"));
   QStringList folders;
   for (int r = 0; r < model->rowCount(total); ++r) {

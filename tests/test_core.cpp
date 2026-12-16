@@ -1499,10 +1499,17 @@ void CoreTest::quickPlanSummaryMatchesFullPlan() {
 }
 
 void CoreTest::formatSizeUsesLargeUnits() {
+  const auto saved = qt_rsync::model::sizeFormatSettings();
   QCOMPARE(qt_rsync::model::qpy_format_size(512), QStringLiteral("512 B"));
+  qt_rsync::model::sizeFormatSettings().binary = true;
   QVERIFY(qt_rsync::model::qpy_format_size(1536).contains(QStringLiteral("KiB")));
   QVERIFY(qt_rsync::model::qpy_format_size(2LL * 1024 * 1024).contains(QStringLiteral("MiB")));
   QVERIFY(qt_rsync::model::qpy_format_size(3LL * 1024 * 1024 * 1024).contains(QStringLiteral("GiB")));
+  // The journal/log formatter follows the binary/decimal choice.
+  qt_rsync::model::sizeFormatSettings().binary = false;
+  QVERIFY(qt_rsync::model::qpy_format_size(1536).contains(QStringLiteral("KB")));
+  QVERIFY(!qt_rsync::model::qpy_format_size(1536).contains(QStringLiteral("KiB")));
+  qt_rsync::model::sizeFormatSettings() = saved;
 }
 
 void CoreTest::shortenFilterPrefixes() {

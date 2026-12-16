@@ -205,6 +205,11 @@ void Settings::setValue(const QString& key, const QVariant& value) {
   }
 }
 
+bool Settings::contains(const QString& key) const {
+  if (isConfigKey(key)) return config_.contains(key);
+  return state_.contains(key);
+}
+
 void Settings::remove(const QString& key) {
   if (isConfigKey(key)) {
     config_.remove(key);

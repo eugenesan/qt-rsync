@@ -152,6 +152,7 @@ class MainWindow : public QMainWindow {
   void rememberSearchOrigin();
   void restoreSearchFocus();
   void applyActionColours();
+  void applySizeFormat();
   void updateConflictUi();
   void updateBackupStatus();
   void notifyVerification(SyncDialog::Outcome outcome, const QString& message,

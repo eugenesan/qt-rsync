@@ -118,8 +118,26 @@ void NativeDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option
   if (!nameColumn) {
     painter->save();
     painter->setPen(colour);
-    painter->drawText(opt.rect.adjusted(2, 0, -4, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                      index.data(Qt::DisplayRole).toString());
+    const QString text = index.data(Qt::DisplayRole).toString();
+    QString numberPart;
+    QString unitPart;
+    const bool sizeColumn = col == 2 || col == 7 || col == 10;
+    if (sizeColumn && sizeFormatSettings().italicUnits &&
+        splitSizeUnit(text, &numberPart, &unitPart)) {
+      const QRect area = opt.rect.adjusted(2, 0, -4, 0);
+      painter->setFont(opt.font);
+      painter->drawText(area, Qt::AlignLeft | Qt::AlignVCenter, numberPart);
+      QFont italic = opt.font;
+      italic.setItalic(true);
+      painter->setFont(italic);
+      QRect unitRect = area;
+      unitRect.setLeft(area.left() +
+                       QFontMetrics(opt.font).horizontalAdvance(numberPart));
+      painter->drawText(unitRect, Qt::AlignLeft | Qt::AlignVCenter, unitPart);
+    } else {
+      painter->drawText(opt.rect.adjusted(2, 0, -4, 0),
+                        Qt::AlignLeft | Qt::AlignVCenter, text);
+    }
     painter->restore();
     return;
   }

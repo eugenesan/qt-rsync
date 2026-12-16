@@ -839,7 +839,10 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       if (d_->logPath.isEmpty()) {
         SettingsDialog dialog(this);
         dialog.showSection(QStringLiteral("logging"));
-        if (dialog.exec() == QDialog::Accepted) updateOpenButtonStates();
+        if (dialog.exec() == QDialog::Accepted) {
+          updateOpenButtonStates();
+          applySizeFormat();
+        }
         return;
       }
       QDesktopServices::openUrl(QUrl::fromLocalFile(d_->logPath));
@@ -878,11 +881,11 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     const auto rsyncPath = core::paths::rsyncLogPath(d_->logProfile);
     auto* journalBox = new QCheckBox(
         QStringLiteral("Session journal (%1)")
-            .arg(model::qpy_format_size(QFileInfo(journalPath).size())),
+            .arg(model::qpy_format_size_ui(QFileInfo(journalPath).size())),
         &prompt);
     auto* rsyncBox = new QCheckBox(
         QStringLiteral("Raw rsync log (%1)")
-            .arg(model::qpy_format_size(QFileInfo(rsyncPath).size())),
+            .arg(model::qpy_format_size_ui(QFileInfo(rsyncPath).size())),
         &prompt);
     journalBox->setChecked(!rsyncOnly);
     rsyncBox->setChecked(true);
@@ -918,6 +921,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
         d_->externalTools = loadMenuTools();
         d_->comparison->setExternalTools(d_->externalTools);
         applyActionColours();
+        applySizeFormat();
         updateConflictUi();
       }
       return;
@@ -1099,6 +1103,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       d_->externalTools = loadMenuTools();
       d_->comparison->setExternalTools(d_->externalTools);
       applyActionColours();
+      applySizeFormat();
       updateConflictUi();
     }
   });
@@ -1865,6 +1870,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   d_->externalTools = loadMenuTools();
   d_->comparison->setExternalTools(d_->externalTools);
   applyActionColours();
+  applySizeFormat();
   updateConflictUi();
   updateStateIcons();
   if (!startupOptions.source.isEmpty() || !startupOptions.destination.isEmpty()) {
@@ -4838,6 +4844,33 @@ void MainWindow::applyActionColours() {
   }
   if (d_->logViewerWindow != nullptr) {
     d_->logViewerWindow->setActionColours(colours);
+  }
+}
+
+void MainWindow::applySizeFormat() {
+  core::storage::Settings settings;
+  model::SizeFormatSettings& format = model::sizeFormatSettings();
+  format.binary =
+      settings.value(QStringLiteral("sizes/binary"), false).toBool();
+  format.decimals =
+      qBound(0, settings.value(QStringLiteral("sizes/decimals"), 2).toInt(), 3);
+  const int storedLength =
+      settings.contains(QStringLiteral("sizes/max_length"))
+          ? settings.value(QStringLiteral("sizes/max_length"), 4).toInt()
+          : settings.contains(QStringLiteral("sizes/max_digits"))
+                ? settings.value(QStringLiteral("sizes/max_digits"), 4).toInt() + 1
+                : 4;
+  format.maxLength = qBound(3, storedLength, 8);
+  format.space = settings.value(QStringLiteral("sizes/space"), true).toBool();
+  format.italicUnits =
+      settings.value(QStringLiteral("sizes/italic_units"), false).toBool();
+  // Repaint the comparison sizes under the new format and rebuild the
+  // overview (tree sizes, stats strip and the Total row's Δ label).
+  if (d_->comparison != nullptr) {
+    d_->comparison->setActionColours(d_->actionColours);
+  }
+  if (d_->overview != nullptr && d_->comparison != nullptr) {
+    d_->overview->rebuild(d_->comparison->store());
   }
 }
 
