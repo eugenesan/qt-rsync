@@ -1,6 +1,7 @@
 #include "ui/ComparisonView.h"
 
 #include "core/Filter.h"
+#include "core/Storage.h"
 
 #include <algorithm>
 #include "core/Perf.h"
@@ -1124,11 +1125,25 @@ QStringList ComparisonView::searchMatches(const QString& text) const {
   const bool isGlob = pattern.contains('*') || pattern.contains('?') ||
                       pattern.contains('[');
   const bool byPath = pattern.contains('/');
+  // Optional regex mode (Settings → General): the pattern is a
+  // case-insensitive regular expression instead of a glob, matched
+  // against the name (or the path when it contains a slash), as
+  // directoriesOnly above still applies. An invalid expression simply
+  // matches nothing.
+  const bool regexMode =
+      core::storage::Settings().value(QStringLiteral("search/regex"), false).toBool();
   QRegularExpression expression;
-  if (isGlob) {
-    expression = QRegularExpression(
-        QRegularExpression::wildcardToRegularExpression(pattern),
-        QRegularExpression::CaseInsensitiveOption);
+  if (regexMode) {
+    const QString source =
+        directoriesOnly ? text.trimmed().chopped(1) : text.trimmed();
+    expression = QRegularExpression(source,
+                                    QRegularExpression::CaseInsensitiveOption);
+    if (!expression.isValid()) return {};
+  } else if (isGlob) {
+    // Substring glob (like plain search): '*' also matches spaces and
+    // slashes anywhere in the candidate, not only whole-name matches.
+    expression = QRegularExpression(model::globPatternToRegexBody(pattern),
+                                    QRegularExpression::CaseInsensitiveOption);
   }
   QStringList matches;
   for (int row = 0; row < static_cast<int>(store_.visible.size()); ++row) {
@@ -1140,7 +1155,7 @@ QStringList ComparisonView::searchMatches(const QString& text) const {
     const QString candidate = QString::fromStdString(
         byPath ? store_.paths[id] : store_.names[id]).toLower();
     bool hit = false;
-    if (isGlob) {
+    if (regexMode || isGlob) {
       hit = expression.match(candidate).hasMatch();
     } else if (directoriesOnly) {
       hit = candidate == pattern;

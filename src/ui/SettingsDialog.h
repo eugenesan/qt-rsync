@@ -27,6 +27,7 @@ class SettingsDialog : public QDialog {
  private:
   QTabWidget* tabs_ = nullptr;
   QCheckBox* sound_ = nullptr;
+  QCheckBox* searchRegex_ = nullptr;
   QComboBox* sizeBase_ = nullptr;
   QSpinBox* sizeDecimals_ = nullptr;
   QSpinBox* sizeMaxLength_ = nullptr;

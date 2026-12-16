@@ -7,6 +7,7 @@
 
 class QCheckBox;
 class QLabel;
+class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
 class QTextCharFormat;
@@ -51,11 +52,29 @@ class RsyncOutputWindow : public QDialog {
   void jumpEntry(int direction);
   void rebuildEntryBlocks();
   void rebuildEntryBlocksFrom(int firstBlock);
+  void refreshSearchMatches();
+  void stepSearch(int direction, bool focusResult);
+  void findNext();
+  void findPrevious();
+  void updateSearchHighlights();
+  bool eventFilter(QObject* watched, QEvent* event) override;
   void loadLogFile();
   void reloadLogFile();
   void appendNewLogData();
 
   QPlainTextEdit* view_ = nullptr;
+  QLineEdit* searchEdit_ = nullptr;
+  QLabel* searchStatus_ = nullptr;
+  QToolButton* searchPrev_ = nullptr;
+  QToolButton* searchNext_ = nullptr;
+  QTimer* searchTimer_ = nullptr;
+  struct SearchMatch {
+    int position = 0;
+    int length = 0;
+  };
+  QVector<SearchMatch> searchMatches_;
+  int searchPosition_ = -1;
+  QString searchText_;
   QTimer* scrollTimer_ = nullptr;
   QCheckBox* follow_ = nullptr;
   QLabel* status_ = nullptr;

@@ -1059,7 +1059,9 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
           "the path, a trailing slash to match a directory name exactly, and "
           "* ? [ ] as globs. So 'dir/' finds only the folder named dir, "
           "while 'dir/a' finds paths ending in dir/a and '*dir/*.txt' finds "
-          "matching files. Enter jumps to the next match, Shift+Enter to the "
+          "matching files. With “Use regular expressions in search” on "
+          "(Settings → General) the text is a case-insensitive regular "
+          "expression instead. Enter jumps to the next match, Shift+Enter to the "
           "previous one, Ctrl+G repeats it from anywhere. Searching does not "
           "change the list.\n\n"
           "Shortcut: Ctrl+F"));

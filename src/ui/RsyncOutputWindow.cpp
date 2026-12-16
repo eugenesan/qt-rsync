@@ -6,8 +6,11 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QShortcut>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QStyle>
@@ -20,6 +23,9 @@
 #include <QWidget>
 
 #include "core/Parser.h"
+#include "core/Storage.h"
+#include "model/DataStore.h"
+#include "ui/Icons.h"
 #include "ui/WindowHints.h"
 
 namespace qt_rsync::ui {
@@ -94,6 +100,74 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
   }
 
   auto* layout = new QVBoxLayout(this);
+
+  // Search field, mirroring the main window's: prev/next buttons and a
+  // match-count status appear while searching, typing is debounced, and
+  // Enter jumps to the next match (Shift+Enter to the previous one).
+  auto* searchRow = new QHBoxLayout();
+  searchPrev_ = new QToolButton(this);
+  searchPrev_->setIcon(icons::toolbarIcon(QStringLiteral("search-previous")));
+  searchPrev_->setAccessibleName(QStringLiteral("Previous log search match"));
+  searchPrev_->setToolTip(QStringLiteral("Previous match (Ctrl+Shift+G)"));
+  searchPrev_->hide();
+  connect(searchPrev_, &QToolButton::clicked, this,
+          &RsyncOutputWindow::findPrevious);
+  searchRow->addWidget(searchPrev_);
+  searchNext_ = new QToolButton(this);
+  searchNext_->setIcon(icons::toolbarIcon(QStringLiteral("search-next")));
+  searchNext_->setAccessibleName(QStringLiteral("Next log search match"));
+  searchNext_->setToolTip(QStringLiteral("Next match (Ctrl+G)"));
+  searchNext_->hide();
+  connect(searchNext_, &QToolButton::clicked, this,
+          &RsyncOutputWindow::findNext);
+  searchRow->addWidget(searchNext_);
+  searchEdit_ = new QLineEdit(this);
+  searchEdit_->setObjectName(QStringLiteral("log-search-edit"));
+  searchEdit_->installEventFilter(this);
+  searchEdit_->setPlaceholderText(QStringLiteral("Search the log..."));
+  searchEdit_->setClearButtonEnabled(true);
+  searchEdit_->setMinimumWidth(120);
+  searchEdit_->setToolTip(
+      QStringLiteral(
+          "Find text in the log, as plain text or a shell pattern "
+          "(* ? [ ]); with “Use regular expressions in search” on "
+          "(Settings → General) it is a case-insensitive regular "
+          "expression. Enter jumps to the next match, Shift+Enter to "
+          "the previous one, Ctrl+G repeats it from anywhere.\n\n"
+          "Shortcut: Ctrl+F"));
+  searchRow->addWidget(searchEdit_, 1);
+  searchStatus_ = new QLabel(this);
+  searchStatus_->setObjectName(QStringLiteral("log-search-status"));
+  searchStatus_->setToolTip(QStringLiteral("Search matches in the log"));
+  searchStatus_->setMinimumWidth(52);
+  searchStatus_->hide();
+  searchRow->addWidget(searchStatus_);
+  layout->addLayout(searchRow);
+
+  searchTimer_ = new QTimer(this);
+  searchTimer_->setSingleShot(true);
+  searchTimer_->setInterval(250);
+  connect(searchTimer_, &QTimer::timeout, this, [this]() {
+    refreshSearchMatches();
+    if (!searchMatches_.isEmpty()) stepSearch(1, false);
+  });
+  connect(searchEdit_, &QLineEdit::textChanged, this,
+          [this](const QString&) { searchTimer_->start(); });
+  connect(searchEdit_, &QLineEdit::returnPressed, this,
+          &RsyncOutputWindow::findNext);
+  auto* focusSearch = new QShortcut(QKeySequence(QStringLiteral("Ctrl+F")), this);
+  connect(focusSearch, &QShortcut::activated, this, [this]() {
+    searchEdit_->setFocus(Qt::ShortcutFocusReason);
+    searchEdit_->selectAll();
+  });
+  auto* nextSearch = new QShortcut(QKeySequence(QStringLiteral("Ctrl+G")), this);
+  connect(nextSearch, &QShortcut::activated, this,
+          &RsyncOutputWindow::findNext);
+  auto* prevSearch =
+      new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+G")), this);
+  connect(prevSearch, &QShortcut::activated, this,
+          &RsyncOutputWindow::findPrevious);
+
   view_ = new QPlainTextEdit(this);
   view_->setObjectName(QStringLiteral("rsync-output-view"));
   view_->setReadOnly(true);
@@ -168,7 +242,10 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
   bottom->addWidget(follow_);
   auto* clear = new QPushButton(QStringLiteral("Clear"), this);
   clear->setObjectName(QStringLiteral("rsync-output-clear"));
-  connect(clear, &QPushButton::clicked, this, [this]() { view_->clear(); });
+  connect(clear, &QPushButton::clicked, this, [this]() {
+    view_->clear();
+    if (!searchText_.isEmpty()) searchTimer_->start();
+  });
   bottom->addWidget(clear);
   auto* copy = new QPushButton(QStringLiteral("Copy all"), this);
   copy->setObjectName(QStringLiteral("rsync-output-copy"));
@@ -414,6 +491,11 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
     lastWasProgress = progress;
   }
   view_->setUpdatesEnabled(true);
+  // Growing text can change the match set; the debounced refresh keeps up
+  // without rescanning the document on every spool tick.
+  if (searchTimer_ != nullptr && !searchText_.isEmpty()) {
+    searchTimer_->start();
+  }
   scrollToBottomIfFollowing(wasAtBottom);
 }
 
@@ -600,6 +682,163 @@ void RsyncOutputWindow::jumpEntry(int direction) {
 void RsyncOutputWindow::scrollToBottomIfFollowing(bool wasAtBottom) {
   if (!followTail() || !wasAtBottom) return;
   scrollTimer_->start();  // restart coalesces bursts into one scroll
+}
+
+bool RsyncOutputWindow::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == searchEdit_ && event->type() == QEvent::KeyPress) {
+    auto* key = static_cast<QKeyEvent*>(event);
+    if (key->key() == Qt::Key_Escape) {
+      searchTimer_->stop();
+      searchEdit_->clear();
+      searchMatches_.clear();
+      searchPosition_ = -1;
+      refreshSearchMatches();
+      view_->setFocus();
+      return true;
+    }
+    if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+      if (key->modifiers() & Qt::ShiftModifier) {
+        findPrevious();
+      } else {
+        findNext();
+      }
+      return true;
+    }
+  }
+  return QDialog::eventFilter(watched, event);
+}
+
+void RsyncOutputWindow::refreshSearchMatches() {
+  const QString text = searchEdit_->text();
+  searchText_ = text.trimmed().toLower();
+  searchMatches_.clear();
+  searchPosition_ = -1;
+  const bool hasText = !searchText_.isEmpty();
+  searchStatus_->setVisible(hasText);
+  if (!hasText) {
+    searchStatus_->clear();
+    searchPrev_->hide();
+    searchNext_->hide();
+    updateSearchHighlights();
+    return;
+  }
+  QTextDocument* document = view_->document();
+  const QString pattern = text.trimmed();
+  const bool regexMode =
+      core::storage::Settings().value(QStringLiteral("search/regex"), false).toBool();
+  const bool glob = pattern.contains(QLatin1Char('*')) ||
+                    pattern.contains(QLatin1Char('?')) ||
+                    pattern.contains(QLatin1Char('['));
+  if (!regexMode && !glob) {
+    int position = 0;
+    while (position < document->characterCount()) {
+      const QTextCursor found = document->find(searchText_, position);
+      if (found.isNull()) break;
+      searchMatches_.append(
+          {found.selectionStart(), found.selectionEnd() - found.selectionStart()});
+      const int next = found.selectionEnd();
+      if (next <= position) break;
+      position = next;
+    }
+  } else {
+    // Patterns match within a line, like the log lines themselves.
+    const QRegularExpression regex(
+        regexMode ? pattern : model::globPatternToRegexBody(pattern),
+        QRegularExpression::CaseInsensitiveOption);
+    if (regex.isValid()) {
+      for (QTextBlock block = document->begin(); block.isValid();
+           block = block.next()) {
+        auto it = regex.globalMatch(block.text());
+        while (it.hasNext()) {
+          const auto match = it.next();
+          if (match.capturedLength() <= 0) continue;
+          searchMatches_.append(
+              {static_cast<int>(block.position() + match.capturedStart()),
+               static_cast<int>(match.capturedLength())});
+        }
+      }
+    }
+  }
+  searchPrev_->setVisible(!searchMatches_.isEmpty());
+  searchNext_->setVisible(!searchMatches_.isEmpty());
+  searchStatus_->setText(
+      searchMatches_.isEmpty()
+          ? QStringLiteral("no match")
+          : QStringLiteral("0/%1").arg(searchMatches_.size()));
+  updateSearchHighlights();
+}
+
+void RsyncOutputWindow::stepSearch(int direction, bool focusResult) {
+  if (searchMatches_.isEmpty()) {
+    refreshSearchMatches();
+    if (searchMatches_.isEmpty()) return;
+  }
+  const int count = searchMatches_.size();
+  searchPosition_ = (searchPosition_ + direction + count) % count;
+  const SearchMatch match = searchMatches_.at(searchPosition_);
+  QTextCursor cursor(view_->document());
+  // Anchor at the end, caret at the start: the match stays selected, but
+  // scrolling centers on where the match begins, not its end.
+  cursor.setPosition(match.position + match.length);
+  cursor.setPosition(match.position, QTextCursor::KeepAnchor);
+  view_->setTextCursor(cursor);
+  view_->ensureCursorVisible();
+  updateSearchHighlights();
+  if (focusResult) view_->setFocus();
+  searchStatus_->setText(
+      QStringLiteral("%1/%2").arg(searchPosition_ + 1).arg(count));
+}
+
+void RsyncOutputWindow::findNext() {
+  if (searchEdit_->text().trimmed().isEmpty()) {
+    searchEdit_->setFocus(Qt::ShortcutFocusReason);
+    searchEdit_->selectAll();
+    return;
+  }
+  searchTimer_->stop();
+  if (searchEdit_->text().trimmed().toLower() != searchText_ ||
+      searchMatches_.isEmpty()) {
+    refreshSearchMatches();
+  }
+  stepSearch(1, true);
+}
+
+void RsyncOutputWindow::findPrevious() {
+  if (searchEdit_->text().trimmed().isEmpty()) {
+    searchEdit_->setFocus(Qt::ShortcutFocusReason);
+    searchEdit_->selectAll();
+    return;
+  }
+  searchTimer_->stop();
+  if (searchEdit_->text().trimmed().toLower() != searchText_ ||
+      searchMatches_.isEmpty()) {
+    refreshSearchMatches();
+  }
+  stepSearch(-1, true);
+}
+
+void RsyncOutputWindow::updateSearchHighlights() {
+  QList<QTextEdit::ExtraSelection> selections;
+  if (!searchText_.isEmpty()) {
+    QTextCharFormat format;
+    format.setBackground(QColor(255, 213, 79, 140));
+    format.setForeground(QColor(0x1a1a1a));
+    for (int i = 0; i < searchMatches_.size(); ++i) {
+      const SearchMatch match = searchMatches_.at(i);
+      QTextCursor cursor(view_->document());
+      cursor.setPosition(match.position);
+      cursor.setPosition(match.position + match.length,
+                         QTextCursor::KeepAnchor);
+      QTextEdit::ExtraSelection selection;
+      selection.cursor = cursor;
+      selection.format = format;
+      if (i == searchPosition_) {
+        selection.format.setBackground(QColor(255, 138, 101, 210));
+      }
+      selections.append(selection);
+    }
+  }
+  view_->setExtraSelections(selections);
 }
 
 }  // namespace qt_rsync::ui

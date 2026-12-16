@@ -27,6 +27,18 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
   Items/Size widths survive.
 - The log viewer opens as wide as the main window.
+- Glob search matches are now shortest-match (`*` is non-greedy, so
+  `basis:*conf` ends at the first "conf") and jumping to a match puts
+  the caret at its start instead of its end.
+- Search patterns: the log viewer search now understands shell globs
+  (`* ? [ ]`, e.g. `basis:*.iso`) like the main window's (e.g.
+  `image*shiba*.zip`), and Settings → General gained an opt-in
+  “Use regular expressions in search” for both searches (off by default;
+  invalid expressions match nothing).
+- The log viewer/live-output window gained a search field mirroring the
+  main window's: debounced matching with match highlighting, prev/next
+  buttons and a `k/N` status, Enter/Shift+Enter and Ctrl+F/G/Shift+G,
+  matching appended log lines as they arrive.
 - Settings → General gained an “Italic units” size-format option:
   displayed size units are drawn italic in the comparison panes, the
   overview tree (including the Total Δ) and the stats strip.
@@ -86,7 +98,7 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   output. Very large logs show the last 16 MB. The viewer polls the file
   for new lines, offers a Follow-tail toggle and a Reload button, and
   reloads itself when the log is cleared or truncated.
-- Test counts: 80 core and 168 UI cases (248).
+- Test counts: 80 core and 171 UI cases (251).
 
 ## 0.4.2 — 2026-12-06
 

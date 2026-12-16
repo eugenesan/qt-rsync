@@ -288,6 +288,46 @@ inline QString qpy_format_size_ui_rich(long long bytes) {
                               : text + parts.unit;
 }
 
+// Shell-pattern to regex body (unanchored: patterns match anywhere in
+// the candidate, and '*' also crosses spaces and slashes). '*' is
+// non-greedy, so a match ends at the first completion (searching for
+// "basis:*conf" highlights up to the first "conf", not the last one on
+// the line). An unclosed '[' is a literal. Dot does not match newlines,
+// so log-line patterns stay within their line.
+inline QString globPatternToRegexBody(const QString& pattern) {
+  QString body;
+  for (int i = 0; i < pattern.size(); ++i) {
+    const QChar c = pattern.at(i);
+    if (c == QLatin1Char('*')) {
+      body += QStringLiteral(".*?");
+    } else if (c == QLatin1Char('?')) {
+      body += QLatin1Char('.');
+    } else if (c == QLatin1Char('[')) {
+      int j = i + 1;
+      if (j < pattern.size() &&
+          (pattern.at(j) == QLatin1Char('!') ||
+           pattern.at(j) == QLatin1Char('^'))) {
+        ++j;
+      }
+      if (j < pattern.size() && pattern.at(j) == QLatin1Char(']')) ++j;
+      while (j < pattern.size() && pattern.at(j) != QLatin1Char(']')) ++j;
+      if (j >= pattern.size()) {
+        body += QStringLiteral("\\[");
+      } else {
+        QString charClass = pattern.mid(i + 1, j - i - 1);
+        if (charClass.startsWith(QLatin1Char('!'))) {
+          charClass = QLatin1Char('^') + charClass.mid(1);
+        }
+        body += QLatin1Char('[') + charClass + QLatin1Char(']');
+        i = j;
+      }
+    } else {
+      body += QRegularExpression::escape(QString(c));
+    }
+  }
+  return body;
+}
+
 inline QString qpy_format_size_signed_ui_rich(long long bytes) {
   if (bytes > 0) {
     return QStringLiteral("+") + qpy_format_size_ui_rich(bytes);

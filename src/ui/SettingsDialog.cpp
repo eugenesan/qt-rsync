@@ -206,6 +206,17 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
           "Uses the desktop sound when one is installed and the terminal bell "
           "otherwise."));
   generalLayout->addWidget(sound_);
+  searchRegex_ = new QCheckBox(
+      QStringLiteral("Use regular expressions in search"), general);
+  searchRegex_->setChecked(
+      settings.value(QStringLiteral("search/regex"), false).toBool());
+  searchRegex_->setToolTip(QStringLiteral(
+      "When on, the main-window and log-viewer searches interpret the "
+      "text as a case-insensitive regular expression. When off (the "
+      "default), they match plain text with * ? [ ] as shell-pattern "
+      "globs. Regular expressions can be slow on very large trees and "
+      "logs."));
+  generalLayout->addWidget(searchRegex_);
   auto* generalHint = new QLabel(
       QStringLiteral(
           "Logging and backup configuration live in their own tabs. The "
@@ -711,6 +722,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   layout->addLayout(buttonRow);
   const auto resetGeneral = [this, defaultColours]() {
     sound_->setChecked(false);
+    searchRegex_->setChecked(false);
     sizeBase_->setCurrentIndex(1);
     sizeDecimals_->setValue(2);
     sizeMaxLength_->setValue(4);
@@ -768,6 +780,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
 void SettingsDialog::save() {
   core::storage::Settings settings;
   settings.setValue(QStringLiteral("sound/enabled"), sound_->isChecked());
+  settings.setValue(QStringLiteral("search/regex"), searchRegex_->isChecked());
   settings.setValue(QStringLiteral("sizes/binary"),
                     sizeBase_->currentIndex() == 0);
   settings.setValue(QStringLiteral("sizes/decimals"), sizeDecimals_->value());

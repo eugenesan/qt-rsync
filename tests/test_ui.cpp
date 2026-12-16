@@ -298,6 +298,9 @@ class UiTest : public QObject {
   void overviewStatsShowSizesAndChange();
   void sizeFormatSettingsApply();
   void toolTipsFollowAppWidthRule();
+  void logViewerSearchFindsMatches();
+  void searchPatternsAndRegex();
+  void logViewerGlobMatchIsShortest();
   void contextMenuOffersExternalTools();
   void foldingRefreshesViewsAndOverview();
   void collapseAllKeepsTheRootAndTopLevelFolders();
@@ -603,7 +606,7 @@ void UiTest::settingsDialogPersistsDiagnostics() {
   qputenv("XDG_STATE_HOME", dir.path().toUtf8());
   ui::SettingsDialog dialog;
   QCOMPARE(dialog.findChildren<QTabWidget*>().size(), 1);
-  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 15);
+  QCOMPARE(dialog.findChildren<QCheckBox*>().size(), 16);
   bool journalNoteFound = false;
   for (QLabel* label : dialog.findChildren<QLabel*>()) {
     // The log-file setting is gone; the journal path follows the profile.
@@ -5499,6 +5502,157 @@ void UiTest::sizeFormatSettingsApply() {
   }
 
   restore();
+}
+
+void UiTest::logViewerSearchFindsMatches() {
+  // The viewer search mirrors the main window's: debounced jump to the
+  // first match with a "k/N" status, next/previous stepping, "no match",
+  // and new matches picked up as the log grows.
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString path = dir.path() + QStringLiteral("/search.log");
+  {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("alpha marker one\nbeta line\nalpha marker two\n"
+               "gamma\nalpha marker three\n");
+  }
+  ui::RsyncOutputWindow viewer;
+  viewer.showLogFile(QStringLiteral("rsync log"), path);
+  auto* edit = viewer.findChild<QLineEdit*>(QStringLiteral("log-search-edit"));
+  auto* status =
+      viewer.findChild<QLabel*>(QStringLiteral("log-search-status"));
+  auto* view = viewer.findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(edit != nullptr && status != nullptr && view != nullptr);
+  QVERIFY(status->isHidden());
+
+  edit->setText(QStringLiteral("alpha"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text() == QStringLiteral("1/3"), 4000);
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("marker one")));
+
+  QToolButton* next = nullptr;
+  for (QToolButton* button : viewer.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Next log search match")) {
+      next = button;
+    }
+  }
+  QVERIFY(next != nullptr && next->isVisible());
+  next->click();
+  QCOMPARE(status->text(), QStringLiteral("2/3"));
+  QVERIFY(view->textCursor().block().text().contains(
+      QStringLiteral("marker two")));
+
+  edit->setText(QStringLiteral("zzz-none"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text() == QStringLiteral("no match"),
+                           4000);
+  QVERIFY(next->isHidden());
+
+  edit->clear();
+  QTRY_VERIFY_WITH_TIMEOUT(status->isHidden(), 4000);
+
+  // Appended lines (the poller) join the match set.
+  edit->setText(QStringLiteral("alpha"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().endsWith(QStringLiteral("/3")),
+                           4000);
+  {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::Append | QIODevice::Text));
+    file.write("alpha marker four\n");
+  }
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().endsWith(QStringLiteral("/4")),
+                           6000);
+}
+
+void UiTest::searchPatternsAndRegex() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  const auto setRegex = [](bool on) {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("search/regex"), on);
+    settings.sync();
+  };
+
+  // Main window matcher: shell globs always; regex only when enabled.
+  ui::ComparisonView view;
+  view.setChanges(fileChanges({QStringLiteral("a/image-shiba-2024.zip"),
+                               QStringLiteral("a/image-shiba-small.zip"),
+                               QStringLiteral("a/image-other.zip"),
+                               QStringLiteral("b/photo.jpg"),
+                               QStringLiteral("a/basis: .config")}));
+  QCOMPARE(view.searchMatches(QStringLiteral("image*shiba*.zip")).size(), 2);
+  // Globs match substrings (like plain search), and '*' matches spaces.
+  QCOMPARE(view.searchMatches(QStringLiteral("shiba*")).size(), 2);
+  QCOMPARE(view.searchMatches(QStringLiteral("basis:*")).size(), 1);
+  setRegex(true);
+  QCOMPARE(view.searchMatches(QStringLiteral("image.*shiba.*\\.zip")).size(), 2);
+  QCOMPARE(view.searchMatches(QStringLiteral("shiba-[0-9]{4}")).size(), 1);
+  QVERIFY(view.searchMatches(QStringLiteral("(unclosed")).isEmpty());
+  setRegex(false);
+  QCOMPARE(view.searchMatches(QStringLiteral("image*shiba*.zip")).size(), 2);
+
+  // Log viewer: glob matches within a line; regex when enabled.
+  const QString path = dir.path() + QStringLiteral("/patterns.log");
+  {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("found tree basis: /mnt/iso/debian.iso\n"
+               "unrelated line\n"
+               "verified tree basis: /mnt/iso/ubuntu.iso\n");
+  }
+  ui::RsyncOutputWindow viewer;
+  viewer.showLogFile(QStringLiteral("rsync log"), path);
+  auto* edit = viewer.findChild<QLineEdit*>(QStringLiteral("log-search-edit"));
+  auto* status =
+      viewer.findChild<QLabel*>(QStringLiteral("log-search-status"));
+  QVERIFY(edit != nullptr && status != nullptr);
+
+  edit->setText(QStringLiteral("basis:*.iso"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text() == QStringLiteral("1/2"), 4000);
+
+  // A glob '*' also matches the space after the colon.
+  edit->setText(QStringLiteral("basis:*debian*"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text() == QStringLiteral("1/1"), 4000);
+
+  setRegex(true);
+  edit->setText(QStringLiteral("basis:.*\\.iso"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text() == QStringLiteral("1/2"), 4000);
+  edit->setText(QStringLiteral("(unclosed"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text() == QStringLiteral("no match"),
+                           4000);
+  setRegex(false);
+}
+
+void UiTest::logViewerGlobMatchIsShortest() {
+  // Glob '*' is non-greedy: "basis:*conf" ends at the first "conf" on
+  // the line, and the caret sits at the match start (the selection
+  // still covers the whole match).
+  QTemporaryDir dir;
+  const QString path = dir.path() + QStringLiteral("/basis.log");
+  {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("found tree basis: /x/.config/y/.config (link)\nother\n");
+  }
+  ui::RsyncOutputWindow viewer;
+  viewer.showLogFile(QStringLiteral("rsync log"), path);
+  auto* edit = viewer.findChild<QLineEdit*>(QStringLiteral("log-search-edit"));
+  auto* status =
+      viewer.findChild<QLabel*>(QStringLiteral("log-search-status"));
+  auto* view = viewer.findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(edit != nullptr && status != nullptr && view != nullptr);
+  edit->setText(QStringLiteral("basis:*conf"));
+  QTRY_VERIFY_WITH_TIMEOUT(status->text() == QStringLiteral("1/1"), 4000);
+  QCOMPARE(view->textCursor().selectedText(),
+           QStringLiteral("basis: /x/.conf"));
+  QCOMPARE(view->textCursor().position(), view->textCursor().selectionStart());
 }
 
 void UiTest::overviewKeepsExpandedFoldersAcrossDecisions() {
