@@ -1,3 +1,50 @@
+qt-rsync (0.4.3-0) resolute; urgency=medium
+
+  * 0.4.3: live output, log viewer and overview/search polish release.
+  * New modeless live rsync output window (also for dry runs) with
+    readable, operation-colored lines and collapsed progress; sync asks
+    rsync for --info=backup1 when backups are enabled. The Log menu's
+    log viewer gained polling, Follow tail, Reload, entry navigation and
+    a main-window-style search field; both windows are freeze-proof on
+    very large logs (batched, capped at 8,000 lines) and are dependent
+    close-only dialogs that can no longer be maximized over the app.
+  * Search understands shell globs in both the main window and the log
+    viewer (shortest glob matches); an opt-in regular-expression mode
+    lives in Settings → General.
+  * Overview stats now show sizes for every action (Create/Update
+    differential/Delete/Metadata/Keep) and the estimated net destination
+    size change (Δ) in the Total row; size formatting is configurable
+    (decimal/binary units, decimal places, number length, space and
+    italic units — journal/log text keeps its historical format except
+    for the unit base). All tooltips follow the 40%-width wrap rule.
+  * Decisions header is a centered "🠲" arrow marker (bold orange when
+    decisions differ from the default, state in its tooltip); undo,
+    redo and resets keep the selection on the affected item, the
+    Decisions pane takes pointer focus again, and Ctrl+9 inverts only
+    the directories filter toggle.
+  * Window, splitter, column and dialog sizes persist across runs
+    (with the 480px overview cap and wide-layout clobbering fixed, and
+    name columns clamped so no permanent horizontal scrollbar remains);
+    Settings → General gained a reset for all saved sizes.
+  * Overview gained a signed Delta column with lazy per-directory sorting,
+    column visibility/fitting and a full folder context menu; the journal
+    shares the log viewer's line colouring.
+  * The log viewer docks in the comparison area by default, shares the
+    main-window search, has a compact top toolbar with log path and
+    disabled-log indicator, and Close/Esc restore the comparison; live
+    output defaults on and has the same header navigation controls.
+    Follow-scrolling keeps the newest line above the horizontal scrollbar.
+  * Shortcuts remapped (F2 Filters, F3 Profiles, F6 Layouts, F7 Logs)
+    with single-key Profiles/Logs/Layouts menu accelerators.
+  * --fuzzy-tree is checked in compare and sync for remote source or
+    destination, with coloured journal results and one-retry fallback.
+  * Journal pages ignore rsync backup notices and omit per-file tree-basis
+    sample lines; opening a log viewer is blocked while docked live output is
+    active, with explanatory tooltips on the disabled menu actions.
+  * 80 core and 191 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Wed, 16 Dec 2026 00:13:04 -0700
+
 qt-rsync (0.4.2-0) resolute; urgency=medium
 
   * 0.4.2: directory tooltip metadata fix.

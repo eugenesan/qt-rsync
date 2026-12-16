@@ -16,11 +16,14 @@ and /tmp cleanup.
 - Single source of truth: one C++ core decision store / comparison dataset;
   the Qt item models only project it. No Python runtime, no QML, no `.ui`
   files, no second internal state, no Python↔C++ bridge.
-- Version: `0.4.2`, released `2026-12-06` (`CMakeLists.txt`,
-  `debian/changelog`, `CHANGELOG.md`). That maintenance release fixes
-  directory tooltips in the Decisions pane so metadata-only folder changes
-  show status, changed metadata and source/destination times like files.
-  qpy-rsync `0.4.1` is the behavioural oracle.
+- Version: `0.4.3`, released `2026-12-16` (`CMakeLists.txt`,
+  `debian/changelog`, `CHANGELOG.md`; git tag pending). That release adds
+  the live-output window and log-viewer search, docked log viewing and
+  shared journal colouring, overview size/delta statistics with lazy
+  sorting and configurable size formatting, shortcut remapping with keyed
+  menus, remote fuzzy-tree checks/fallback, dependent close-only dialogs
+  with persisted sizes, and assorted focus/selection fixes. qpy-rsync
+  `0.4.1` is the behavioural oracle.
 - **Never push** unless the user explicitly approves — keep all work local.
 - **Do not repack `.deb` files on every iteration** — package rebuilds only at
   release milestones, when the user asks.
@@ -32,7 +35,8 @@ and /tmp cleanup.
 - **Pre-1.x releases are unstable: no settings/profile migration or legacy
   compatibility is provided. Legacy keys/formats are ignored; do not add shims
   for them.**
-- State at hand-off: `master` is the `0.4.2` release; nothing has been pushed.
+- State at hand-off: `master` is the `0.4.3` release (tag pending);
+  nothing has been pushed.
   Exact revisions, branch names and ahead/behind counts are a snapshot
   in the appendix; re-check them with `git` before relying on them. Debian
   packages are built only at release milestones and appear in
@@ -483,7 +487,7 @@ Snapshot only; re-check with `git status -sb`, `git log --oneline -5` and
 qt-rsync:
   path:      /home/user/Develop/src/qt-rsync
   branch:    master
-  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.2)
+  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.3 pending)
   describe:  (snapshot; re-check with git describe --tags --always)
   upstream:  origin/master [ahead, nothing pushed]
   branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig
