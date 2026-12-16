@@ -137,6 +137,25 @@ class EnvGuard {
   QByteArray old_;
 };
 
+// The three comparison panes in source/decisions/destination order.
+// The panes live in a QSplitter, whose child order findChildren does
+// not preserve, so identify them by their traits instead: decisions
+// is fixed-width; source shows column 0; destination shows column 5.
+QVector<QTableView*> comparisonPanes(const QWidget& root) {
+  QVector<QTableView*> panes(3, nullptr);
+  for (QTableView* table : root.findChildren<QTableView*>()) {
+    if (table->minimumWidth() == table->maximumWidth() &&
+        table->maximumWidth() > 0) {
+      panes[1] = table;
+    } else if (!table->isColumnHidden(0)) {
+      panes[0] = table;
+    } else if (!table->isColumnHidden(5)) {
+      panes[2] = table;
+    }
+  }
+  return panes;
+}
+
 QAbstractButton* buttonWithText(QWidget& window, const QString& text) {
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == text) return button;
@@ -297,6 +316,7 @@ class UiTest : public QObject {
   void overviewFollowsActionFilters();
   void overviewKeepsExpandedFoldersAcrossDecisions();
   void overviewStatsShowSizesAndChange();
+  void statsBarMatchesOverviewHeaderHeight();
   void sizeFormatSettingsApply();
   void toolTipsFollowAppWidthRule();
   void logViewerSearchFindsMatches();
@@ -317,6 +337,7 @@ class UiTest : public QObject {
   void overviewWidthSurvivesWideLayoutRestart();
   void columnWidthsPersistAcrossRuns();
   void destinationColumnsRefitOnShrink();
+  void comparisonPanesHaveSpacing();
   void dialogSizesPersistAndReset();
   void undoRestoresSelectionAndFocus();
   void decisionsPaneFocusesWithPointer();
@@ -442,7 +463,7 @@ void UiTest::compareRendersFakeRsyncOutput() {
   QVERIFY(status->text().contains(QStringLiteral("3 changed item(s)")));
   QVERIFY(edits.at(0)->text().endsWith('/'));
   QVERIFY(edits.at(1)->text().endsWith('/'));
-  const auto tables = window.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(window);
   QCOMPARE(tables.size(), 3);
   QVERIFY(tables.at(0)->model()->rowCount() >= 3);
   auto* progress = window.findChild<QProgressBar*>();
@@ -519,7 +540,7 @@ void UiTest::spaceExcludesEverySelectedItem() {
 
   auto* comparison = window.findChild<ui::ComparisonView*>();
   QVERIFY(comparison != nullptr);
-  const auto tables = window.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(window);
   auto* decisionTable = tables.at(1);
   auto* selection = decisionTable->selectionModel();
   const auto flags = QItemSelectionModel::SelectionFlag::Select |
@@ -579,7 +600,7 @@ void UiTest::spaceOnSelectionIsOneDecisionStep() {
   second.path = QStringLiteral("d/b.txt");
   changes << folder << first << second;
   view.setChanges(changes);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QCOMPARE(tables.size(), 3);
   QTableView* decisionTable = tables.at(1);
   QAbstractItemModel* model = decisionTable->model();
@@ -1630,7 +1651,7 @@ void UiTest::comparisonColumnsAreResizable() {
   view.setChanges({file});
   view.show();
   QTest::qWait(10);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QCOMPARE(tables.size(), 3);
   for (int pane : {0, 2}) {
     QHeaderView* header = tables.at(pane)->horizontalHeader();
@@ -2087,7 +2108,7 @@ void UiTest::arrowKeysFoldAndExpandFolders() {
   }
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
-  const auto tables = window.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(window);
   auto* table = tables.at(0);
   const int before = table->model()->rowCount();
 
@@ -2923,7 +2944,7 @@ void UiTest::excludedCheckboxShowsExcludedRows() {
   auto* status = window.findChild<QLineEdit*>("status-label");
   QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
 
-  const auto tables = window.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(window);
   const int before = tables.at(0)->model()->rowCount();
   auto* comparison = window.findChild<ui::ComparisonView*>();
   comparison->applyDecision(QStringLiteral("a.txt"),
@@ -2955,7 +2976,7 @@ void UiTest::unchangedOnlyShownWhenToggled() {
   unchanged.size = 4;
   changes << changed << unchanged;
   view.setChanges(changes);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QCOMPARE(tables.size(), 3);
   const int changedRows = tables.at(0)->model()->rowCount();
   bar.toggleUnchanged();
@@ -3082,7 +3103,7 @@ void UiTest::actionFiltersHideAndKeepAncestors() {
   updated.action = core::Action::UpdateContent;
   changes << created << updated;
   view.setChanges(changes);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QCOMPARE(tables.size(), 3);
   // Switch the other four action filters off.
   for (const QString& name : {QStringLiteral("update-checkbox"),
@@ -3144,7 +3165,7 @@ void UiTest::sortIndicatorsAndRowsAreLinked() {
   add(QStringLiteral("large.txt"), 1000);
   add(QStringLiteral("medium.txt"), 100);
   view.setChanges(changes);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QCOMPARE(tables.size(), 3);
   QHeaderView* sourceHeader = tables.at(0)->horizontalHeader();
   QHeaderView* actionHeader = tables.at(1)->horizontalHeader();
@@ -3174,6 +3195,17 @@ void UiTest::sortIndicatorsAndRowsAreLinked() {
   QCOMPARE(sourceHeader->sortIndicatorSection(), 1);
   QCOMPARE(destinationHeader->sortIndicatorSection(), 6);
   QCOMPARE(sourceHeader->sortIndicatorOrder(), Qt::AscendingOrder);
+
+  // The decisions header shows the indicator too, while its own column
+  // is the sorted one (and only then).
+  QVERIFY(actionHeader->isSortIndicatorShown());
+  actionHeader->setSortIndicator(4, Qt::DescendingOrder);
+  QTest::qWait(1);
+  QCOMPARE(actionHeader->sortIndicatorSection(), 4);
+  QCOMPARE(actionHeader->sortIndicatorOrder(), Qt::DescendingOrder);
+  QCOMPARE(sourceHeader->sortIndicatorSection(), -1);
+  QCOMPARE(destinationHeader->sortIndicatorSection(), -1);
+  QCOMPARE(view.store().sort_column, 4);
 }
 
 void UiTest::directoryFiltersApplyOnlyWhenEnabled() {
@@ -3398,7 +3430,7 @@ void UiTest::activatePathRevealsAndFocusesFolder() {
   view.show();
   QTest::qWait(1);
   view.activatePath(QStringLiteral("docs/sub"));
-  const auto panes = view.findChildren<QTableView*>();
+  const auto panes = comparisonPanes(view);
   QCOMPARE(panes.size(), 3);
   for (QTableView* pane : panes) {
     const QModelIndex current = pane->currentIndex();
@@ -3415,7 +3447,7 @@ void UiTest::activatePathRevealsAndFocusesFolder() {
 
 namespace {
 QString currentComparisonPath(ui::ComparisonView& view) {
-  const auto panes = view.findChildren<QTableView*>();
+  const auto panes = comparisonPanes(view);
   if (panes.isEmpty()) return {};
   const QModelIndex current = panes.first()->currentIndex();
   if (!current.isValid()) return {};
@@ -3515,7 +3547,7 @@ void UiTest::rootHasNoExcludeDecision() {
   int toggles = 0;
   connect(filter, &ui::DecisionKeyFilter::decisionToggled,
           [&toggles](const QString&, int) { ++toggles; });
-  auto* source = view.findChildren<QTableView*>().first();
+  auto* source = comparisonPanes(view).at(0);
   QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
   QApplication::sendEvent(source->viewport(), &space);
   QCOMPARE(toggles, 0);
@@ -3616,7 +3648,7 @@ void UiTest::unchangedItemsCannotBeExcluded() {
 
   // Space and direct decisions do nothing.
   view.selectPath(QStringLiteral("same.txt"));
-  auto* source = view.findChildren<QTableView*>().first();
+  auto* source = comparisonPanes(view).at(0);
   QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
   QApplication::sendEvent(source->viewport(), &space);
   view.applyDecision(QStringLiteral("same.txt"), static_cast<int>(core::Decision::Exclude));
@@ -3722,7 +3754,7 @@ void UiTest::homeEndJumpToTheVisibleEdges() {
   view.setChanges(changes);
   view.show();
   QTest::qWait(1);
-  auto* source = view.findChildren<QTableView*>().first();
+  auto* source = comparisonPanes(view).at(0);
   view.selectPath(QStringLiteral("d/f2.txt"));
   QTest::keyClick(source, Qt::Key_Home);
   QCOMPARE(currentComparisonPath(view), QStringLiteral("d/f0.txt"));
@@ -3747,7 +3779,7 @@ void UiTest::ctrlUpDownWalkTheHierarchy() {
   view.setChanges(changes);
   view.show();
   QTest::qWait(1);
-  auto* source = view.findChildren<QTableView*>().first();
+  auto* source = comparisonPanes(view).at(0);
   view.selectPath(QStringLiteral("d1/sub/b.txt"));
   QTest::keyClick(source, Qt::Key_Up, Qt::ControlModifier);
   QCOMPARE(currentComparisonPath(view), QStringLiteral("d1/sub"));
@@ -3777,7 +3809,7 @@ void UiTest::leftRightFoldAndNavigateFolders() {
   view.setChanges({folder, first, second});
   view.show();
   QTest::qWait(1);
-  auto* source = view.findChildren<QTableView*>().first();
+  auto* source = comparisonPanes(view).at(0);
   const auto docsId = view.store().path_to_id.find("docs");
   QVERIFY(docsId != view.store().path_to_id.end());
 
@@ -3817,7 +3849,7 @@ void UiTest::verticalKeysStillNavigateAfterFolding() {
   view.setChanges(changes);
   view.show();
   QTest::qWait(1);
-  const auto panes = view.findChildren<QTableView*>();
+  const auto panes = comparisonPanes(view);
   QCOMPARE(panes.size(), 3);
   const auto docs = view.store().path_to_id.find("docs");
   QVERIFY(docs != view.store().path_to_id.end());
@@ -3875,7 +3907,7 @@ void UiTest::collapseAllKeepsTheRootAndTopLevelFolders() {
   QVERIFY(visible.contains(QStringLiteral("docs")));
   QVERIFY(visible.contains(QStringLiteral("pics")));
   QVERIFY(!visible.contains(QStringLiteral("docs/a.txt")));
-  auto* source = view.findChildren<QTableView*>().first();
+  auto* source = comparisonPanes(view).at(0);
   QVERIFY(source->currentIndex().isValid());
 
   view.foldAll(false);
@@ -4019,7 +4051,7 @@ void UiTest::staleRootIsMarkedInTheComparison() {
   QVERIFY(root != store.path_to_id.end());
   const int row = store.row_of_id.at(root->second);
   QVERIFY(row >= 0);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   const QModelIndex index = tables.first()->model()->index(row, 0);
   ui::NativeDelegate delegate(&store, 0);
   QStyleOptionViewItem option;
@@ -4529,7 +4561,7 @@ void UiTest::decisionsTooltipIsInformative() {
   QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole)
                .toString()
                .trimmed(),
-           QStringLiteral("=>"));
+           QStringLiteral("🠲"));
   QVERIFY(decisions.headerData(4, Qt::Horizontal, Qt::DecorationRole)
               .value<QIcon>()
               .isNull());
@@ -4540,7 +4572,7 @@ void UiTest::decisionsTooltipIsInformative() {
   QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole)
                .toString()
                .trimmed(),
-           QStringLiteral("=>"));
+           QStringLiteral("🠲"));
   QVERIFY(decisions.headerData(4, Qt::Horizontal, Qt::FontRole)
               .value<QFont>()
               .bold());
@@ -4934,7 +4966,7 @@ void UiTest::staleRootTooltipAndContextMenuActions() {
               .contains(QStringLiteral("stale comparison")));
   view.setStale(false);
 
-  auto* sourceView = view.findChildren<QTableView*>().first();
+  auto* sourceView = comparisonPanes(view).at(0);
   QVERIFY(sourceView != nullptr);
   view.show();
   QTest::qWait(10);
@@ -5076,7 +5108,7 @@ void UiTest::exitPromptCancelReturnsCancel() {
 void UiTest::headerMenuTogglesExactSections() {
   ui::ComparisonView view;
   view.setChanges(fileChanges({QStringLiteral("a.txt")}));
-  auto tables = view.findChildren<QTableView*>();
+  auto tables = comparisonPanes(view);
   QCOMPARE(tables.size(), 3);
 
   const auto toggle = [&view](int pane, const QString& label) -> QPair<QStringList, QStringList> {
@@ -5250,16 +5282,16 @@ void UiTest::decisionsHeaderFollowsEachDecision() {
   }
   ui::ComparisonView view;
   view.setChanges(changes);
-  QAbstractItemModel* model = view.findChildren<QTableView*>().at(1)->model();
+  QAbstractItemModel* model = comparisonPanes(view).at(1)->model();
   const auto header = [&]() {
     return model->headerData(4, Qt::Horizontal, Qt::DisplayRole).toString();
   };
-  QCOMPARE(header().trimmed(), QStringLiteral("=>"));
+  QCOMPARE(header().trimmed(), QStringLiteral("🠲"));
   QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
               .toString()
               .contains(QStringLiteral("State: unchanged")));
   view.applyDecision(QStringLiteral("keep.txt"), static_cast<int>(core::Decision::Exclude));
-  QCOMPARE(header().trimmed(), QStringLiteral("=>"));
+  QCOMPARE(header().trimmed(), QStringLiteral("🠲"));
   view.applyDecision(QStringLiteral("gone.txt"), static_cast<int>(core::Decision::Include));
   // Defaults: a destination-only folder is excluded, a folder with changes
   // included; deciding the same is not a modification.
@@ -5274,7 +5306,7 @@ void UiTest::decisionsHeaderFollowsEachDecision() {
               .toString()
               .contains(QStringLiteral("Decisions")));
   while (view.undoDecision()) {}
-  QCOMPARE(header().trimmed(), QStringLiteral("=>"));
+  QCOMPARE(header().trimmed(), QStringLiteral("🠲"));
   QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
               .toString()
               .contains(QStringLiteral("State: unchanged")));
@@ -5285,7 +5317,7 @@ void UiTest::checkStateEditsGoThroughTheDecisionStore() {
   // does) records a real decision, not just a view-side flag.
   ui::ComparisonView view;
   view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
-  QAbstractItemModel* model = view.findChildren<QTableView*>().at(1)->model();
+  QAbstractItemModel* model = comparisonPanes(view).at(1)->model();
   int row = -1;
   for (int candidate = 0; candidate < model->rowCount(); ++candidate) {
     if (model->index(candidate, 4).data(Qt::UserRole).toString() == QLatin1String("a.txt")) {
@@ -5309,7 +5341,7 @@ void UiTest::newComparisonSelectsFirstItem() {
   // when there is nothing else.
   ui::ComparisonView view;
   view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   for (QTableView* table : tables) {
     QCOMPARE(table->currentIndex().row(), 1);
     QVERIFY(table->selectionModel()->isRowSelected(1, QModelIndex()));
@@ -5414,6 +5446,20 @@ void UiTest::overviewStatsShowSizesAndChange() {
   QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
            QStringLiteral("Total - Δ -24 B"));
   restoreFormat();
+}
+
+void UiTest::statsBarMatchesOverviewHeaderHeight() {
+  // The stats strip under the overview tree is exactly as tall as the
+  // tree's header row, so the two line up instead of the strip standing
+  // a few pixels proud.
+  ui::OverviewPane overview;
+  overview.resize(520, 320);
+  overview.show();
+  QTest::qWait(20);
+  auto* stats = overview.findChild<ui::StatsBar*>();
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(stats != nullptr && tree != nullptr);
+  QCOMPARE(stats->height(), tree->header()->height());
 }
 
 void UiTest::toolTipsFollowAppWidthRule() {
@@ -5871,10 +5917,11 @@ void UiTest::startupControlsAndDialogDefaults() {
   QVERIFY(cancel != nullptr && pause != nullptr);
   QVERIFY(!cancel->isEnabled());
   QVERIFY(!pause->isEnabled());
-  const QList<QTableView*> tables = window.findChildren<QTableView*>();
+  const QVector<QTableView*> tables = comparisonPanes(window);
   QVERIFY(tables.size() == 3);
-  // No stylesheet on the Decisions header: the custom header view
-  // paints the edges the theme skips for this lone section.
+  // No stylesheet on the Decisions header: it is a plain themed
+  // header with no outline of its own (the splitter handles delimit
+  // the pane).
   QVERIFY(tables[1]->horizontalHeader()->styleSheet().isEmpty());
   QCOMPARE(tables[1]->horizontalHeader()->sectionResizeMode(4),
            QHeaderView::Interactive);
@@ -6128,7 +6175,7 @@ void UiTest::columnWidthsPersistAcrossRuns() {
     QVERIFY(overview != nullptr);
     auto* tree = overview->findChild<QTreeView*>();
     QVERIFY(tree != nullptr);
-    const auto tables = window.findChildren<QTableView*>();
+    const auto tables = comparisonPanes(window);
     QVERIFY(tables.size() >= 3);
     if (apply) {
       tree->header()->resizeSection(1, 120);
@@ -6180,7 +6227,7 @@ void UiTest::destinationColumnsRefitOnShrink() {
   view.resize(1280, 480);
   view.show();
   QTest::qWait(20);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QVERIFY(tables.size() >= 3);
   QTableView* dest = tables.at(2);
   view.setDestinationColumnWidths({900, 60, 85, 85});
@@ -6200,6 +6247,57 @@ void UiTest::destinationColumnsRefitOnShrink() {
            qPrintable(QStringLiteral("total=%1 viewport=%2")
                           .arg(visibleTotal())
                           .arg(dest->viewport()->width())));
+}
+
+void UiTest::comparisonPanesHaveSpacing() {
+  // The source, decisions and destination panes are separated by real
+  // splitter handles (the journal/overview splitter's groove) instead
+  // of running together edge to edge.
+  ui::ComparisonView view;
+  view.resize(1280, 480);
+  view.show();
+  QTest::qWait(20);
+  const auto tables = comparisonPanes(view);
+  QVERIFY(tables[0] != nullptr && tables[1] != nullptr && tables[2] != nullptr);
+  const auto gapAfter = [&tables](int pane) {
+    return tables.at(pane + 1)->x() -
+           (tables.at(pane)->x() + tables.at(pane)->width());
+  };
+  QVERIFY2(gapAfter(0) >= 4 && gapAfter(0) <= 10,
+           qPrintable(QStringLiteral("source/decisions gap=%1").arg(gapAfter(0))));
+  QVERIFY2(gapAfter(1) >= 4 && gapAfter(1) <= 10,
+           qPrintable(QStringLiteral("decisions/destination gap=%1")
+                          .arg(gapAfter(1))));
+
+  // Dragging a handle rebalances the outer panes while the fixed
+  // decisions pane stays 58px, and the name columns still fit (no
+  // horizontal overflow appears in either outer pane).
+  auto* splitter = view.findChild<QSplitter*>();
+  QVERIFY(splitter != nullptr);
+  auto* handle = splitter->handle(1);
+  QVERIFY(handle != nullptr);
+  const int sourceBefore = tables.at(0)->width();
+  const QPoint start = handle->mapToGlobal(handle->rect().center());
+  const auto sendMouse = [&handle](QEvent::Type type, const QPoint& global,
+                                   Qt::MouseButtons buttons) {
+    QMouseEvent event(type, handle->mapFromGlobal(global), global,
+                      Qt::LeftButton, buttons, Qt::NoModifier);
+    QApplication::sendEvent(handle, &event);
+  };
+  sendMouse(QEvent::MouseButtonPress, start, Qt::LeftButton);
+  for (int step = 1; step <= 4; ++step) {
+    sendMouse(QEvent::MouseMove, start + QPoint(-30 * step, 0), Qt::LeftButton);
+  }
+  sendMouse(QEvent::MouseButtonRelease, start + QPoint(-120, 0),
+            Qt::NoButton);
+  QTest::qWait(20);
+  QCOMPARE(tables.at(1)->width(), 58);
+  QVERIFY2(tables.at(0)->width() < sourceBefore,
+           qPrintable(QStringLiteral("source width %1 -> %2")
+                          .arg(sourceBefore)
+                          .arg(tables.at(0)->width())));
+  QCOMPARE(tables.at(0)->horizontalScrollBar()->maximum(), 0);
+  QCOMPARE(tables.at(2)->horizontalScrollBar()->maximum(), 0);
 }
 
 void UiTest::dialogSizesPersistAndReset() {
@@ -6258,7 +6356,7 @@ void UiTest::undoRestoresSelectionAndFocus() {
                                QStringLiteral("c.txt")}));
   view.show();
   QTest::qWait(20);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QVERIFY(tables.size() >= 3);
   view.selectPath(QStringLiteral("b.txt"));
   tables.at(0)->setFocus();
@@ -6282,7 +6380,7 @@ void UiTest::decisionsPaneFocusesWithPointer() {
   view.setChanges(fileChanges({QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
   view.show();
   QTest::qWait(20);
-  const auto tables = view.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(view);
   QVERIFY(tables.size() >= 3);
   view.selectPath(QStringLiteral("a.txt"));
   tables.at(0)->setFocus();
@@ -6444,7 +6542,7 @@ void UiTest::escapeClearsSearchAndSearchSelectionReplaces() {
   view.selectPath(QStringLiteral("b.txt"));
   // Search stepping revisits the same row; the selection must survive it.
   view.selectPath(QStringLiteral("b.txt"));
-  auto* source = view.findChildren<QTableView*>().first();
+  auto* source = comparisonPanes(view).at(0);
   QCOMPARE(source->selectionModel()->selectedRows().size(), 1);
   const QModelIndex current = source->currentIndex();
   QVERIFY(current.isValid());
@@ -6544,7 +6642,7 @@ void UiTest::keyboardNavigationAfterPaneShortcut() {
   QVERIFY(searchStatus != nullptr);
   QTRY_VERIFY_WITH_TIMEOUT(searchStatus->text().startsWith(QStringLiteral("1/")),
                            2000);
-  auto* sourceView = window.findChildren<QTableView*>().first();
+  auto* sourceView = comparisonPanes(window).at(0);
   QCOMPARE(sourceView->model()
                ->data(sourceView->currentIndex(), Qt::UserRole)
                .toString(),
@@ -6564,7 +6662,7 @@ void UiTest::tabCyclesComparisonPanes() {
   view.setChanges(fileChanges({QStringLiteral("a.txt")}));
   view.show();
   QTest::qWait(10);
-  const auto panes = view.findChildren<QTableView*>();
+  const auto panes = comparisonPanes(view);
   QCOMPARE(panes.size(), 3);
   panes.at(0)->setFocus();
   QTest::keyClick(panes.at(0), Qt::Key_Tab);
@@ -6598,7 +6696,7 @@ void UiTest::destinationContextMenuFollowsKeyboardFocus() {
   QTest::qWait(10);
 
   view.selectPath(QStringLiteral("docs/a.txt"));
-  const auto panes = view.findChildren<QTableView*>();
+  const auto panes = comparisonPanes(view);
   QTableView* destination = panes.at(2);
   destination->setFocus();
   QCOMPARE(destination->currentIndex().data(Qt::UserRole).toString(),
@@ -6834,7 +6932,7 @@ void UiTest::searchResultTakesFocusAndEscapeRestoresOrigin() {
   QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
   QCOMPARE(QApplication::focusWidget(), search);
   search->setText(QStringLiteral("a.txt"));
-  auto* sourceView = comparison->findChildren<QTableView*>().first();
+  auto* sourceView = comparisonPanes(*comparison).at(0);
   QTRY_VERIFY_WITH_TIMEOUT(sourceView->currentIndex().data(Qt::UserRole).toString() ==
                                QStringLiteral("a.txt"),
                            2000);
@@ -6862,7 +6960,7 @@ void UiTest::searchResultTakesFocusAndEscapeRestoresOrigin() {
   // Stepping to an already-current row must re-select it: focus on a pane
   // with no selection looked like a dead, invisible focus.
   QCOMPARE(jumped->selectionModel()->selectedRows().size(), 1);
-  for (QTableView* pane : comparison->findChildren<QTableView*>()) {
+  for (QTableView* pane : comparisonPanes(*comparison)) {
     QCOMPARE(pane->selectionModel()->selectedRows().size(), 1);
   }
   const int rowBefore = jumped->currentIndex().row();
@@ -6885,7 +6983,7 @@ void UiTest::heldShiftShowsFocusedItemTooltip() {
   view.show();
   QTest::qWait(10);
   view.selectPath(QStringLiteral("docs/a.txt"));
-  const auto panes = view.findChildren<QTableView*>();
+  const auto panes = comparisonPanes(view);
   QToolTip::hideText();
 
   panes.at(0)->setFocus();
@@ -7753,7 +7851,7 @@ void UiTest::unknownDestinationSizeIsBlank() {
   QHash<QString, QPair<qlonglong, QString>> metadata;
   metadata.insert(QStringLiteral("gone.txt"), {320, QStringLiteral("t")});
   view.applyDestinationMetadata(metadata);
-  auto* destination = view.findChildren<QTableView*>().value(2);
+  auto* destination = comparisonPanes(view).at(2);
   QVERIFY(destination != nullptr);
   const auto& store = view.store();
   const auto shown = [&](const char* path) {
@@ -8565,7 +8663,7 @@ void UiTest::unchangedInventoryKeepsFocusAndRows() {
   window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))->setText(gDst);
   window.show();
   window.activateWindow();
-  const auto tables = window.findChildren<QTableView*>();
+  const auto tables = comparisonPanes(window);
   QCOMPARE(tables.size(), 3);
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
     if (button->text() == QLatin1String("Compare")) button->click();
@@ -8626,7 +8724,7 @@ void UiTest::zeroChangeComparisonGathersUnchangedOnToggle() {
   auto* status = window.findChild<QLineEdit*>(QStringLiteral("status-label"));
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().startsWith(QStringLiteral("Comparison complete: 0")), 5000);
-  auto* table = window.findChildren<QTableView*>().first();
+  auto* table = comparisonPanes(window).at(0);
   QVERIFY(table != nullptr);
   QCOMPARE(table->model()->rowCount(), 1);  // root only
 

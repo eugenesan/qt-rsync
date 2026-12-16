@@ -1684,18 +1684,26 @@ class TableModel : public QAbstractTableModel {
         "Item", "Items", "Size", "Modified", "Decisions",
         "Item", "Items", "Size", "Modified", "Size (bytes)", "Size (bytes)"};
     if (section == 4) {
-      // The header text is a compact "=>" marker (the word and what the
-      // column does live in the tooltip); the modified count is not
-      // repeated here — the excluded toggle and the overview show it.
-      // Modified decisions tint the marker bold orange.
+      // The header text is a compact heavy-arrow marker (the word and
+      // what the column does live in the tooltip); the modified count
+      // is not repeated here — the excluded toggle and the overview
+      // show it. Modified decisions tint the marker bold orange.
       const int modified = store_->modified_decisions;
       if (role == Qt::DisplayRole) {
-        return QStringLiteral("=>");
+        return QStringLiteral("🠲");
       }
       if (role == Qt::FontRole) {
         if (modified <= 0) return {};
         QFont font = QApplication::font();
         font.setBold(true);
+        // The arrow glyph (U+1F832) lives in symbol fonts such as
+        // Noto Sans Symbols 2; list one as a fallback so the bold
+        // marker does not degrade to a placeholder box.
+        QStringList families = font.families();
+        if (!families.contains(QStringLiteral("Noto Sans Symbols2"))) {
+          families.append(QStringLiteral("Noto Sans Symbols2"));
+        }
+        font.setFamilies(families);
         return font;
       }
       if (role == Qt::ForegroundRole) {

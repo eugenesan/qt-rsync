@@ -20,6 +20,7 @@
 #include <QResizeEvent>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QToolTip>
 #include <QHBoxLayout>
 #include <QTableView>
@@ -113,29 +114,6 @@ class DecisionTableView : public QTableView {
   using QTableView::QTableView;
 };
 
-// The decisions header has a single visible section between the two
-// panes, and Breeze paints no right separator for it there (the
-// neighboring headers rely on separators between their own sections).
-// Let the base class paint background, text and the bottom edge as
-// usual, then overlay just the missing right separator on the
-// viewport (QHeaderView paints into its viewport, not into itself).
-class DecisionHeaderView : public QHeaderView {
- public:
-  using QHeaderView::QHeaderView;
-
- protected:
-  void paintEvent(QPaintEvent* event) override {
-    QHeaderView::paintEvent(event);
-    QPainter painter(viewport());
-    if (!painter.isActive()) return;
-    const int sectionX = sectionViewportPosition(4);
-    if (sectionX < 0 || sectionSize(4) <= 0) return;
-    const int right = sectionX + sectionSize(4) - 1;
-    painter.setPen(QColor(128, 128, 128, 115));
-    painter.drawLine(right, 0, right, height() - 1);
-  }
-};
-
 int logicalSortColumn(int section) {
   switch (section) {
     case 0: case 5: return 0;
@@ -168,16 +146,24 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
-  auto* tableLayout = new QHBoxLayout();
-  tableLayout->setContentsMargins(0, 0, 0, 0);
-  tableLayout->setSpacing(0);
+  // The panes live in a real horizontal splitter, like qpy's compare
+  // view: the style paints thin groove handles between the column
+  // groups (the same delimiters as the journal/overview splitter
+  // below), and the handles can be dragged to rebalance source and
+  // destination. The decisions pane's fixed width (set below) stays
+  // put; non-collapsible children keep every pane reachable and the
+  // name-column fitting (see eventFilter) absorbs splitter resizes
+  // exactly like window resizes.
+  auto* tableSplitter = new QSplitter(Qt::Horizontal, this);
+  tableSplitter->setContentsMargins(0, 0, 0, 0);
+  tableSplitter->setChildrenCollapsible(false);
+  tableSplitter->setStretchFactor(0, 1);
+  tableSplitter->setStretchFactor(1, 0);
+  tableSplitter->setStretchFactor(2, 1);
 
   for (int pane = 0; pane < 3; ++pane) {
     auto* view = pane == 1 ? static_cast<QTableView*>(new DecisionTableView(this))
                            : new QTableView(this);
-    if (pane == 1) {
-      view->setHorizontalHeader(new DecisionHeaderView(Qt::Horizontal, view));
-    }
     view->verticalHeader()->hide();
     view->setFrameShape(QFrame::NoFrame);
     if (pane != 2) {
@@ -195,9 +181,9 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     view->setModel(model);
     views_.append(view);
     models_.append(model);
-    tableLayout->addWidget(view, pane == 1 ? 0 : 1);
+    tableSplitter->addWidget(view);
   }
-  layout->addLayout(tableLayout, 1);
+  layout->addWidget(tableSplitter, 1);
 
   // Same visible columns as the proven hybrid view: source columns on the
   // left, the decision column in the middle, destination columns on the right.
@@ -206,7 +192,7 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     views_[1]->setColumnHidden(column, column != 4);
   }
   for (int column : {0, 1, 2, 3, 4, 8, 9, 10}) views_[2]->setColumnHidden(column, true);
-  // The header is just the "=>" marker: the pane only needs to fit the
+  // The header is just the arrow marker: the pane only needs to fit the
   // centered checkbox and the right-aligned action glyph.
   views_[1]->setFixedWidth(58);
   for (QTableView* view : views_) {
@@ -286,29 +272,37 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
   // does not paint a lone stretch section's background/border at all,
   // and a flat stylesheet background looks pressed next to the themed
   // sections. The pane has a fixed width, so the section size is too.
-  // Interactive sections get the full themed painting (background and
-  // the light bottom edge), but Breeze draws no vertical separators
-  // around this lone section between the two panes -- add only those.
-  // (A full border here would override the themed bottom edge with a
-  // dark one and make the section look pressed.)
+  // The section deliberately gets no outline of its own: the splitter
+  // groove handles on both sides delimit the pane (as in qpy), and
+  // extra side lines around the lone section read as out of place
+  // next to them.
   decisionHeader->setSectionResizeMode(4, QHeaderView::Interactive);
   // Without this the default minimum section size (60) overrides the
-  // 58px resize below, pushing the section's right edge (and our
-  // painted separator) outside the 58px pane.
+  // 58px resize below, pushing the section's right edge outside the
+  // 58px pane.
   decisionHeader->setMinimumSectionSize(36);
   decisionHeader->resizeSection(4, 58);
   decisionHeader->setDefaultAlignment(Qt::AlignCenter);
-  // No sort indicator on this header (its column is not a sort
-  // column): showing the indicator area left-aligns the "=>" text and
-  // suppresses the themed section borders.
-  decisionHeader->setSortIndicatorShown(false);
-  // Full border in translucent gray (matches the neighbors' separator
-  // tone in both themes); left/right-only borders did not render.
-  // (No stylesheet: DecisionHeaderView paints the missing edges.)
-  // The sort indicator belongs to the shared tree, so show it on every pane
-  // that has the corresponding column. The decisions pane has none (its
-  // column is not a sort column): setting one there reserves indicator
-  // space that left-aligns the "=>" text.
+  // The decisions column is a sort column like the others (section 4
+  // in logicalSortColumn), so its header shows the same sort
+  // indicator: shown when decisions is the sorted column, absent
+  // otherwise (sortSectionFor/sortIndicatorChanged keep it in sync).
+  decisionHeader->setSortIndicatorShown(true);
+  // The marker glyph (U+1F832) is not in typical text fonts; ensure a
+  // symbol font is available as fallback for the header text.
+  {
+    QFont headerFont = decisionHeader->font();
+    QStringList families = headerFont.families();
+    if (!families.contains(QStringLiteral("Noto Sans Symbols2"))) {
+      families.append(QStringLiteral("Noto Sans Symbols2"));
+    }
+    headerFont.setFamilies(families);
+    decisionHeader->setFont(headerFont);
+  }
+  // The sort indicator belongs to the shared tree, so show it on every
+  // pane that has the corresponding column. The decisions header shows
+  // it only while its own column is the sorted one (the sync above
+  // clears it for every other column).
   for (int pane : {0, 2}) {
     QHeaderView* header = views_[pane]->horizontalHeader();
     header->setSortIndicatorShown(true);

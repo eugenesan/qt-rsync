@@ -4,7 +4,7 @@ All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, 0.4.1
-on 2026-12-04, and 0.4.2 on 2026-12-06.
+on 2026-12-04, 0.4.2 on 2026-12-06.
 
 ## Unreleased
 
@@ -26,18 +26,21 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
 - Comparison and overview columns are user-resizable again (Interactive
   instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
   Items/Size widths survive.
-- The log viewer opens as wide as the main window.
 - Comparison panes clamp their name column to the pane width on resize
   (and first layout, and again deferred after column-width restores),
   so restored or manually widened columns no longer leave a permanent
-  horizontal scrollbar with clipped Size values. The Decisions header
-  section is Interactive like the others so the theme paints its
-  outline/background consistently.
-- Decisions column header is now a centered "=>" marker tinted bold
+  horizontal scrollbar with clipped Size values. The source, decisions
+  and destination panes now live in a splitter (like qpy's compare
+  view), so thin groove handles delimit the column groups — the same
+  delimiters as the journal/overview splitter — instead of running
+  together edge to edge; the handles can be dragged to rebalance
+  source and destination while the decisions pane stays fixed.
+- Decisions column header is now a centered "🠲" arrow marker tinted bold
   orange while decisions are modified (word and explanation in its
   tooltip, which now also states changed/unchanged and how many
-  decisions differ from the default; no count in the header), with the
-  same outline as the other headers. Undo/redo/reset keep the selection
+  decisions differ from the default; no count in the header) and has
+  no outline of its own — the splitter handles delimit the pane.
+  Undo/redo/reset keep the selection
   on the affected item, clicking the Decisions pane focuses it, and
   Ctrl+9 correctly inverts only the directories filter toggle.
 - Dialog sizes persist across runs (saved when a dialog closes, restored
@@ -51,11 +54,11 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
 - The overview pane width now persists across runs at any chosen size:
   the restore path no longer caps a wider saved split at 480px on every
   startup, and the remembered width is seeded into the layout modes.
-- The overview stats tooltip now follows the app tooltip rule (built
-  lazily at hover time at 40% of the window width, at most two lines
-  per category, then elided) instead of Qt's narrow default wrapping;
-  strip labels are mouse-transparent so hovering anywhere on the strip
-  shows it.
+- The overview stats tooltip is plain text (one paragraph per category)
+  wrapped by the global filter to the app rule (40% of the window width,
+  at most two lines per paragraph, then elided) instead of Qt's narrow
+  default rich-text wrapping; strip labels are mouse-transparent so
+  hovering anywhere on the strip shows it.
 - Glob search matches are now shortest-match (`*` is non-greedy, so
   `basis:*conf` ends at the first "conf") and jumping to a match puts
   the caret at its start instead of its end.
@@ -78,21 +81,18 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   2 decimal places, number length 4.
 - Overview stats entries now read "62 +698.5 KiB" style (sign on the
   size, plain space instead of "•"), Metadata and Keep show sizes too,
-  the strip has one colored tooltip for all categories, and the digit
+  the strip has one tooltip for all categories, and the digit
   limit is now a number-length limit that cuts decimal places before
   promoting to the next unit.
-- The estimated net destination size change (Δ) moved from the stats
-  strip into the overview tree's Total root row ("Total - Δ ..."), and
-  the stats strip uses "+ 62•698.5 KiB" style entries separated by "⁞".
+- The estimated net destination size change (Δ) is shown in the overview
+  tree's Total root row ("Total - Δ ..."), the stats strip entries
+  are separated by "⁞", and the strip itself is now exactly as tall as
+  the overview tree's header row.
 - Settings → General gained a Size format group: binary (KiB) or decimal
   (KB) units, decimal places, a digit limit that promotes to the next
   unit (e.g. 3 digits turns 234.4 KB into 0.23 MB), and an optional space
   between number and unit. The unit base applies everywhere including
   journal/log text; the other options apply to displayed sizes only.
-- Overview stats strip: Create now shows the new items' total size and
-  Update the signed net differential (new − old), in the same style as
-  Delete's size; a Δ label at the strip's right end shows the estimated
-  net change of destination size (new − deleted + Σ(new − old)).
 - The log viewer no longer opens at the main window's width; it keeps its
   default size (or the size last chosen for it).
 - All dialogs (log viewer, live output, sync review, settings, editors,
@@ -127,7 +127,7 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   output. Very large logs show the last 16 MB. The viewer polls the file
   for new lines, offers a Follow-tail toggle and a Reload button, and
   reloads itself when the log is cleared or truncated.
-- Test counts: 80 core and 179 UI cases (259).
+- Test counts: 80 core and 181 UI cases (261).
 
 ## 0.4.2 — 2026-12-06
 

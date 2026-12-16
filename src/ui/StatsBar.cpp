@@ -38,9 +38,13 @@ QString buildTooltip() {
 
 StatsBar::StatsBar(QWidget* parent) : QWidget(parent) {
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  setMinimumHeight(fontMetrics().height() + 10);
+  // Same height as the overview tree's header row (see OverviewPane),
+  // so the strip under the tree lines up with that header instead of
+  // standing a few pixels taller. The labels are vertically centered,
+  // so no vertical layout margins are needed.
+  setFixedHeight(qMax(16, fontMetrics().height() + 2));
   layout_ = new QHBoxLayout(this);
-  layout_->setContentsMargins(6, 4, 6, 4);
+  layout_->setContentsMargins(6, 0, 6, 0);
   layout_->setSpacing(4);
   setToolTip(buildTooltip());
   for (int action = 0; action < 5; ++action) {
