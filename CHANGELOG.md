@@ -27,6 +27,11 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
   Items/Size widths survive.
 - The log viewer opens as wide as the main window.
+- The overview stats tooltip now follows the app tooltip rule (built
+  lazily at hover time at 40% of the window width, at most two lines
+  per category, then elided) instead of Qt's narrow default wrapping;
+  strip labels are mouse-transparent so hovering anywhere on the strip
+  shows it.
 - Glob search matches are now shortest-match (`*` is non-greedy, so
   `basis:*conf` ends at the first "conf") and jumping to a match puts
   the caret at its start instead of its end.

@@ -19,21 +19,19 @@ const char* const actionDescriptions[] = {
     "deleted items: count and total size freed on the destination",
     "kept destination-only items: count and their total size"};
 
-const char* const defaultColours[] = {"#208020", "#eab308", "#7c3aed",
-                                      "#ef4444", "#a05020"};
-
-QString buildTooltip(const QVector<QPair<QString, QString>>& entries) {
-  QString tip;
+// One plain-text paragraph per category. The global ToolTipWrapFilter
+// wraps these at hover time (40% of the app width, two lines per
+// paragraph, then elided). Rich text with per-category colors was tried
+// first, but Qt's rich-text tip label rewraps HTML to its own narrower
+// width regardless of pre-broken lines, so colors had to go.
+QString buildTooltip() {
+  QStringList lines;
   for (int action = 0; action < 5; ++action) {
-    const QString colour =
-        action < entries.size() ? entries.at(action).second
-                                : QString::fromLatin1(defaultColours[action]);
-    tip += QStringLiteral("<span style=\"color:%1\"><b>%2</b></span> — %3<br>")
-               .arg(colour, QString::fromLatin1(actionLabels[action]),
-                    QString::fromLatin1(actionDescriptions[action]));
+    lines.append(QString::fromLatin1(actionLabels[action]) +
+                 QStringLiteral(" — ") +
+                 QString::fromLatin1(actionDescriptions[action]));
   }
-  tip.chop(4);  // trailing <br>
-  return tip;
+  return lines.join(QLatin1Char('\n'));
 }
 
 }  // namespace
@@ -44,14 +42,19 @@ StatsBar::StatsBar(QWidget* parent) : QWidget(parent) {
   layout_ = new QHBoxLayout(this);
   layout_->setContentsMargins(6, 4, 6, 4);
   layout_->setSpacing(4);
-  setToolTip(buildTooltip({}));
+  setToolTip(buildTooltip());
   for (int action = 0; action < 5; ++action) {
     if (action > 0) {
       auto* separator = new QLabel(QStringLiteral("⁞"), this);
+      // Hover must reach the strip itself (which owns the one tooltip);
+      // the display-only labels would otherwise swallow it.
+      separator->setAttribute(Qt::WA_TransparentForMouseEvents);
       layout_->addWidget(separator);
     }
     auto* icon = new QLabel(this);
+    icon->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto* value = new QLabel(QStringLiteral("0"), this);
+    value->setAttribute(Qt::WA_TransparentForMouseEvents);
     value->setMinimumWidth(26);
     layout_->addWidget(icon);
     layout_->addWidget(value);
@@ -62,7 +65,6 @@ StatsBar::StatsBar(QWidget* parent) : QWidget(parent) {
 
 void StatsBar::setEntries(const QVector<QPair<QString, QString>>& entries) {
   entries_ = entries;
-  setToolTip(buildTooltip(entries_));
   for (int action = 0; action < entries_.size(); ++action) {
     if (action >= values_.size()) break;
     // Entries may carry italic-unit markup from the rich size formatter.

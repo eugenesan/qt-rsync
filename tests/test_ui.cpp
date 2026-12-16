@@ -5408,16 +5408,23 @@ void UiTest::toolTipsFollowAppWidthRule() {
       {QStringLiteral("1 -4.0 KiB"), QStringLiteral("#ef4444")},
       {QStringLiteral("1 700 B"), QStringLiteral("#a05020")},
   });
+  const QList<QLabel*> stripLabels = stats.findChildren<QLabel*>();
   const QString tip = stats.toolTip();
   QVERIFY(tip.contains(QStringLiteral("size differential")));
   QVERIFY(!tip.contains(QStringLiteral("signed")));
   QVERIFY(!tip.contains(QChar(0x2212)));
+  // Plain text, one paragraph per category: the global filter wraps
+  // each to the app rule (40% width, two lines, elided) at hover time.
+  QCOMPARE(tip.split(QLatin1Char('\n')).size(), 5);
+  QVERIFY(!tip.contains(QLatin1Char('<')));
   for (const char* label : {"Create", "Update", "Metadata only", "Delete",
                             "Keep in Destination"}) {
     QVERIFY(tip.contains(QString::fromLatin1(label)));
   }
-  for (QLabel* label : stats.findChildren<QLabel*>()) {
+  for (QLabel* label : stripLabels) {
     QVERIFY2(label->toolTip().isEmpty(), qPrintable(label->text()));
+    // Hover reaches the strip (and its one tooltip), not the labels.
+    QVERIFY(label->testAttribute(Qt::WA_TransparentForMouseEvents));
   }
 }
 

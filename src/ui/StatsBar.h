@@ -15,7 +15,7 @@ namespace qt_rsync::ui {
 // sizes. The item total lives in the overview tree's Total row now (with
 // the net size change Δ). Labels rather than painted text, so long entries
 // cannot be clipped. One tooltip for the whole strip explains every
-// category in its display colour.
+// category (plain text; the global filter wraps it to the app rule).
 class StatsBar : public QWidget {
   Q_OBJECT
  public:
