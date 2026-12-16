@@ -4,9 +4,9 @@ All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, 0.4.1
-on 2026-12-04, 0.4.2 on 2026-12-06.
+on 2026-12-04, 0.4.2 on 2026-12-06, and 0.4.3 on 2026-12-16.
 
-## Unreleased
+## 0.4.3 — 2026-12-16
 
 - The review dialog gained **Show live rsync output**: a modeless tail window
   for both a dry run and a real synchronization. It shows readable itemized
@@ -127,7 +127,42 @@ on 2026-12-04, 0.4.2 on 2026-12-06.
   output. Very large logs show the last 16 MB. The viewer polls the file
   for new lines, offers a Follow-tail toggle and a Reload button, and
   reloads itself when the log is cleared or truncated.
-- Test counts: 80 core and 181 UI cases (261).
+- The overview tree gained a signed **Delta** column (net destination size
+  contribution, accumulated per folder and shown in the Total row) with
+  numeric descending-first sorting. Sorting is now lazy per expanded
+  directory level so a large collapsed tree is not recursively sorted on
+  every header click. The header context menu can hide columns, all visible
+  columns refit the viewport, and the folder context menu now offers copy
+  path/filename/relative path, open source/destination directory, diff and
+  external tools, use as location, exclude/delete filters, Undo, and
+  collapse/expand actions with keyboard shortcuts.
+- The log viewer now docks in the comparison area by default, for both
+  live output and the journal/rsync log viewers, sharing the main-window
+  search field; Close or Esc restores the comparison pane. Its compact
+  toolbar moved to the top, shows a `Log: <filename>` label, orders Follow
+  before Reload, marks a disabled rsync log in orange, and keeps status
+  text unclipped; standalone search sits centered in the toolbar. **Show
+  live rsync output** is on by default in the synchronization dialog.
+  The journal pane now shares the log viewer's operation, backup,
+  tree-basis, progress and severity colouring, including coloured
+  fuzzy-tree check results.
+- Remapped keyboard shortcuts: F2 opens Filters, F3 opens Profiles, F6
+  opens Layouts and F7 opens Logs; the old File Save/Load F2/F3, Inventory
+  F6, Filters F7 and F9 bindings were removed. The Profiles, Logs and
+  Layouts button menus gained single-key accelerators (Load/Save/Edit/
+  Filters/1-9 profiles/Save As/Open directory/Backups/New; Open/View
+  journal/rsync, Clear, Settings; Normal/Compare/Compare+Overview/Embed),
+  with the Logs button renamed and its tooltip updated.
+- `--fuzzy-tree` support is now checked directly on the local binary and
+  validated against the remote endpoint during Compare as well as sync,
+  for either a remote source or destination. Compare and sync send the
+  flag when supported, retry once without it when a remote rejects it,
+  journal coloured local/remote check results, and reset the cached remote
+  result when locations, profile or rsync program change.
+- Live output now shows the same header navigation controls as the log
+  viewer and keeps the newest line fully visible while Follow is active,
+  including when the horizontal scrollbar appears.
+- Test counts: 80 core and 190 UI cases (270).
 
 ## 0.4.2 — 2026-12-06
 
