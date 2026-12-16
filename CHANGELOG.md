@@ -27,6 +27,17 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   instead of Fixed/Stretch); the name column absorbs pane resizes so chosen
   Items/Size widths survive.
 - The log viewer opens as wide as the main window.
+- Dialog sizes persist across runs (saved when a dialog closes, restored
+  on next open; positions stay centered as before), and Settings →
+  General gained a “Reset window and dialog sizes” button that forgets
+  all saved window geometry, splitter/column sizes and dialog sizes.
+- Column widths in the overview tree and both comparison panes now
+  persist across runs, and the journal/overview split is no longer
+  overwritten when quitting in the wide/focus layout (where the overview
+  is not in that splitter).
+- The overview pane width now persists across runs at any chosen size:
+  the restore path no longer caps a wider saved split at 480px on every
+  startup, and the remembered width is seeded into the layout modes.
 - The overview stats tooltip now follows the app tooltip rule (built
   lazily at hover time at 40% of the window width, at most two lines
   per category, then elided) instead of Qt's narrow default wrapping;
@@ -103,7 +114,7 @@ on 2026-12-04, and 0.4.2 on 2026-12-06.
   output. Very large logs show the last 16 MB. The viewer polls the file
   for new lines, offers a Follow-tail toggle and a Reload button, and
   reloads itself when the log is cleared or truncated.
-- Test counts: 80 core and 171 UI cases (251).
+- Test counts: 80 core and 175 UI cases (255).
 
 ## 0.4.2 — 2026-12-06
 

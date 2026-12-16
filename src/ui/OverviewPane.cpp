@@ -233,6 +233,22 @@ OverviewPane::OverviewPane(QWidget* parent)
   layout->addWidget(stats_);
 }
 
+QList<int> OverviewPane::columnWidths() const {
+  QList<int> widths;
+  for (int column = 0; column < 4; ++column) {
+    widths.append(tree_->header()->sectionSize(column));
+  }
+  return widths;
+}
+
+void OverviewPane::setColumnWidths(const QList<int>& widths) {
+  for (int column = 0; column < widths.size() && column < 4; ++column) {
+    if (widths.at(column) > 0) {
+      tree_->header()->resizeSection(column, widths.at(column));
+    }
+  }
+}
+
 void OverviewPane::setActionColours(const QVector<QString>& colours) {
   stats_->setActionColours(colours);
 }

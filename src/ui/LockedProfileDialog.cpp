@@ -1,5 +1,6 @@
 #include "ui/LockedProfileDialog.h"
 
+#include "ui/DialogGeometry.h"
 #include "ui/WindowHints.h"
 
 #include <QDialog>
@@ -19,6 +20,7 @@ LockedResult promptLockedProfile(QWidget* parent, const QString& path,
                                  const QString& suggestedName) {
   QDialog dialog(parent);
   applyCloseOnlyHints(dialog);
+  applySavedDialogSize(dialog, QStringLiteral("locked-profile"));
   dialog.setWindowTitle(QStringLiteral("Profile already open"));
   auto* layout = new QVBoxLayout(&dialog);
   layout->addWidget(new QLabel(

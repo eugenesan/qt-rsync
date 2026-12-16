@@ -25,6 +25,7 @@
 #include "core/Filter.h"
 #include "ui/FilterEditorWidget.h"
 #include "ui/Icons.h"
+#include "ui/DialogGeometry.h"
 #include "ui/WindowHints.h"
 
 namespace qt_rsync::ui {
@@ -69,12 +70,12 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                                          const QString& section, bool snapshot)
     : QDialog(parent), profile_(profile) {
   applyCloseOnlyHints(*this);
+  applySavedDialogSize(*this, QStringLiteral("profile-editor"), {640, 560});
   if (snapshot) {
     // Only the widgets are needed for the default-value snapshot.
     (void)section;
   }
   setWindowTitle(QStringLiteral("Edit profile"));
-  resize(640, 560);
   auto* layout = new QVBoxLayout(this);
   auto* tabs = new QTabWidget(this);
   layout->addWidget(tabs, 1);

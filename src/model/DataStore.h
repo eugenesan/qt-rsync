@@ -9,6 +9,7 @@
 #include <QColor>
 #include <QFontMetrics>
 #include <QIcon>
+#include <QStyle>
 #include <QVector>
 #include <QWidget>
 #include <QHelpEvent>
@@ -1683,14 +1684,39 @@ class TableModel : public QAbstractTableModel {
         "Item", "Items", "Size", "Modified", "Decisions",
         "Item", "Items", "Size", "Modified", "Size (bytes)", "Size (bytes)"};
     if (section == 4) {
-      const bool modified = store_->modified_decisions > 0;
+      // The column header is an icon, not the word: the layers icon
+      // stands for the decision toggles, and the modified count (when
+      // any) is the only text beside it. The word and what the column
+      // does live in the tooltip.
+      const int modified = store_->modified_decisions;
+      if (role == Qt::DecorationRole) {
+        QIcon icon = QIcon::fromTheme(
+            QStringLiteral("edit-select-all-layers-symbolic"));
+        if (icon.isNull()) {
+          icon = QIcon::fromTheme(QStringLiteral("edit-select-all"));
+        }
+        if (icon.isNull() && QApplication::style() != nullptr) {
+          icon = QApplication::style()->standardIcon(
+              QStyle::SP_DialogApplyButton);
+        }
+        return icon;
+      }
       if (role == Qt::DisplayRole) {
-        return modified ? QStringLiteral("Decisions*") : QStringLiteral("Decisions");
+        return modified > 0 ? QString::number(modified) : QString();
       }
       if (role == Qt::ToolTipRole) {
-        return modified ? QStringLiteral("Decisions* (%1 modified)")
-                              .arg(store_->modified_decisions)
-                        : QStringLiteral("Decisions");
+        QString tip = QStringLiteral(
+            "Decisions — tick an item to exclude it from synchronization, "
+            "untick to include it again.");
+        tip += modified > 0
+                   ? QStringLiteral(
+                         "\n\n%1 modified: decisions differ from the rsync "
+                         "proposal. Right-click an item to reset its "
+                         "decision.")
+                         .arg(modified)
+                   : QStringLiteral(
+                         "\n\nRight-click an item to reset its decision.");
+        return tip;
       }
       return {};
     }

@@ -67,6 +67,7 @@
 #include "ui/SyncDialog.h"
 #include "ui/UseAsLocationDialog.h"
 #include "ui/StatsBar.h"
+#include "ui/DialogGeometry.h"
 #include "core/Parser.h"
 #include "core/ExternalTools.h"
 #include "core/RsyncCapabilities.h"
@@ -312,6 +313,10 @@ class UiTest : public QObject {
   void startupControlsAndDialogDefaults();
   void commandPreviewIsTemporaryJournalEntry();
   void overviewWidthStableAcrossLayouts();
+  void overviewWidthPersistsAcrossRuns();
+  void overviewWidthSurvivesWideLayoutRestart();
+  void columnWidthsPersistAcrossRuns();
+  void dialogSizesPersistAndReset();
   void toolbarOrderAndLocationStaleness();
   void escapeClearsSearchAndSearchSelectionReplaces();
   void paneAndFilterShortcutsWork();
@@ -4518,10 +4523,13 @@ void UiTest::decisionsTooltipIsInformative() {
   QVERIFY(dirTip.contains(QStringLiteral("Modified:")));
 
   QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole).toString(),
-           QStringLiteral("Decisions"));
+           QString());
+  QVERIFY(!decisions.headerData(4, Qt::Horizontal, Qt::DecorationRole)
+               .value<QIcon>()
+               .isNull());
   store.modified_decisions = 1;
   QCOMPARE(decisions.headerData(4, Qt::Horizontal, Qt::DisplayRole).toString(),
-           QStringLiteral("Decisions*"));
+           QStringLiteral("1"));
   QVERIFY(decisions.headerData(4, Qt::Horizontal, Qt::ToolTipRole)
               .toString()
               .contains(QStringLiteral("1 modified")));
@@ -5209,8 +5217,9 @@ void UiTest::swapEndpointTexts() {
 }
 
 void UiTest::decisionsHeaderFollowsEachDecision() {
-  // The Decisions* marker counts decisions that differ from rsync's
-  // proposal and follows every edit, matching the core's count.
+  // The Decisions header shows an icon plus the count of decisions that
+  // differ from rsync's proposal, following every edit, matching the
+  // core's count; the word and explanation live in the tooltip.
   QVector<core::Change> changes =
       fileChanges({QStringLiteral("keep.txt"), QStringLiteral("dir/a.txt")});
   for (const QString& path : {QStringLiteral("remote/x.txt"), QStringLiteral("remote/y.txt"),
@@ -5227,9 +5236,9 @@ void UiTest::decisionsHeaderFollowsEachDecision() {
   const auto header = [&]() {
     return model->headerData(4, Qt::Horizontal, Qt::DisplayRole).toString();
   };
-  QCOMPARE(header(), QStringLiteral("Decisions"));
+  QCOMPARE(header(), QString());
   view.applyDecision(QStringLiteral("keep.txt"), static_cast<int>(core::Decision::Exclude));
-  QCOMPARE(header(), QStringLiteral("Decisions*"));
+  QCOMPARE(header(), QStringLiteral("1"));
   view.applyDecision(QStringLiteral("gone.txt"), static_cast<int>(core::Decision::Include));
   // Defaults: a destination-only folder is excluded, a folder with changes
   // included; deciding the same is not a modification.
@@ -5237,10 +5246,14 @@ void UiTest::decisionsHeaderFollowsEachDecision() {
   view.applyDecision(QStringLiteral("dir"), static_cast<int>(core::Decision::Include));
   QCOMPARE(view.store().modified_decisions, 2);
   QCOMPARE(view.store().modified_decisions, view.decisions().modifiedCount(changes));
-  QCOMPARE(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole).toString(),
-           QStringLiteral("Decisions* (2 modified)"));
+  QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
+              .toString()
+              .contains(QStringLiteral("2 modified")));
+  QVERIFY(model->headerData(4, Qt::Horizontal, Qt::ToolTipRole)
+              .toString()
+              .contains(QStringLiteral("Decisions")));
   while (view.undoDecision()) {}
-  QCOMPARE(header(), QStringLiteral("Decisions"));
+  QCOMPARE(header(), QString());
 }
 
 void UiTest::checkStateEditsGoThroughTheDecisionStore() {
@@ -5942,6 +5955,235 @@ void UiTest::overviewWidthStableAcrossLayouts() {
   normal->trigger();
   QTest::qWait(20);
   QCOMPARE(overview->width(), normalWidth);
+}
+
+void UiTest::overviewWidthPersistsAcrossRuns() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  const auto horizontalSplitter = [](ui::MainWindow& window) {
+    for (QSplitter* splitter : window.findChildren<QSplitter*>()) {
+      if (splitter->orientation() == Qt::Horizontal) return splitter;
+    }
+    return static_cast<QSplitter*>(nullptr);
+  };
+  const auto overviewWidthOf = [](ui::MainWindow& window) {
+    auto* overview = window.findChild<ui::OverviewPane*>();
+    return overview != nullptr ? overview->width() : -1;
+  };
+
+  int expected = 560;
+  for (int run = 0; run < 2; ++run) {
+    ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(20);
+    QSplitter* splitter = horizontalSplitter(window);
+    QVERIFY(splitter != nullptr);
+    if (run == 0) {
+      splitter->setSizes({720, expected});
+      QTest::qWait(20);
+      QCOMPARE(overviewWidthOf(window), expected);
+    } else {
+      // Regression: the restore path capped the overview at 480px on
+      // every startup, discarding a wider saved size.
+      QCOMPARE(overviewWidthOf(window), expected);
+      // A narrower choice persists too.
+      expected = 380;
+      splitter->setSizes({900, expected});
+      QTest::qWait(20);
+      QCOMPARE(overviewWidthOf(window), expected);
+    }
+    window.close();  // saves the window state
+    QTest::qWait(10);
+  }
+  {
+    ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(20);
+    QCOMPARE(overviewWidthOf(window), expected);
+  }
+}
+
+void UiTest::overviewWidthSurvivesWideLayoutRestart() {
+  // Regression: quitting in the wide layout saved the log splitter's
+  // one-element sizes (the overview lives in the main splitter there)
+  // over the good journal/overview pair, so the next normal-layout run
+  // lost the chosen overview width. The pair must only be saved (and
+  // restored) in the normal layout, where the overview is in it.
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  const auto horizontalSplitter = [](ui::MainWindow& window) {
+    for (QSplitter* splitter : window.findChildren<QSplitter*>()) {
+      if (splitter->orientation() == Qt::Horizontal &&
+          splitter->count() >= 2) {
+        return splitter;
+      }
+    }
+    return static_cast<QSplitter*>(nullptr);
+  };
+  const auto overviewWidthOf = [](ui::MainWindow& window) {
+    auto* overview = window.findChild<ui::OverviewPane*>();
+    return overview != nullptr ? overview->width() : -1;
+  };
+  const auto layoutAction = [](ui::MainWindow& window, const QString& text) {
+    for (QAction* action : window.findChildren<QAction*>()) {
+      if (action->text() == text) return action;
+    }
+    return static_cast<QAction*>(nullptr);
+  };
+
+  {  // Run 1 (normal): choose a wide overview and quit normally.
+    ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(20);
+    QSplitter* splitter = horizontalSplitter(window);
+    QVERIFY(splitter != nullptr);
+    splitter->setSizes({720, 560});
+    QTest::qWait(20);
+    QCOMPARE(overviewWidthOf(window), 560);
+    window.close();
+    QTest::qWait(10);
+  }
+  {  // Run 2: restores normal at 560, switch to wide, quit there.
+    ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(20);
+    QCOMPARE(overviewWidthOf(window), 560);
+    QAction* wide = layoutAction(window, QStringLiteral("Compare with overview"));
+    QVERIFY(wide != nullptr);
+    wide->trigger();
+    QTest::qWait(20);
+    window.close();
+    QTest::qWait(10);
+  }
+  {  // Run 3: back in wide; switching to normal must restore 560.
+    ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(20);
+    QAction* normal = layoutAction(window, QStringLiteral("Normal"));
+    QVERIFY(normal != nullptr);
+    normal->trigger();
+    QTest::qWait(20);
+    QCOMPARE(overviewWidthOf(window), 560);
+  }
+}
+
+void UiTest::columnWidthsPersistAcrossRuns() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  const auto checkWidths = [](ui::MainWindow& window, bool apply) {
+    auto* overview = window.findChild<ui::OverviewPane*>();
+    QVERIFY(overview != nullptr);
+    auto* tree = overview->findChild<QTreeView*>();
+    QVERIFY(tree != nullptr);
+    const auto tables = window.findChildren<QTableView*>();
+    QVERIFY(tables.size() >= 3);
+    if (apply) {
+      tree->header()->resizeSection(1, 120);
+      tree->header()->resizeSection(2, 80);
+      tree->header()->resizeSection(3, 100);
+      tables.at(0)->horizontalHeader()->resizeSection(2, 110);
+      tables.at(2)->horizontalHeader()->resizeSection(7, 110);
+    } else {
+      QCOMPARE(tree->header()->sectionSize(1), 120);
+      QCOMPARE(tree->header()->sectionSize(2), 80);
+      QCOMPARE(tree->header()->sectionSize(3), 100);
+      QCOMPARE(tables.at(0)->horizontalHeader()->sectionSize(2), 110);
+      QCOMPARE(tables.at(2)->horizontalHeader()->sectionSize(7), 110);
+    }
+  };
+
+  {
+    ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(20);
+    checkWidths(window, true);
+    window.close();
+    QTest::qWait(10);
+  }
+  {
+    ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(20);
+    checkWidths(window, false);
+  }
+}
+
+void UiTest::dialogSizesPersistAndReset() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  {
+    QDialog dialog;
+    ui::applySavedDialogSize(dialog, QStringLiteral("test-dialog"),
+                             {400, 300});
+    QCOMPARE(dialog.size(), QSize(400, 300));
+    dialog.show();
+    dialog.resize(321, 222);
+    dialog.hide();  // the saver writes on hide
+  }
+  {
+    QDialog dialog;
+    ui::applySavedDialogSize(dialog, QStringLiteral("test-dialog"),
+                             {400, 300});
+    QCOMPARE(dialog.size(), QSize(321, 222));
+  }
+
+  // The reset button forgets saved window geometry and dialog sizes.
+  {
+    core::storage::Settings settings;
+    settings.setValue(QStringLiteral("main-window/geometry"),
+                      QStringLiteral("1,2,3,4"));
+    settings.setValue(QStringLiteral("dialogs/settings/size"),
+                      QStringLiteral("800,600"));
+    settings.sync();
+  }
+  ui::SettingsDialog dialog;
+  QPushButton* reset = nullptr;
+  for (QPushButton* button : dialog.findChildren<QPushButton*>()) {
+    if (button->text() == QLatin1String("Reset window and dialog sizes")) {
+      reset = button;
+    }
+  }
+  QVERIFY(reset != nullptr);
+  reset->click();
+  const core::storage::Settings settings;
+  QVERIFY(settings.value(QStringLiteral("main-window/geometry")).isNull());
+  QVERIFY(settings.value(QStringLiteral("dialogs/settings/size")).isNull());
+  QVERIFY(settings.value(QStringLiteral("dialogs/test-dialog/size")).isNull());
 }
 
 void UiTest::toolbarOrderAndLocationStaleness() {

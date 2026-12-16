@@ -1,5 +1,6 @@
 #include "ui/SyncDialog.h"
 
+#include "ui/DialogGeometry.h"
 #include "ui/WindowHints.h"
 
 #include <QCheckBox>
@@ -57,7 +58,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   setWindowTitle(QStringLiteral("Review synchronization"));
   // Wide rather than tall: room for long command and rule lines and for the
   // buttons, and the journal behind it stays visible.
-  resize(1180, 600);
+  applySavedDialogSize(*this, QStringLiteral("sync-review"), {1180, 600});
   if (parent != nullptr) {
     const QRect frame = parent->window()->frameGeometry();
     move(frame.center().x() - width() / 2, frame.top() + 60);

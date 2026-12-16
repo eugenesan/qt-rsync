@@ -180,7 +180,9 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     views_[1]->setColumnHidden(column, column != 4);
   }
   for (int column : {0, 1, 2, 3, 4, 8, 9, 10}) views_[2]->setColumnHidden(column, true);
-  views_[1]->setFixedWidth(92);
+  // Icon-only header (plus the modified count): the pane only needs to
+  // fit the centered checkbox and the right-aligned action glyph.
+  views_[1]->setFixedWidth(58);
   for (QTableView* view : views_) {
     view->verticalHeader()->setDefaultSectionSize(22);
     view->horizontalHeader()->setFixedHeight(
@@ -387,6 +389,42 @@ void ComparisonView::setShowUnchanged(bool show) {
   // Unchanged rows under a folded folder would be counted but never shown.
   if (show) foldAll(false);
   applyFilters();
+}
+
+QList<int> ComparisonView::sourceColumnWidths() const {
+  QList<int> widths;
+  if (views_.isEmpty()) return widths;
+  QHeaderView* header = views_.at(0)->horizontalHeader();
+  for (int column = 0; column < 4; ++column) {
+    widths.append(header->sectionSize(column));
+  }
+  return widths;
+}
+
+QList<int> ComparisonView::destinationColumnWidths() const {
+  QList<int> widths;
+  if (views_.size() < 3) return widths;
+  QHeaderView* header = views_.at(2)->horizontalHeader();
+  for (int column = 5; column < 9; ++column) {
+    widths.append(header->sectionSize(column));
+  }
+  return widths;
+}
+
+void ComparisonView::setSourceColumnWidths(const QList<int>& widths) {
+  if (views_.isEmpty()) return;
+  QHeaderView* header = views_.at(0)->horizontalHeader();
+  for (int i = 0; i < widths.size() && i < 4; ++i) {
+    if (widths.at(i) > 0) header->resizeSection(i, widths.at(i));
+  }
+}
+
+void ComparisonView::setDestinationColumnWidths(const QList<int>& widths) {
+  if (views_.size() < 3) return;
+  QHeaderView* header = views_.at(2)->horizontalHeader();
+  for (int i = 0; i < widths.size() && i < 4; ++i) {
+    if (widths.at(i) > 0) header->resizeSection(5 + i, widths.at(i));
+  }
 }
 
 void ComparisonView::setActionColours(const QVector<QString>& colours) {
@@ -875,7 +913,7 @@ const std::vector<char>& ComparisonView::destinationOnlyBelow() {
 }
 
 void ComparisonView::refreshModifiedCount() {
-  // The Decisions* header counts explicit decisions that differ from what
+  // The Decisions header count shows explicit decisions that differ from what
   // rsync proposed, like core::Decisions::modifiedCount(): a row's own
   // default (Exclude for destination-only, else Include), or for a folder
   // without its own row, Exclude when everything below it is

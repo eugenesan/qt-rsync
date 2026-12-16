@@ -1,5 +1,6 @@
 #include "ui/UseAsLocationDialog.h"
 
+#include "ui/DialogGeometry.h"
 #include "ui/WindowHints.h"
 
 #include <QCheckBox>
@@ -17,8 +18,8 @@ UseAsLocationDialog::UseAsLocationDialog(const QString& relativePath,
                                          QWidget* parent)
     : QDialog(parent) {
   applyCloseOnlyHints(*this);
+  applySavedDialogSize(*this, QStringLiteral("use-as-location"), {560, 260});
   setWindowTitle(QStringLiteral("Use folder as Source or Destination"));
-  resize(560, 260);
 
   auto* layout = new QVBoxLayout(this);
   auto* heading = new QLabel(

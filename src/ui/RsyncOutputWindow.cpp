@@ -25,6 +25,7 @@
 #include "core/Parser.h"
 #include "core/Storage.h"
 #include "model/DataStore.h"
+#include "ui/DialogGeometry.h"
 #include "ui/Icons.h"
 #include "ui/WindowHints.h"
 
@@ -93,7 +94,7 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
   setWindowTitle(QStringLiteral("rsync output"));
   setModal(false);
   applyCloseOnlyHints(*this);
-  resize(900, 540);
+  applySavedDialogSize(*this, QStringLiteral("log-viewer"), {900, 540});
   if (parent != nullptr) {
     const QRect frame = parent->window()->frameGeometry();
     move(frame.center().x() - width() / 2, frame.center().y() - height() / 2);

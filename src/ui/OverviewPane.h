@@ -24,6 +24,10 @@ class OverviewPane : public QWidget {
   // or lost its "Files" row.
   void rebuildForDecision(const model::DataStore& store);
   void setActionColours(const QVector<QString>& colours);
+  // Column widths for persistence across runs (Item column refits to the
+  // remaining width on show, as usual).
+  [[nodiscard]] QList<int> columnWidths() const;
+  void setColumnWidths(const QList<int>& widths);
   // Visual (default): what the comparison shows. Sync: what the plan
   // synchronizes, with what it leaves out under "Not synced".
   void setSyncMode(const model::DataStore& store, bool sync);

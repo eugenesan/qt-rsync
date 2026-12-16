@@ -49,6 +49,12 @@ class ComparisonView : public QWidget {
   // Clears every decision that needs review; one undo step.
   int acceptDefaultsForConflicts();
   void setActionColours(const QVector<QString>& colours);
+  // Visible column widths for persistence across runs (the name columns
+  // refit to the pane widths on show, as usual).
+  [[nodiscard]] QList<int> sourceColumnWidths() const;
+  [[nodiscard]] QList<int> destinationColumnWidths() const;
+  void setSourceColumnWidths(const QList<int>& widths);
+  void setDestinationColumnWidths(const QList<int>& widths);
   void setRootNames(const QString& source, const QString& destination,
                     bool sourceLocal = true, bool destinationLocal = true);
   void selectPath(const QString& path);

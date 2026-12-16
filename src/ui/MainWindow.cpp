@@ -82,6 +82,7 @@
 #include "ui/SettingsDialog.h"
 #include "ui/RsyncOutputWindow.h"
 #include "ui/SyncDialog.h"
+#include "ui/DialogGeometry.h"
 #include "ui/WindowHints.h"
 #include "ui/UseAsLocationDialog.h"
 #include "ui/LockedProfileDialog.h"
@@ -870,6 +871,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   const auto showClearLogsDialog = [this, truncateLog](bool rsyncOnly) {
     QDialog prompt(this);
     applyCloseOnlyHints(prompt);
+    applySavedDialogSize(prompt, QStringLiteral("clear-logs"));
     prompt.setWindowTitle(QStringLiteral("Clear Logs"));
     auto* layout = new QVBoxLayout(&prompt);
     auto* note = new QLabel(
@@ -990,8 +992,8 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   connect(d_->filtersButton, &QAbstractButton::clicked, this, [this]() {
     QDialog dialog(this);
     applyCloseOnlyHints(dialog);
+    applySavedDialogSize(dialog, QStringLiteral("filters"), {640, 560});
     dialog.setWindowTitle(QStringLiteral("Filters"));
-    dialog.resize(640, 560);
     auto* layout = new QVBoxLayout(&dialog);
     auto* note = new QLabel(
         QStringLiteral("Filter rules belong to the current profile. Save or "
@@ -4934,22 +4936,40 @@ void MainWindow::restoreWindowState() {
       settings.value(QStringLiteral("main-window/layout-mode"),
                      QStringLiteral("normal"))
           .toString();
+  const QList<int> logSplitter = core::storage::decodeIntList(
+      settings.value(QStringLiteral("main-window/log-splitter")).toString());
+  // Seed the remembered overview width from the saved split so every
+  // layout (including wide, which fixes the overview width) restores
+  // the size the user chose. The saved split itself is applied verbatim
+  // below: an earlier build capped it at 480px on every startup, which
+  // silently discarded any wider choice.
+  if (logSplitter.size() == 2) d_->overviewWidth = logSplitter.at(1);
   applyLayoutMode(mode);
   const QList<int> splitter = core::storage::decodeIntList(settings.value(
       QStringLiteral("main-window/layout-state-") +
       (d_->layoutMode.isEmpty() ? QStringLiteral("normal") : d_->layoutMode))
                                                                  .toString());
   if (!splitter.isEmpty()) d_->mainSplitter->setSizes(splitter);
-  const QList<int> logSplitter = core::storage::decodeIntList(
-      settings.value(QStringLiteral("main-window/log-splitter")).toString());
-  if (!logSplitter.isEmpty()) {
+  // The saved journal/overview pair only applies in the normal layout;
+  // in wide/focus the overview lives elsewhere (its width comes from
+  // overviewWidth above).
+  if (d_->layoutMode == QStringLiteral("normal") && logSplitter.size() == 2) {
     d_->logSplitter->setSizes(logSplitter);
-    // The overview used to need room for the stats summary; shrink a wider
-    // saved split once so the journal gets the space back.
-    const QList<int> sizes = d_->logSplitter->sizes();
-    if (sizes.size() == 2 && sizes.at(1) > 480) {
-      d_->logSplitter->setSizes({sizes.at(0) + sizes.at(1) - 480, 480});
-    }
+  }
+  if (d_->overview != nullptr) {
+    d_->overview->setColumnWidths(core::storage::decodeIntList(
+        settings.value(QStringLiteral("main-window/overview-columns"))
+            .toString()));
+  }
+  if (d_->comparison != nullptr) {
+    d_->comparison->setSourceColumnWidths(core::storage::decodeIntList(
+        settings.value(QStringLiteral("main-window/comparison-columns-source"))
+            .toString()));
+    d_->comparison->setDestinationColumnWidths(core::storage::decodeIntList(
+        settings
+            .value(QStringLiteral(
+                "main-window/comparison-columns-destination"))
+            .toString()));
   }
 }
 
@@ -4965,8 +4985,28 @@ void MainWindow::saveWindowState() {
   settings.setValue(
       QStringLiteral("main-window/layout-state-") + d_->layoutMode,
       core::storage::encodeIntList(d_->mainSplitter->sizes()));
-  settings.setValue(QStringLiteral("main-window/log-splitter"),
-                    core::storage::encodeIntList(d_->logSplitter->sizes()));
+  // Only the normal layout has the overview inside the log splitter;
+  // saving its sizes in wide/focus (one or zero visible children) would
+  // overwrite the good pair with a one-element list.
+  if (d_->layoutMode == QStringLiteral("normal")) {
+    settings.setValue(QStringLiteral("main-window/log-splitter"),
+                      core::storage::encodeIntList(d_->logSplitter->sizes()));
+  }
+  if (d_->overview != nullptr) {
+    settings.setValue(
+        QStringLiteral("main-window/overview-columns"),
+        core::storage::encodeIntList(d_->overview->columnWidths()));
+  }
+  if (d_->comparison != nullptr) {
+    settings.setValue(QStringLiteral(
+                          "main-window/comparison-columns-source"),
+                      core::storage::encodeIntList(
+                          d_->comparison->sourceColumnWidths()));
+    settings.setValue(QStringLiteral(
+                          "main-window/comparison-columns-destination"),
+                      core::storage::encodeIntList(
+                          d_->comparison->destinationColumnWidths()));
+  }
   settings.sync();
 }
 

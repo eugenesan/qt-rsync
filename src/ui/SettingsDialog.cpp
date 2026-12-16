@@ -1,5 +1,6 @@
 #include "ui/SettingsDialog.h"
 
+#include "ui/DialogGeometry.h"
 #include "ui/WindowHints.h"
 
 #include "core/ExternalTools.h"
@@ -34,9 +35,9 @@ class ExternalToolDialog : public QDialog {
   ExternalToolDialog(QWidget* parent, const core::ExternalTool* tool)
       : QDialog(parent) {
     applyCloseOnlyHints(*this);
+    applySavedDialogSize(*this, QStringLiteral("external-tool"), {560, 460});
     setWindowTitle(tool != nullptr && tool->isDiff ? QStringLiteral("Diff tool")
                                                   : QStringLiteral("External tool"));
-    resize(560, 460);
     auto* layout = new QVBoxLayout(this);
     auto* form = new QVBoxLayout();
     const auto addField = [&](const QString& label, const QString& placeholder,
@@ -184,8 +185,8 @@ void SettingsDialog::showSection(const QString& section) {
 
 SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
   applyCloseOnlyHints(*this);
+  applySavedDialogSize(*this, QStringLiteral("settings"), {720, 600});
   setWindowTitle(QStringLiteral("Settings"));
-  resize(720, 600);
   core::storage::Settings settings;
 
   auto* layout = new QVBoxLayout(this);
@@ -273,6 +274,33 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
       "Show size units (KB, KiB, MB, ...) in italic in displayed sizes."));
   sizesLayout->addRow(QString(), sizeItalicUnits_);
   generalLayout->addWidget(sizesBox);
+
+  auto* resetSizes = new QPushButton(
+      QStringLiteral("Reset window and dialog sizes"), general);
+  resetSizes->setToolTip(QStringLiteral(
+      "Forget the saved main-window geometry, splitter and column sizes "
+      "and every dialog size; defaults apply from the next start (dialogs "
+      "use them when next opened)."));
+  connect(resetSizes, &QPushButton::clicked, this, []() {
+    core::storage::Settings settings;
+    for (const QString& key :
+         {QStringLiteral("main-window/geometry"),
+          QStringLiteral("main-window/maximized"),
+          QStringLiteral("main-window/layout-state-normal"),
+          QStringLiteral("main-window/layout-state-wide"),
+          QStringLiteral("main-window/layout-state-focus"),
+          QStringLiteral("main-window/log-splitter"),
+          QStringLiteral("main-window/overview-columns"),
+          QStringLiteral("main-window/comparison-columns-source"),
+          QStringLiteral("main-window/comparison-columns-destination")}) {
+      settings.remove(key);
+    }
+    for (const QString& key : settings.allKeys()) {
+      if (key.startsWith(QStringLiteral("dialogs/"))) settings.remove(key);
+    }
+    settings.sync();
+  });
+  generalLayout->addWidget(resetSizes);
 
   auto* coloursBox = new QGroupBox(QStringLiteral("Decision colours"), general);
   auto* coloursLayout = new QVBoxLayout(coloursBox);
