@@ -226,13 +226,16 @@ QString ProcessSpec::shellCommand() const {
 }
 
 ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFile,
-                             const QString& rsyncProgram) {
+                             const QString& rsyncProgram, bool fuzzyTree) {
   QStringList args{QStringLiteral("--dry-run"),
                    QStringLiteral("--itemize-changes"),
                    QStringLiteral("--info=progress2"),
                    QStringLiteral("--out-format=") + QLatin1String(outFormat())};
   if (hasRemoteEndpoint(profile)) {
     args << QStringLiteral("-e") << remoteShellArgument();
+  }
+  if (fuzzyTree && profile.transfer.fuzzyTree) {
+    args << QStringLiteral("--fuzzy-tree") << QStringLiteral("--info=copy1");
   }
   args << commonArguments(profile, filterFile);
   // A one-way preview inventories destination-only objects even when the

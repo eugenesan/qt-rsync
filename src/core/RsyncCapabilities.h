@@ -4,9 +4,11 @@
 
 namespace qt_rsync::core::capabilities {
 
-// True when the executable advertises --fuzzy-tree in `rsync --help`.
-// --version reports the same number and protocol for patched and unpatched
-// builds, so the help text is the only cheap local capability signal.
+// True when the executable supports --fuzzy-tree. Validate the option
+// directly with `rsync --fuzzy-tree --help` rather than relying on the
+// help text listing it; fall back to the normal help text only for unusual
+// wrappers where combining the option with --help is rejected. --version
+// reports the same number and protocol for patched and unpatched builds.
 // Results are cached by resolved path + file identity; clearCache() is for
 // tests and for a program replaced while the application is running.
 [[nodiscard]] bool supportsFuzzyTree(const QString& program);

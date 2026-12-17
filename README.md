@@ -534,12 +534,13 @@ qpy-rsync hybrid phase and is documented in ADR-002
 - The test-level N/A list is in [`docs/testing.md`](docs/testing.md).
 - With a patched rsync that supports `--fuzzy-tree`, a profile can choose a
   fuzzy basis in Edit Profile → Transfer options: Off, `--fuzzy` (same
-  directory), `--fuzzy-tree` (whole destination tree) or both. The option is
-  used only for the synchronization command, never for Compare or Verify:
-  moves are reported in the journal after the run rather than estimated in
-  the plan. The startup journal reports the rsync path, version and whether
-  `--fuzzy-tree` is supported; a push to an unpatched remote is retried once
-  without the option.
+  directory), `--fuzzy-tree` (whole destination tree) or both. Compare and
+  synchronization send `--fuzzy-tree` so a remote source or destination is
+  checked before the transfer; an unpatched remote is retried once without
+  the option during compare or sync. Verify and inventory keep their plain
+  output contract. The startup journal reports the local rsync path, version
+  and local `--fuzzy-tree` support, and the journal records the remote check
+  result in colour.
 
 ## Development and debugging
 

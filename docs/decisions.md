@@ -248,11 +248,13 @@ push to an unpatched remote is retried once without the flag when stderr has
 the `--fuzzy-tree: unknown option` signature. An explicit profile
 `--whole-file` suppresses the flag.
 
-The flag is added **only to `buildSyncSpec()`**. Compare and Verify keep their
-`--out-format` contract: a fuzzy dry run reports links, copies and deltas as
-`hf`/`cf`/`>f` records with `NEW => OLD` in the path field, which would break
-the path-keyed decision store. Advisory `found tree basis: OLD => NEW
-(link|copy|delta)` lines are parsed separately, counted and journaled as one
+The flag is added to `buildSyncSpec()` and, when the capability flag is set,
+to `buildCompareSpec()` so the compare dry run checks a remote source or
+destination receiver before synchronization. Both compare and synchronization
+retry once without the flag when the remote rejects it, and remember the peer
+for the current locations. Verify keeps its plain `--out-format` contract.
+Advisory `found tree basis: OLD => NEW (link|copy|delta)` lines are parsed
+separately, counted and journaled as one
 aggregate after synchronization; itemized changes remain authoritative. The
 `--stats` line `Number of 4 KiB logical blocks touched:` joins the journal
 summary set. No pre-sync data-savings estimate is offered by the comparison:

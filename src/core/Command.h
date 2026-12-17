@@ -44,14 +44,15 @@ QHash<QString, QString> askpassEnvironment(const QProcessEnvironment& host,
 // explicit path is reported in ProcessSpec::error, never replaced by "rsync".
 ProcessSpec buildCompareSpec(const SyncProfile& profile,
                              const QString& filterFile = {},
-                             const QString& rsyncProgram = QStringLiteral("rsync"));
+                             const QString& rsyncProgram = QStringLiteral("rsync"),
+                             bool fuzzyTree = false);
 ProcessSpec buildVerifySpec(const SyncProfile& profile,
                             const QString& filterFile = {},
                             const QString& rsyncProgram = QStringLiteral("rsync"));
-// Fuzzy options are profile transfer options and are added only to the sync
-// command: --fuzzy when the profile requests it, and --fuzzy-tree (plus
-// --info=copy1) when the profile requests it and the local rsync is capable.
-// Compare and verify keep their stable output contract.
+// Fuzzy options are profile transfer options. --fuzzy is added only to the
+// sync command; --fuzzy-tree (plus --info=copy1) is added to sync and, when
+// the capability flag is set, to the compare dry run too so the remote
+// receiver is checked before synchronization. Verify keeps its contract.
 ProcessSpec buildSyncSpec(const SyncProfile& profile,
                           const QString& filterFile = {},
                           const QString& rsyncProgram = QStringLiteral("rsync"),

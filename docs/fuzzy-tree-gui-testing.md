@@ -160,7 +160,7 @@ reflink root the same case reports `(delta)` instead, since cloning wins.
 
 Keep the profile's `--fuzzy-tree` choice, relaunch with
 `--rsync-path "$O"`, and inspect the startup journal: it should report
-`rsync --fuzzy-tree: not supported`. Compare and open the review dialog; the
+`Local rsync --fuzzy-tree: not supported`. Compare and open the review dialog; the
 command must **not** contain `--fuzzy-tree` or `--info=copy1`. This is the
 guard that keeps pushes to ordinary rsync servers working.
 

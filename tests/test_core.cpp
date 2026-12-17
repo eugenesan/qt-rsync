@@ -115,7 +115,7 @@ class CoreTest : public QObject {
   void sshEndpointsUseSetsidAndRemoteShell();
   void rsyncProgramOverrideAppliesToLocalAndRemoteSpecs();
   void invalidAbsoluteRsyncProgramIsRefused();
-  void fuzzyTreeFlagIsSyncOnly();
+  void fuzzyTreeFlagIsSyncAndCompare();
   void fuzzyTreeCapabilityAndFallbackSignature();
 
   // rsync output parser
@@ -1077,7 +1077,7 @@ void CoreTest::invalidAbsoluteRsyncProgramIsRefused() {
   QVERIFY(!expanded.error.isEmpty());
 }
 
-void CoreTest::fuzzyTreeFlagIsSyncOnly() {
+void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
   SyncProfile profile = testProfile();
   const auto plain = buildSyncSpec(profile);
   QVERIFY(!plain.arguments.contains(QStringLiteral("--fuzzy-tree")));
@@ -1110,9 +1110,31 @@ void CoreTest::fuzzyTreeFlagIsSyncOnly() {
   QVERIFY(whole.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(whole.arguments.contains(QStringLiteral("--whole-file")));
 
-  // Compare, verify, listing and diff fetch keep their output contract.
+  // Compare accepts the fuzzy-tree capability flag; verify, listing and
+  // diff fetch keep their output contract.
+  const auto compareFuzzy =
+      buildCompareSpec(profile, {}, QStringLiteral("rsync"), true);
+  QVERIFY(compareFuzzy.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(compareFuzzy.arguments.contains(QStringLiteral("--info=copy1")));
+  QVERIFY(!buildCompareSpec(profile).arguments.contains(
+      QStringLiteral("--fuzzy-tree")));
+  // Either remote endpoint gets the same compare capability flag.
+  SyncProfile remoteSource = profile;
+  remoteSource.transfer.wholeFile = false;
+  remoteSource.source.kind = EndpointKind::Ssh;
+  remoteSource.source.host = QStringLiteral("example");
+  remoteSource.source.path = QStringLiteral("/home/user/src");
+  QVERIFY(buildCompareSpec(remoteSource, {}, QStringLiteral("rsync"), true)
+              .arguments.contains(QStringLiteral("--fuzzy-tree")));
+  SyncProfile remoteDestination = profile;
+  remoteDestination.transfer.wholeFile = false;
+  remoteDestination.destination.kind = EndpointKind::Ssh;
+  remoteDestination.destination.host = QStringLiteral("example");
+  remoteDestination.destination.path = QStringLiteral("/home/user/dst");
+  QVERIFY(buildCompareSpec(remoteDestination, {}, QStringLiteral("rsync"), true)
+              .arguments.contains(QStringLiteral("--fuzzy-tree")));
   for (const QStringList& args :
-       {buildCompareSpec(profile).arguments, buildVerifySpec(profile).arguments,
+       {buildVerifySpec(profile).arguments,
         buildInventorySpec(profile, profile.source).arguments,
         buildFetchSpec(profile, profile.source, QStringLiteral("f"),
                        QStringLiteral("/tmp/f")).arguments}) {
@@ -1146,6 +1168,22 @@ void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
   QCOMPARE(resolvedProgram(program), program);
   QCOMPARE(resolvedProgram(QStringLiteral("qt-rsync-no-such-rsync")),
            QStringLiteral("qt-rsync-no-such-rsync"));
+  QCOMPARE(resolvedProgram(QStringLiteral("~/qt-rsync-no-such-rsync")),
+           QDir::homePath() + QStringLiteral("/qt-rsync-no-such-rsync"));
+
+  // A "~/" program path must be expanded for both probes, like the command
+  // builder does. Previously only the cache key was resolved, so QProcess
+  // tried to execute a literal "~/..." path and reported no capability.
+  const QByteArray oldHome = qgetenv("HOME");
+  qputenv("HOME", dir.path().toUtf8());
+  clearCache();
+  const QString tildeProgram = QStringLiteral("~/fake-rsync");
+  QCOMPARE(resolvedProgram(tildeProgram), program);
+  QVERIFY(supportsFuzzyTree(tildeProgram));
+  QCOMPARE(versionLine(tildeProgram),
+           QStringLiteral("rsync  version 3.5.2  protocol version 33"));
+  qputenv("HOME", oldHome);
+  clearCache();
 
   QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate));
   file.write("#!/bin/sh\nprintf '%s\\n' 'rsync 3.5.2'\n");
@@ -1153,6 +1191,40 @@ void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
   clearCache();
   QVERIFY(!supportsFuzzyTree(program));
   QVERIFY(!supportsFuzzyTree(dir.path() + QStringLiteral("/absent")));
+
+  // Some patched builds accept --fuzzy-tree although the generated help
+  // text omits it. The direct option validation must still recognize it.
+  const QString hiddenHelp =
+      dir.path() + QStringLiteral("/hidden-help-rsync");
+  QFile hidden(hiddenHelp);
+  QVERIFY(hidden.open(QIODevice::WriteOnly | QIODevice::Text));
+  hidden.write("#!/bin/sh\n"
+               "case \"$1\" in\n"
+               "  --fuzzy-tree) echo 'Usage: rsync [OPTION]... SRC DEST'; exit 0 ;;\n"
+               "  --help) echo 'Usage: rsync [OPTION]... SRC DEST'; exit 0 ;;\n"
+               "  --version) echo 'rsync  version 3.5.2  protocol version 33'; exit 0 ;;\n"
+               "esac\n"
+               "exit 1\n");
+  hidden.close();
+  hidden.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  clearCache();
+  QVERIFY(supportsFuzzyTree(hiddenHelp));
+
+  // An unpatched binary rejects --fuzzy-tree before showing help.
+  QFile unpatched(hiddenHelp);
+  QVERIFY(unpatched.open(QIODevice::WriteOnly | QIODevice::Text |
+                         QIODevice::Truncate));
+  unpatched.write("#!/bin/sh\n"
+                  "if [ \"$1\" = '--fuzzy-tree' ]; then\n"
+                  "  echo 'rsync: --fuzzy-tree: unknown option' >&2; exit 1; fi\n"
+                  "echo 'Usage: rsync [OPTION]... SRC DEST'\n"
+                  "exit 0\n");
+  unpatched.close();
+  unpatched.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                           QFileDevice::ExeOwner);
+  clearCache();
+  QVERIFY(!supportsFuzzyTree(hiddenHelp));
 
   const QString unknown = QStringLiteral(
       "rsync: on remote machine: --fuzzy-tree: unknown option");
