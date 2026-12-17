@@ -7,6 +7,7 @@
 
 class QCheckBox;
 class QLabel;
+class QKeyEvent;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
@@ -24,12 +25,15 @@ namespace qt_rsync::ui {
 class RsyncOutputWindow : public QDialog {
   Q_OBJECT
  public:
-  explicit RsyncOutputWindow(QWidget* parent = nullptr);
+  explicit RsyncOutputWindow(QWidget* parent = nullptr, bool embedded = false);
 
   // Clears the view, shows the command and makes the window visible.
   void beginRun(const QString& title, const QString& commandLine);
   // Loads an existing log file (last 16 MB at most) and shows it.
-  void showLogFile(const QString& title, const QString& path);
+  // rsyncLoggingDisabled adds an orange note after the file name when the
+  // raw rsync log is shown while logging is turned off.
+  void showLogFile(const QString& title, const QString& path,
+                   bool rsyncLoggingDisabled = false);
   void appendLine(const QString& line);
   void appendLines(const QStringList& lines);
   void finishRun(const QString& status);
@@ -40,6 +44,24 @@ class RsyncOutputWindow : public QDialog {
   void setActionColours(const QVector<QString>& colours);
   [[nodiscard]] QString text() const;
   [[nodiscard]] bool followTail() const;
+  [[nodiscard]] bool isEmbedded() const { return embedded_; }
+  // Docked mode: the main window's search bar drives this viewer.
+  void setDockedSearchQuery(const QString& text);
+  void stepDockedSearch(int direction, bool focusResult);
+  [[nodiscard]] int dockedSearchCount() const {
+    return searchMatches_.size();
+  }
+  [[nodiscard]] QString dockedSearchStatus() const;
+
+ signals:
+  // Emitted when the embedded viewer's Close button asks to return to the
+  // comparison pane.
+  void closed();
+  void searchStateChanged();
+
+ protected:
+  void closeEvent(QCloseEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
 
  private:
   enum class Mode { Tail, Viewer };
@@ -77,6 +99,8 @@ class RsyncOutputWindow : public QDialog {
   QString searchText_;
   QTimer* scrollTimer_ = nullptr;
   QCheckBox* follow_ = nullptr;
+  QLabel* pathLabel_ = nullptr;
+  QLabel* logDisabledLabel_ = nullptr;
   QLabel* status_ = nullptr;
   QPushButton* reload_ = nullptr;
   QToolButton* navStart_ = nullptr;
@@ -93,6 +117,7 @@ class RsyncOutputWindow : public QDialog {
   // shifted); the next entry navigation rebuilds the index first.
   bool entryBlocksStale_ = false;
   Mode mode_ = Mode::Tail;
+  bool embedded_ = false;
 };
 
 }  // namespace qt_rsync::ui

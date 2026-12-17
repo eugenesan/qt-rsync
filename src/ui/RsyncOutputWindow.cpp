@@ -3,16 +3,21 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QCloseEvent>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QShortcut>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSizePolicy>
 #include <QStyle>
 #include <QTextBlock>
 #include <QTextCharFormat>
@@ -27,6 +32,7 @@
 #include "model/DataStore.h"
 #include "ui/DialogGeometry.h"
 #include "ui/Icons.h"
+#include "ui/LineFormat.h"
 #include "ui/WindowHints.h"
 
 namespace qt_rsync::ui {
@@ -41,10 +47,6 @@ const QVector<QString>& defaultActionColours() {
                                         QStringLiteral("#a05020")};
   return colours;
 }
-constexpr int kCreate = 0;
-constexpr int kUpdateContent = 1;
-constexpr int kUpdateMetadata = 2;
-constexpr int kDelete = 3;
 // The view document is capped (see setMaximumBlockCount in the ctor), so
 // loading or appending more lines than that only feeds the per-insert
 // front-drop, which is quadratic. Viewer loads keep the newest lines that
@@ -89,45 +91,91 @@ bool isEntryStart(const QString& line) {
 }
 }  // namespace
 
-RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
+RsyncOutputWindow::RsyncOutputWindow(QWidget* parent, bool embedded)
+    : QDialog(parent), embedded_(embedded) {
   actionColours_ = defaultActionColours();
-  setWindowTitle(QStringLiteral("rsync output"));
-  setModal(false);
-  applyCloseOnlyHints(*this);
-  applySavedDialogSize(*this, QStringLiteral("log-viewer"), {900, 540});
-  if (parent != nullptr) {
-    const QRect frame = parent->window()->frameGeometry();
-    move(frame.center().x() - width() / 2, frame.center().y() - height() / 2);
+  if (embedded_) {
+    setWindowFlags(Qt::Widget);
+  } else {
+    setWindowTitle(QStringLiteral("rsync output"));
+    setModal(false);
+    applyCloseOnlyHints(*this);
+    applySavedDialogSize(*this, QStringLiteral("log-viewer"), {900, 540});
+    if (parent != nullptr) {
+      const QRect frame = parent->window()->frameGeometry();
+      move(frame.center().x() - width() / 2,
+           frame.center().y() - height() / 2);
+    }
   }
 
   auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(4, 2, 4, 2);
+  layout->setSpacing(2);
 
-  // Search field, mirroring the main window's: prev/next buttons and a
-  // match-count status appear while searching, typing is debounced, and
-  // Enter jumps to the next match (Shift+Enter to the previous one).
-  auto* searchRow = new QHBoxLayout();
+  const int barHeight = qMax(22, fontMetrics().height() + 4);
+  auto* topBar = new QHBoxLayout();
+  topBar->setContentsMargins(0, 0, 0, 0);
+  topBar->setSpacing(3);
+
+  // Left: the log path label/status. Show the file name in full and keep
+  // the complete path in the tooltip so the toolbar never clips the name.
+  pathLabel_ = new QLabel(this);
+  pathLabel_->setObjectName(QStringLiteral("rsync-output-path"));
+  pathLabel_->setTextFormat(Qt::PlainText);
+  pathLabel_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+  pathLabel_->hide();
+  topBar->addWidget(pathLabel_);
+  logDisabledLabel_ = new QLabel(QStringLiteral("(rsync log disabled)"), this);
+  logDisabledLabel_->setObjectName(QStringLiteral("rsync-output-log-disabled"));
+  logDisabledLabel_->setTextFormat(Qt::PlainText);
+  logDisabledLabel_->setSizePolicy(QSizePolicy::Preferred,
+                                   QSizePolicy::Preferred);
+  QPalette disabledPalette = logDisabledLabel_->palette();
+  disabledPalette.setColor(QPalette::WindowText,
+                           QColor(QStringLiteral("#D97706")));
+  logDisabledLabel_->setPalette(disabledPalette);
+  logDisabledLabel_->setToolTip(QStringLiteral(
+      "The raw rsync log is currently disabled. Enable logging and Log raw "
+      "rsync output in Settings > Logging to keep it up to date."));
+  logDisabledLabel_->hide();
+  topBar->addWidget(logDisabledLabel_);
+  status_ = new QLabel(this);
+  status_->setObjectName(QStringLiteral("rsync-output-status"));
+  status_->setTextFormat(Qt::PlainText);
+  status_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+  topBar->addWidget(status_);
+  topBar->addStretch(1);
+
+  // Center: the standalone search field lives in the toolbar. The docked
+  // viewer hides these widgets and uses the main window's search bar.
   searchPrev_ = new QToolButton(this);
   searchPrev_->setIcon(icons::toolbarIcon(QStringLiteral("search-previous")));
   searchPrev_->setAccessibleName(QStringLiteral("Previous log search match"));
   searchPrev_->setToolTip(QStringLiteral("Previous match (Ctrl+Shift+G)"));
+  searchPrev_->setIconSize(QSize(16, 16));
+  searchPrev_->setFixedSize(barHeight, barHeight);
   searchPrev_->hide();
   connect(searchPrev_, &QToolButton::clicked, this,
           &RsyncOutputWindow::findPrevious);
-  searchRow->addWidget(searchPrev_);
+  topBar->addWidget(searchPrev_);
   searchNext_ = new QToolButton(this);
   searchNext_->setIcon(icons::toolbarIcon(QStringLiteral("search-next")));
   searchNext_->setAccessibleName(QStringLiteral("Next log search match"));
   searchNext_->setToolTip(QStringLiteral("Next match (Ctrl+G)"));
+  searchNext_->setIconSize(QSize(16, 16));
+  searchNext_->setFixedSize(barHeight, barHeight);
   searchNext_->hide();
   connect(searchNext_, &QToolButton::clicked, this,
           &RsyncOutputWindow::findNext);
-  searchRow->addWidget(searchNext_);
+  topBar->addWidget(searchNext_);
   searchEdit_ = new QLineEdit(this);
   searchEdit_->setObjectName(QStringLiteral("log-search-edit"));
   searchEdit_->installEventFilter(this);
   searchEdit_->setPlaceholderText(QStringLiteral("Search the log..."));
   searchEdit_->setClearButtonEnabled(true);
-  searchEdit_->setMinimumWidth(120);
+  searchEdit_->setMinimumWidth(160);
+  searchEdit_->setMaximumWidth(320);
+  searchEdit_->setFixedHeight(barHeight);
   searchEdit_->setToolTip(
       QStringLiteral(
           "Find text in the log, as plain text or a shell pattern "
@@ -136,63 +184,17 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
           "expression. Enter jumps to the next match, Shift+Enter to "
           "the previous one, Ctrl+G repeats it from anywhere.\n\n"
           "Shortcut: Ctrl+F"));
-  searchRow->addWidget(searchEdit_, 1);
+  topBar->addWidget(searchEdit_);
   searchStatus_ = new QLabel(this);
   searchStatus_->setObjectName(QStringLiteral("log-search-status"));
   searchStatus_->setToolTip(QStringLiteral("Search matches in the log"));
   searchStatus_->setMinimumWidth(52);
   searchStatus_->hide();
-  searchRow->addWidget(searchStatus_);
-  layout->addLayout(searchRow);
+  topBar->addWidget(searchStatus_);
 
-  searchTimer_ = new QTimer(this);
-  searchTimer_->setSingleShot(true);
-  searchTimer_->setInterval(250);
-  connect(searchTimer_, &QTimer::timeout, this, [this]() {
-    refreshSearchMatches();
-    if (!searchMatches_.isEmpty()) stepSearch(1, false);
-  });
-  connect(searchEdit_, &QLineEdit::textChanged, this,
-          [this](const QString&) { searchTimer_->start(); });
-  connect(searchEdit_, &QLineEdit::returnPressed, this,
-          &RsyncOutputWindow::findNext);
-  auto* focusSearch = new QShortcut(QKeySequence(QStringLiteral("Ctrl+F")), this);
-  connect(focusSearch, &QShortcut::activated, this, [this]() {
-    searchEdit_->setFocus(Qt::ShortcutFocusReason);
-    searchEdit_->selectAll();
-  });
-  auto* nextSearch = new QShortcut(QKeySequence(QStringLiteral("Ctrl+G")), this);
-  connect(nextSearch, &QShortcut::activated, this,
-          &RsyncOutputWindow::findNext);
-  auto* prevSearch =
-      new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+G")), this);
-  connect(prevSearch, &QShortcut::activated, this,
-          &RsyncOutputWindow::findPrevious);
-
-  view_ = new QPlainTextEdit(this);
-  view_->setObjectName(QStringLiteral("rsync-output-view"));
-  view_->setReadOnly(true);
-  view_->setMaximumBlockCount(kMaxDocumentBlocks);
-  // No wrapping: laying out wrapped lines for a long tail is the expensive
-  // part on a big sync, and a terminal-style view scrolls sideways instead.
-  view_->setLineWrapMode(QPlainTextEdit::NoWrap);
-  view_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-  layout->addWidget(view_, 1);
-
-  // One reused timer for follow-scrolls: restarting it coalesces a burst of
-  // appended lines into a single scroll instead of one timer per line.
-  scrollTimer_ = new QTimer(this);
-  scrollTimer_->setSingleShot(true);
-  connect(scrollTimer_, &QTimer::timeout, this, [this]() {
-    if (!followTail()) return;
-    auto* bar = view_->verticalScrollBar();
-    if (bar != nullptr) bar->setValue(bar->maximum());
-  });
-
-  auto* bottom = new QHBoxLayout();
-  status_ = new QLabel(this);
-  status_->setObjectName(QStringLiteral("rsync-output-status"));
-  bottom->addWidget(status_, 1);
+  // Entry navigation sits centered in the gap between the search controls
+  // and Follow, away from the log path label.
+  topBar->addStretch(1);
   const auto addNavButton =
       [&](QToolButton*& button, const QString& name, const QString& tip,
           QStyle::StandardPixmap icon, auto slot) {
@@ -202,9 +204,11 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
         button->setToolTip(tip);
         button->setAutoRaise(true);
         button->setIcon(style()->standardIcon(icon));
+        button->setIconSize(QSize(16, 16));
+        button->setFixedSize(barHeight, barHeight);
         button->setVisible(false);
         connect(button, &QToolButton::clicked, this, slot);
-        bottom->addWidget(button);
+        topBar->addWidget(button);
       };
   addNavButton(navStart_, QStringLiteral("log-viewer-start"),
                QStringLiteral("Jump to the beginning of the log"),
@@ -218,46 +222,108 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent) : QDialog(parent) {
   addNavButton(navEnd_, QStringLiteral("log-viewer-end"),
                QStringLiteral("Jump to the end of the log"),
                QStyle::SP_MediaSkipForward, [this]() { jumpToLast(); });
-  reload_ = new QPushButton(QStringLiteral("Reload"), this);
-  reload_->setObjectName(QStringLiteral("log-viewer-reload"));
-  reload_->setToolTip(QStringLiteral(
-      "Reload the log file from disk. New lines also arrive automatically "
-      "while this viewer is open."));
-  reload_->setVisible(false);
-  connect(reload_, &QPushButton::clicked, this,
-          [this]() { reloadLogFile(); });
-  bottom->addWidget(reload_);
+  topBar->addStretch(1);
+
+  // Right: follow, reload, clear/copy/close. Follow sits before Reload.
   tailTimer_ = new QTimer(this);
   tailTimer_->setInterval(750);
   connect(tailTimer_, &QTimer::timeout, this,
           [this]() { appendNewLogData(); });
-  follow_ = new QCheckBox(QStringLiteral("Follow tail"), this);
+  follow_ = new QCheckBox(QStringLiteral("Follow"), this);
   follow_->setObjectName(QStringLiteral("rsync-output-follow"));
   follow_->setChecked(true);
+  follow_->setMaximumHeight(barHeight);
   follow_->setToolTip(QStringLiteral(
       "Keep the newest output at the bottom. Uncheck or scroll up to read "
       "earlier output while the run continues."));
   connect(follow_, &QCheckBox::toggled, this, [this](bool on) {
     if (on) scrollToBottomIfFollowing(true);
   });
-  bottom->addWidget(follow_);
+  topBar->addWidget(follow_);
+  reload_ = new QPushButton(QStringLiteral("Reload"), this);
+  reload_->setObjectName(QStringLiteral("log-viewer-reload"));
+  reload_->setFixedHeight(barHeight);
+  reload_->setToolTip(QStringLiteral(
+      "Reload the log file from disk. New lines also arrive automatically "
+      "while this viewer is open."));
+  reload_->setVisible(false);
+  connect(reload_, &QPushButton::clicked, this,
+          [this]() { reloadLogFile(); });
+  topBar->addWidget(reload_);
   auto* clear = new QPushButton(QStringLiteral("Clear"), this);
   clear->setObjectName(QStringLiteral("rsync-output-clear"));
+  clear->setFixedHeight(barHeight);
   connect(clear, &QPushButton::clicked, this, [this]() {
     view_->clear();
     if (!searchText_.isEmpty()) searchTimer_->start();
   });
-  bottom->addWidget(clear);
+  topBar->addWidget(clear);
   auto* copy = new QPushButton(QStringLiteral("Copy all"), this);
   copy->setObjectName(QStringLiteral("rsync-output-copy"));
+  copy->setFixedHeight(barHeight);
   connect(copy, &QPushButton::clicked, this,
           [this]() { QApplication::clipboard()->setText(view_->toPlainText()); });
-  bottom->addWidget(copy);
+  topBar->addWidget(copy);
   auto* close = new QPushButton(QStringLiteral("Close"), this);
   close->setObjectName(QStringLiteral("rsync-output-close"));
+  close->setFixedHeight(barHeight);
   connect(close, &QPushButton::clicked, this, &QDialog::close);
-  bottom->addWidget(close);
-  layout->addLayout(bottom);
+  topBar->addWidget(close);
+  layout->addLayout(topBar);
+
+  searchTimer_ = new QTimer(this);
+  searchTimer_->setSingleShot(true);
+  searchTimer_->setInterval(250);
+  connect(searchTimer_, &QTimer::timeout, this, [this]() {
+    refreshSearchMatches();
+    if (!searchMatches_.isEmpty()) stepSearch(1, false);
+  });
+  connect(searchEdit_, &QLineEdit::textChanged, this,
+          [this](const QString&) { searchTimer_->start(); });
+  connect(searchEdit_, &QLineEdit::returnPressed, this,
+          &RsyncOutputWindow::findNext);
+  if (embedded_) {
+    // The docked viewer shares the main window's search field and shortcuts.
+    searchPrev_->hide();
+    searchNext_->hide();
+    searchEdit_->hide();
+    searchStatus_->hide();
+  } else {
+    auto* focusSearch =
+        new QShortcut(QKeySequence(QStringLiteral("Ctrl+F")), this);
+    connect(focusSearch, &QShortcut::activated, this, [this]() {
+      searchEdit_->setFocus(Qt::ShortcutFocusReason);
+      searchEdit_->selectAll();
+    });
+    auto* nextSearch =
+        new QShortcut(QKeySequence(QStringLiteral("Ctrl+G")), this);
+    connect(nextSearch, &QShortcut::activated, this,
+            &RsyncOutputWindow::findNext);
+    auto* prevSearch =
+        new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+G")), this);
+    connect(prevSearch, &QShortcut::activated, this,
+            &RsyncOutputWindow::findPrevious);
+  }
+
+  view_ = new QPlainTextEdit(this);
+  view_->setObjectName(QStringLiteral("rsync-output-view"));
+  view_->setReadOnly(true);
+  view_->setMaximumBlockCount(kMaxDocumentBlocks);
+  // No wrapping: laying out wrapped lines for a long tail is the expensive
+  // part on a big sync, and a terminal-style view scrolls sideways instead.
+  view_->setLineWrapMode(QPlainTextEdit::NoWrap);
+  view_->setFont(QFontDatabase::systemFont(QFontDatabase::SystemFont::FixedFont));
+  layout->addWidget(view_, 1);
+
+  // One reused timer for follow-scrolls: restarting it coalesces a burst of
+  // appended lines into a single scroll instead of one timer per line.
+  scrollTimer_ = new QTimer(this);
+  scrollTimer_->setSingleShot(true);
+  connect(scrollTimer_, &QTimer::timeout, this, [this]() {
+    if (!followTail()) return;
+    auto* bar = view_->verticalScrollBar();
+    if (bar != nullptr) bar->setValue(bar->maximum());
+  });
 }
 
 void RsyncOutputWindow::beginRun(const QString& title,
@@ -276,7 +342,11 @@ void RsyncOutputWindow::beginRun(const QString& title,
   baseTitle_ = title;
   setWindowTitle(QStringLiteral("rsync output — %1").arg(title));
   view_->clear();
+  pathLabel_->clear();
+  pathLabel_->hide();
+  logDisabledLabel_->hide();
   follow_->setChecked(true);
+  status_->show();
   status_->setText(QStringLiteral("Running…"));
   if (!commandLine.isEmpty()) {
     appendLine(QStringLiteral("$ ") + commandLine);
@@ -291,12 +361,15 @@ void RsyncOutputWindow::beginRun(const QString& title,
     setWindowState(Qt::WindowNoState);
     if (!normalSize.isEmpty()) resize(normalSize);
   }
-  show();
-  raise();
-  activateWindow();
+  if (!embedded_) {
+    show();
+    raise();
+    activateWindow();
+  }
 }
 
-void RsyncOutputWindow::showLogFile(const QString& title, const QString& path) {
+void RsyncOutputWindow::showLogFile(const QString& title, const QString& path,
+                                    bool rsyncLoggingDisabled) {
   mode_ = Mode::Viewer;
   baseTitle_ = title;
   logPath_ = path;
@@ -304,6 +377,14 @@ void RsyncOutputWindow::showLogFile(const QString& title, const QString& path) {
   follow_->setVisible(true);
   follow_->setChecked(false);
   reload_->setVisible(true);
+  const QString nativePath = QDir::toNativeSeparators(path);
+  pathLabel_->setText(
+      QStringLiteral("Log: %1").arg(QFileInfo(path).fileName()));
+  pathLabel_->setToolTip(nativePath);
+  pathLabel_->show();
+  logDisabledLabel_->setVisible(rsyncLoggingDisabled);
+  status_->clear();
+  status_->hide();
   for (QToolButton* button : {navStart_, navPrev_, navNext_, navEnd_}) {
     button->setVisible(true);
   }
@@ -320,9 +401,28 @@ void RsyncOutputWindow::showLogFile(const QString& title, const QString& path) {
     setWindowState(Qt::WindowNoState);
     if (!normalSize.isEmpty()) resize(normalSize);
   }
-  show();
-  raise();
-  activateWindow();
+  if (!embedded_) {
+    show();
+    raise();
+    activateWindow();
+  }
+}
+
+void RsyncOutputWindow::closeEvent(QCloseEvent* event) {
+  QDialog::closeEvent(event);
+  if (embedded_) emit closed();
+}
+
+void RsyncOutputWindow::keyPressEvent(QKeyEvent* event) {
+  // QDialog's default Esc handling calls reject()/hide(), which closes a
+  // docked viewer's widget without emitting closeEvent(). Route Esc through
+  // close() so the main window can restore the comparison pane.
+  if (embedded_ && event->key() == Qt::Key_Escape) {
+    event->accept();
+    close();
+    return;
+  }
+  QDialog::keyPressEvent(event);
 }
 
 void RsyncOutputWindow::loadLogFile() {
@@ -331,7 +431,8 @@ void RsyncOutputWindow::loadLogFile() {
   logOffset_ = 0;
   QFile file(logPath_);
   if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-    status_->setText(QStringLiteral("Could not open %1").arg(logPath_));
+    status_->setText(QStringLiteral("Could not open log file"));
+    status_->show();
     return;
   }
   constexpr qint64 kMaxViewerBytes = 16 * 1024 * 1024;
@@ -363,11 +464,14 @@ void RsyncOutputWindow::loadLogFile() {
   }
   appendLines(display);
   rebuildEntryBlocks();
-  status_->setText(truncated || lineTruncated
-                       ? QStringLiteral("%1 (showing the last %2 lines)")
-                             .arg(logPath_)
-                             .arg(display.size())
-                       : logPath_);
+  if (truncated || lineTruncated) {
+    status_->setText(
+        QStringLiteral("Showing the last %1 lines").arg(display.size()));
+    status_->show();
+  } else {
+    status_->clear();
+    status_->hide();
+  }
   jumpToLast();
 }
 
@@ -508,89 +612,7 @@ void RsyncOutputWindow::setActionColours(const QVector<QString>& colours) {
 }
 
 QTextCharFormat RsyncOutputWindow::formatForLine(const QString& line) const {
-  QTextCharFormat format;
-  format.setForeground(view_->palette().color(QPalette::Text));
-  const auto setColour = [&format](const QColor& colour) {
-    if (colour.isValid()) format.setForeground(colour);
-  };
-  const auto actionColour = [this](int index) {
-    if (index < 0 || index >= actionColours_.size()) return QColor();
-    const QString& hex = actionColours_.at(index);
-    return hex.isEmpty() ? QColor() : QColor(hex);
-  };
-
-  if (line.startsWith(QLatin1String("$ ")) ||
-      line.startsWith(QLatin1String("[qt-rsync:")) ||
-      line.startsWith(QLatin1String("====="))) {
-    setColour(QColor(QStringLiteral("#D97706")));
-    format.setFontWeight(QFont::Bold);
-    return format;
-  }
-  // Brighten the fixed colours on a dark palette so they stay readable
-  // under Breeze Dark as well as on the light theme.
-  const QColor base = view_->palette().color(QPalette::Base);
-  const bool darkBackground =
-      (base.red() * 299 + base.green() * 587 + base.blue() * 114) / 255 < 128;
-  if (line.startsWith(QLatin1String("backed up ")) ||
-      line.contains(QLatin1String("backup_dir is"))) {
-    const char* hex = darkBackground ? "#F472B6" : "#DB2777";
-    setColour(QColor(QLatin1String(hex)));
-    return format;
-  }
-  if ((line.startsWith(QLatin1String("found tree basis:")) ||
-       line.startsWith(QLatin1String("verified tree basis:"))) &&
-      core::parseTreeBasisLine(line).has_value()) {
-    const char* hex = darkBackground ? "#60A5FA" : "#2563EB";
-    setColour(QColor(QLatin1String(hex)));
-    return format;
-  }
-  if ((line.contains(QLatin1String("to-chk=")) ||
-       line.contains(QLatin1String("ir-chk="))) &&
-      core::parseSyncProgress(line).has_value()) {
-    const char* hex = darkBackground ? "#9CA3AF" : "#6B7280";
-    setColour(QColor(QLatin1String(hex)));
-    format.setFontItalic(true);
-    return format;
-  }
-
-  // Itemized lines reach this window as "<code> <path>".
-  const int split = line.indexOf(QLatin1Char(' '));
-  if (split > 0) {
-    const QString code = line.left(split);
-    if (code == QLatin1String("*deleting")) {
-      setColour(actionColour(kDelete));
-      return format;
-    }
-    if (code.size() >= 11) {
-      const QString attributes = code.mid(2, 9);
-      if (attributes.contains(QLatin1Char('+'))) {
-        setColour(actionColour(kCreate));
-        return format;
-      }
-      const QChar marker = code.at(0);
-      if (marker == QLatin1Char('>') || marker == QLatin1Char('<') ||
-          marker == QLatin1Char('c') || marker == QLatin1Char('h')) {
-        setColour(actionColour(kUpdateContent));
-        return format;
-      }
-      setColour(actionColour(kUpdateMetadata));
-      return format;
-    }
-  }
-
-  // Everything else follows the journal severity colours.
-  if (line.contains(QStringLiteral("fail"), Qt::CaseInsensitive) ||
-      line.contains(QStringLiteral("error"), Qt::CaseInsensitive) ||
-      line.contains(QStringLiteral("cancel"), Qt::CaseInsensitive) ||
-      line.contains(QStringLiteral("mismatch"), Qt::CaseInsensitive)) {
-    setColour(QColor(QStringLiteral("#DC2626")));
-  } else if (line.contains(QStringLiteral("complete"), Qt::CaseInsensitive) ||
-             line.contains(QStringLiteral("matched"), Qt::CaseInsensitive)) {
-    setColour(QColor(QStringLiteral("#15803D")));
-  } else if (line.contains(QStringLiteral("warning"), Qt::CaseInsensitive)) {
-    setColour(QColor(QStringLiteral("#B45309")));
-  }
-  return format;
+  return logLineFormat(line, view_->palette(), actionColours_);
 }
 
 void RsyncOutputWindow::finishRun(const QString& status) {
@@ -715,12 +737,15 @@ void RsyncOutputWindow::refreshSearchMatches() {
   searchMatches_.clear();
   searchPosition_ = -1;
   const bool hasText = !searchText_.isEmpty();
-  searchStatus_->setVisible(hasText);
+  if (!embedded_) searchStatus_->setVisible(hasText);
   if (!hasText) {
     searchStatus_->clear();
-    searchPrev_->hide();
-    searchNext_->hide();
+    if (!embedded_) {
+      searchPrev_->hide();
+      searchNext_->hide();
+    }
     updateSearchHighlights();
+    emit searchStateChanged();
     return;
   }
   QTextDocument* document = view_->document();
@@ -760,13 +785,16 @@ void RsyncOutputWindow::refreshSearchMatches() {
       }
     }
   }
-  searchPrev_->setVisible(!searchMatches_.isEmpty());
-  searchNext_->setVisible(!searchMatches_.isEmpty());
+  if (!embedded_) {
+    searchPrev_->setVisible(!searchMatches_.isEmpty());
+    searchNext_->setVisible(!searchMatches_.isEmpty());
+  }
   searchStatus_->setText(
       searchMatches_.isEmpty()
           ? QStringLiteral("no match")
           : QStringLiteral("0/%1").arg(searchMatches_.size()));
   updateSearchHighlights();
+  emit searchStateChanged();
 }
 
 void RsyncOutputWindow::stepSearch(int direction, bool focusResult) {
@@ -788,6 +816,23 @@ void RsyncOutputWindow::stepSearch(int direction, bool focusResult) {
   if (focusResult) view_->setFocus();
   searchStatus_->setText(
       QStringLiteral("%1/%2").arg(searchPosition_ + 1).arg(count));
+  emit searchStateChanged();
+}
+
+QString RsyncOutputWindow::dockedSearchStatus() const {
+  return searchStatus_->text();
+}
+
+void RsyncOutputWindow::setDockedSearchQuery(const QString& text) {
+  searchTimer_->stop();
+  const bool blocked = searchEdit_->blockSignals(true);
+  if (searchEdit_->text() != text) searchEdit_->setText(text);
+  searchEdit_->blockSignals(blocked);
+  refreshSearchMatches();
+}
+
+void RsyncOutputWindow::stepDockedSearch(int direction, bool focusResult) {
+  stepSearch(direction, focusResult);
 }
 
 void RsyncOutputWindow::findNext() {

@@ -55,6 +55,7 @@
 #include <QSet>
 #include <QSizePolicy>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
 
 #include <functional>
@@ -78,6 +79,7 @@
 #include "core/Storage.h"
 #include "ui/ComparisonView.h"
 #include "ui/FilterEditorWidget.h"
+#include "ui/LineFormat.h"
 #include "ui/OverviewPane.h"
 #include "ui/ProfileEditorDialog.h"
 #include "ui/SettingsDialog.h"
@@ -579,6 +581,10 @@ class MainWindow::Private {
   bool liveOutputRequested = false;
   QPointer<RsyncOutputWindow> liveOutputWindow;
   QPointer<RsyncOutputWindow> logViewerWindow;
+  QPointer<RsyncOutputWindow> embeddedLogWindow;
+  QStackedWidget* comparisonStack = nullptr;
+  bool logInsteadOfComparison = true;
+  bool logReplacesComparison = false;
   QVector<QString> actionColours;
   bool fuzzyTreeUnavailable = false;
   // Advisory basis matches from the current synchronization, journaled as
@@ -1188,6 +1194,19 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     connect(action, &QAction::triggered, this,
             [this, mode]() { applyLayoutMode(mode.second); });
   }
+  layoutMenu->addSeparator();
+  auto* logInstead = layoutMenu->addKeyedAction(
+      QStringLiteral("Log viewer instead of comparison"), Qt::Key_L);
+  logInstead->setCheckable(true);
+  logInstead->setChecked(true);
+  logInstead->setToolTip(QStringLiteral(
+      "Show the live output or log viewer in the comparison area instead of "
+      "a separate window. The comparison is hidden, not destroyed, and "
+      "Close brings it back."));
+  connect(logInstead, &QAction::toggled, this, [this](bool on) {
+    d_->logInsteadOfComparison = on;
+    if (!on && d_->logReplacesComparison) restoreComparisonFromLog();
+  });
   layoutButton->setMenu(layoutMenu);
   layoutButton->setPopupMode(QToolButton::InstantPopup);
   styleTool(layoutButton);
@@ -1493,9 +1512,12 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   // Row 3: comparison above, journal + overview below.
   auto* splitter = new QSplitter(Qt::Vertical, root);
   d_->mainSplitter = splitter;
-  d_->comparison = new ComparisonView(splitter);
+  auto* comparisonStack = new QStackedWidget(splitter);
+  d_->comparisonStack = comparisonStack;
+  d_->comparison = new ComparisonView(comparisonStack);
   d_->comparison->setFilterBar(d_->filterBar);
-  splitter->addWidget(d_->comparison);
+  comparisonStack->addWidget(d_->comparison);
+  splitter->addWidget(comparisonStack);
 
   // Journal and overview share a horizontal splitter under the comparison.
   auto* logPanel = new QWidget(splitter);
@@ -1669,7 +1691,10 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   d_->searchTimer->setInterval(250);
   connect(d_->searchTimer, &QTimer::timeout, this, [this]() {
     refreshSearchMatches();
-    if (!d_->searchMatches.isEmpty()) stepSearch(1);
+    const bool hasMatches = logDocked()
+        ? d_->embeddedLogWindow->dockedSearchCount() > 0
+        : !d_->searchMatches.isEmpty();
+    if (hasMatches) stepSearch(1);
   });
   d_->settingsTimer = new QTimer(this);
   d_->settingsTimer->setSingleShot(true);
@@ -2183,22 +2208,11 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
   const QString line = timestampPrefix.match(rawLine).hasMatch()
                            ? rawLine
                            : stamp() + QLatin1Char(' ') + rawLine;
-  QString colour = d_->journal->palette().color(QPalette::Text).name();
-  // A shell command starts an operation. It is yellow regardless of words
-  // such as "error" or "failed" in its arguments.
-  if (rawLine.startsWith(QStringLiteral("$ "))) {
-    colour = QStringLiteral("#D97706");
-  } else if (line.contains(QStringLiteral("fail"), Qt::CaseInsensitive) ||
-      line.contains(QStringLiteral("error"), Qt::CaseInsensitive) ||
-      line.contains(QStringLiteral("cancel"), Qt::CaseInsensitive) ||
-      line.contains(QStringLiteral("mismatch"), Qt::CaseInsensitive)) {
-    colour = QStringLiteral("#DC2626");
-  } else if (line.contains(QStringLiteral("complete"), Qt::CaseInsensitive) ||
-             line.contains(QStringLiteral("matched"), Qt::CaseInsensitive)) {
-    colour = QStringLiteral("#15803D");
-  } else if (line.contains(QStringLiteral("warning"), Qt::CaseInsensitive)) {
-    colour = QStringLiteral("#B45309");
-  }
+  const bool hadStamp = timestampPrefix.match(rawLine).hasMatch();
+  const QString content =
+      hadStamp ? rawLine.mid(rawLine.indexOf(QLatin1Char(' ')) + 1) : rawLine;
+  QTextCharFormat format = logLineFormat(
+      content, d_->journal->palette(), d_->actionColours);
   QTextDocument* document = d_->journal->document();
   auto* scroll = d_->journal->verticalScrollBar();
   const int scrollValue = scroll != nullptr ? scroll->value() : 0;
@@ -2212,10 +2226,8 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
   QTextCursor cursor(document);
   cursor.movePosition(QTextCursor::End);
   if (!document->isEmpty()) cursor.insertBlock();
-  QTextCharFormat format;
-  format.setForeground(QColor(colour));
   // Slightly fade the timestamp against the journal background; the message
-  // keeps the severity colour.
+  // keeps the shared log-line colouring.
   const QColor textColour = d_->journal->palette().color(QPalette::Text);
   const QColor baseColour = d_->journal->palette().color(QPalette::Base);
   const QColor faded((textColour.red() * 3 + baseColour.red()) / 4,
@@ -4371,16 +4383,76 @@ void MainWindow::beginRsyncRun(QProcess* process, const QString& label,
   d_->rsyncRuns.insert(process, run);
 }
 
+RsyncOutputWindow* MainWindow::ensureEmbeddedLogWindow() {
+  if (d_->embeddedLogWindow == nullptr) {
+    auto* viewer = new RsyncOutputWindow(d_->comparisonStack, true);
+    d_->embeddedLogWindow = viewer;
+    if (!d_->actionColours.isEmpty()) viewer->setActionColours(d_->actionColours);
+    connect(viewer, &RsyncOutputWindow::closed, this,
+            [this]() { restoreComparisonFromLog(); });
+    connect(viewer, &RsyncOutputWindow::searchStateChanged, this, [this]() {
+      if (logDocked()) syncSearchUiFromViewer();
+    });
+    d_->comparisonStack->addWidget(viewer);
+  }
+  return d_->embeddedLogWindow;
+}
+
+void MainWindow::showEmbeddedLogWindow() {
+  auto* viewer = ensureEmbeddedLogWindow();
+  d_->logReplacesComparison = true;
+  d_->comparisonStack->setCurrentWidget(viewer);
+  viewer->show();
+  d_->search->setPlaceholderText(QStringLiteral("Search the log..."));
+}
+
+void MainWindow::restoreComparisonFromLog() {
+  if (d_->comparisonStack == nullptr) return;
+  d_->logReplacesComparison = false;
+  d_->comparisonStack->setCurrentWidget(d_->comparison);
+  d_->search->setPlaceholderText(QStringLiteral("Search the list..."));
+  refreshSearchMatches();
+}
+
+bool MainWindow::logDocked() const {
+  return d_->logReplacesComparison && d_->comparisonStack != nullptr &&
+         d_->embeddedLogWindow != nullptr &&
+         d_->comparisonStack->currentWidget() == d_->embeddedLogWindow;
+}
+
+void MainWindow::syncSearchUiFromViewer() {
+  if (d_->embeddedLogWindow == nullptr) return;
+  const bool hasText = !d_->search->text().trimmed().isEmpty();
+  const int count = d_->embeddedLogWindow->dockedSearchCount();
+  const bool hasMatches = hasText && count > 0;
+  d_->searchStatus->setVisible(hasText);
+  d_->searchPreviousButton->setVisible(hasMatches);
+  d_->searchNextButton->setVisible(hasMatches);
+  if (!hasText) {
+    d_->searchStatus->clear();
+    return;
+  }
+  d_->searchStatus->setText(
+      d_->embeddedLogWindow->dockedSearchStatus());
+}
+
 void MainWindow::openLiveOutput(const QString& title,
                                 const core::ProcessSpec& spec) {
   if (!d_->liveOutputRequested) return;
-  if (d_->liveOutputWindow == nullptr) {
-    d_->liveOutputWindow = new RsyncOutputWindow(this);
-    if (!d_->actionColours.isEmpty()) {
-      d_->liveOutputWindow->setActionColours(d_->actionColours);
+  if (d_->logInsteadOfComparison) {
+    showEmbeddedLogWindow();
+    d_->liveOutputWindow = d_->embeddedLogWindow;
+  } else {
+    if (d_->liveOutputWindow == nullptr ||
+        d_->liveOutputWindow->isEmbedded()) {
+      d_->liveOutputWindow = new RsyncOutputWindow(this);
+      if (!d_->actionColours.isEmpty()) {
+        d_->liveOutputWindow->setActionColours(d_->actionColours);
+      }
     }
   }
   d_->liveOutputWindow->beginRun(title, spec.shellCommand());
+  if (logDocked()) refreshSearchMatches();
 }
 
 void MainWindow::appendLiveOutput(const QString& line) {
@@ -4416,17 +4488,29 @@ void MainWindow::finishLiveOutput(const QString& status) {
 }
 
 void MainWindow::viewLogFile(const QString& path, const QString& title) {
+  showLogFileView(path, title, false);
+}
+
+void MainWindow::showLogFileView(const QString& path, const QString& title,
+                                 bool rsyncLoggingDisabled) {
   if (path.isEmpty() || !QFile::exists(path)) {
     setStatus(QStringLiteral("The %1 log has no records yet.").arg(title));
     return;
   }
-  if (d_->logViewerWindow == nullptr) {
-    d_->logViewerWindow = new RsyncOutputWindow(this);
-    if (!d_->actionColours.isEmpty()) {
-      d_->logViewerWindow->setActionColours(d_->actionColours);
+  if (d_->logInsteadOfComparison) {
+    showEmbeddedLogWindow();
+    d_->logViewerWindow = d_->embeddedLogWindow;
+  } else {
+    if (d_->logViewerWindow == nullptr ||
+        d_->logViewerWindow->isEmbedded()) {
+      d_->logViewerWindow = new RsyncOutputWindow(this);
+      if (!d_->actionColours.isEmpty()) {
+        d_->logViewerWindow->setActionColours(d_->actionColours);
+      }
     }
   }
-  d_->logViewerWindow->showLogFile(title, path);
+  d_->logViewerWindow->showLogFile(title, path, rsyncLoggingDisabled);
+  if (logDocked()) refreshSearchMatches();
 }
 
 void MainWindow::viewJournalLog() {
@@ -4434,8 +4518,8 @@ void MainWindow::viewJournalLog() {
 }
 
 void MainWindow::viewRsyncLog() {
-  viewLogFile(core::paths::rsyncLogPath(d_->logProfile),
-              QStringLiteral("rsync log"));
+  showLogFileView(core::paths::rsyncLogPath(d_->logProfile),
+                  QStringLiteral("rsync log"), !d_->rawRsyncLogging);
 }
 
 namespace {
@@ -4937,6 +5021,9 @@ void MainWindow::applyActionColours() {
   if (d_->logViewerWindow != nullptr) {
     d_->logViewerWindow->setActionColours(colours);
   }
+  if (d_->embeddedLogWindow != nullptr) {
+    d_->embeddedLogWindow->setActionColours(colours);
+  }
 }
 
 void MainWindow::applySizeFormat() {
@@ -5429,9 +5516,16 @@ void MainWindow::updateConflictUi() {
 
 void MainWindow::refreshSearchMatches() {
   const QString text = d_->search->text();
+  d_->searchText = text.trimmed().toLower();
+  if (logDocked()) {
+    d_->searchMatches.clear();
+    d_->searchPosition = -1;
+    d_->embeddedLogWindow->setDockedSearchQuery(text);
+    syncSearchUiFromViewer();
+    return;
+  }
   d_->searchMatches = d_->comparison->searchMatches(text);
   d_->searchPosition = -1;
-  d_->searchText = text.trimmed().toLower();
   const bool hasText = !d_->searchText.isEmpty();
   d_->searchStatus->setVisible(hasText);
   d_->searchPreviousButton->setVisible(hasText && !d_->searchMatches.isEmpty());
@@ -5447,7 +5541,7 @@ void MainWindow::refreshSearchMatches() {
 }
 
 void MainWindow::rememberSearchOrigin() {
-  if (d_->searchOriginValid) return;
+  if (d_->searchOriginValid || logDocked()) return;
   int pane = -1;
   const QString path = d_->comparison->currentPath(&pane);
   d_->searchOriginPane = pane < 0 ? 0 : pane;
@@ -5456,6 +5550,10 @@ void MainWindow::rememberSearchOrigin() {
 }
 
 void MainWindow::restoreSearchFocus() {
+  if (logDocked()) {
+    d_->searchOriginValid = false;
+    return;
+  }
   if (!d_->searchOriginValid) return;
   d_->searchOriginValid = false;
   if (!d_->searchOriginPath.isEmpty()) {
@@ -5465,6 +5563,15 @@ void MainWindow::restoreSearchFocus() {
 }
 
 void MainWindow::stepSearch(int direction, bool focusResult) {
+  if (logDocked()) {
+    if (d_->embeddedLogWindow->dockedSearchCount() == 0) {
+      refreshSearchMatches();
+      if (d_->embeddedLogWindow->dockedSearchCount() == 0) return;
+    }
+    d_->embeddedLogWindow->stepDockedSearch(direction, focusResult);
+    syncSearchUiFromViewer();
+    return;
+  }
   if (d_->searchMatches.isEmpty()) {
     refreshSearchMatches();
     if (d_->searchMatches.isEmpty()) return;
@@ -5492,8 +5599,10 @@ void MainWindow::findNext() {
   }
   d_->searchTimer->stop();
   rememberSearchOrigin();
-  if (d_->search->text().trimmed().toLower() != d_->searchText ||
-      d_->searchMatches.isEmpty()) {
+  const bool noMatches = logDocked()
+      ? d_->embeddedLogWindow->dockedSearchCount() == 0
+      : d_->searchMatches.isEmpty();
+  if (d_->search->text().trimmed().toLower() != d_->searchText || noMatches) {
     refreshSearchMatches();
   }
   stepSearch(1, true);
@@ -5508,8 +5617,10 @@ void MainWindow::findPrevious() {
   }
   d_->searchTimer->stop();
   rememberSearchOrigin();
-  if (d_->search->text().trimmed().toLower() != d_->searchText ||
-      d_->searchMatches.isEmpty()) {
+  const bool noMatches = logDocked()
+      ? d_->embeddedLogWindow->dockedSearchCount() == 0
+      : d_->searchMatches.isEmpty();
+  if (d_->search->text().trimmed().toLower() != d_->searchText || noMatches) {
     refreshSearchMatches();
   }
   stepSearch(-1, true);

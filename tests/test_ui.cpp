@@ -320,6 +320,7 @@ class UiTest : public QObject {
   void comparisonPanesFillTheirViewport();
   void overviewSortsEachDirectoryLevel();
   void overviewContextMenuAndRestoreExclusions();
+  void logViewerCanReplaceComparisonPane();
   void statsBarMatchesOverviewHeaderHeight();
   void sizeFormatSettingsApply();
   void toolTipsFollowAppWidthRule();
@@ -872,7 +873,7 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   auto* live = findBox(dialog, QStringLiteral("Show live rsync output"));
   QVERIFY(live != nullptr);
   QVERIFY(live->isEnabled());
-  QVERIFY(!live->isChecked());
+  QVERIFY(live->isChecked());
   QVERIFY(live->toolTip().contains(QStringLiteral("tails")));
 
   ui::SyncDialog logged(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
@@ -1155,6 +1156,8 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
     if (button->text() == QLatin1String("Synchronize")) sync = button;
   }
   QVERIFY(compare && sync);
+  window.show();
+  QTest::qWait(10);
   auto* status = window.findChild<QLineEdit*>("status-label");
   compare->click();
   QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"), 5000);
@@ -1212,6 +1215,7 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
       status->text().contains("Dry run complete: no files were written"), 8000);
   auto* live = window.findChild<ui::RsyncOutputWindow*>();
   QVERIFY(live != nullptr);
+  QVERIFY(live->isEmbedded());
   QVERIFY(live->isVisible());
   auto* reload = window.findChild<QPushButton*>(
       QStringLiteral("log-viewer-reload"));
@@ -1242,6 +1246,10 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
            QStringLiteral("#db2777"));
   QCOMPARE(colourOfLine(QStringLiteral("*deleting")),
            QStringLiteral("#ef4444"));
+  // Let the automatic post-sync comparison finish before the window is
+  // destroyed, otherwise its rsync process can still be running.
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 8000);
 }
 
 void UiTest::syncLiveOutputHandlesManyLines() {
@@ -1393,10 +1401,23 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
   QVERIFY(viewJournal != nullptr && viewRsync != nullptr);
   QVERIFY(viewJournal->isEnabled());
   QVERIFY(viewRsync->isEnabled());
+  // The log viewer is docked in the comparison area by default. Turn that
+  // off here to exercise the standalone dialog's geometry and controls.
+  QAction* dockLog = nullptr;
+  for (QAction* candidate : window.findChildren<QAction*>()) {
+    if (candidate->text().startsWith(
+            QLatin1String("Log viewer instead of comparison"))) {
+      dockLog = candidate;
+    }
+  }
+  QVERIFY(dockLog != nullptr);
+  QVERIFY(dockLog->isChecked());
+  dockLog->setChecked(false);
 
   viewJournal->trigger();
   auto* viewer = window.findChild<ui::RsyncOutputWindow*>();
   QVERIFY(viewer != nullptr);
+  QVERIFY(!viewer->isEmbedded());
   QCOMPARE(viewer->width(), 900);  // default size; no forced app width
   QVERIFY(viewer->isViewerMode());
   QVERIFY(viewer->isVisible());
@@ -1410,9 +1431,33 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
   auto* follow = window.findChild<QCheckBox*>(
       QStringLiteral("rsync-output-follow"));
   QVERIFY(follow != nullptr && follow->isVisible() && !follow->isChecked());
+  QCOMPARE(follow->text(), QStringLiteral("Follow"));
   auto* reload = window.findChild<QPushButton*>(
       QStringLiteral("log-viewer-reload"));
   QVERIFY(reload != nullptr && reload->isVisible());
+  // The toolbar is above the log, label the log path, and Follow sits before
+  // Reload (swapped from the old order).
+  QVERIFY(reload->geometry().left() > follow->geometry().right());
+  auto* pathLabel =
+      window.findChild<QLabel*>(QStringLiteral("rsync-output-path"));
+  QVERIFY(pathLabel != nullptr && pathLabel->isVisible());
+  QCOMPARE(pathLabel->text(),
+           QStringLiteral("Log: ") + QFileInfo(journalPath).fileName());
+  QVERIFY(pathLabel->toolTip().contains(journalPath));
+  QVERIFY(pathLabel->width() >= pathLabel->sizeHint().width());
+  auto* logDisabled =
+      window.findChild<QLabel*>(QStringLiteral("rsync-output-log-disabled"));
+  QVERIFY(logDisabled != nullptr && logDisabled->isHidden());
+  auto* standaloneSearch =
+      window.findChild<QLineEdit*>(QStringLiteral("log-search-edit"));
+  QVERIFY(standaloneSearch != nullptr && standaloneSearch->isVisible());
+  QVERIFY(qAbs(standaloneSearch->geometry().center().y() -
+               follow->geometry().center().y()) <= 2);
+  QVERIFY(standaloneSearch->geometry().left() > pathLabel->geometry().right());
+  QVERIFY(standaloneSearch->geometry().right() < follow->geometry().left());
+  QVERIFY(qAbs(standaloneSearch->geometry().center().x() -
+               viewer->contentsRect().center().x()) < viewer->width() / 3);
+  QVERIFY(standaloneSearch->geometry().bottom() < view->geometry().top());
   auto* startBtn = window.findChild<QToolButton*>(
       QStringLiteral("log-viewer-start"));
   auto* prevBtn = window.findChild<QToolButton*>(
@@ -1423,6 +1468,15 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
       QStringLiteral("log-viewer-end"));
   QVERIFY(startBtn && prevBtn && nextBtn && endBtn);
   QVERIFY(startBtn->isVisible() && nextBtn->isVisible());
+  // Entry navigation is centered in the gap between search and Follow,
+  // clear of the log-path label.
+  QVERIFY(startBtn->geometry().left() > standaloneSearch->geometry().right());
+  QVERIFY(endBtn->geometry().right() < follow->geometry().left());
+  const int gapCenter = (standaloneSearch->geometry().right() +
+                         follow->geometry().left()) / 2;
+  const int navCenter =
+      (startBtn->geometry().left() + endBtn->geometry().right()) / 2;
+  QVERIFY(qAbs(gapCenter - navCenter) <= 4);
 
   startBtn->click();
   QVERIFY(view->textCursor().block().text().contains(
@@ -1442,6 +1496,15 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
       QStringLiteral("Profile loaded: viewer.json")));
 
   viewRsync->trigger();
+  // The raw rsync log is disabled by default; viewing an existing log says so
+  // in orange right after the file name.
+  QVERIFY(logDisabled->isVisible());
+  QCOMPARE(logDisabled->text(), QStringLiteral("(rsync log disabled)"));
+  QCOMPARE(logDisabled->palette().color(QPalette::WindowText).name(),
+           QStringLiteral("#d97706"));
+  QVERIFY(logDisabled->geometry().left() > pathLabel->geometry().right());
+  QVERIFY(logDisabled->width() >= logDisabled->sizeHint().width());
+  QVERIFY(pathLabel->width() >= pathLabel->sizeHint().width());
   text = viewer->text();
   QVERIFY2(text.contains(QStringLiteral(">f+++++++++ b.txt")), qPrintable(text));
   QVERIFY(!text.contains(QStringLiteral(">f+++++++++|qt-rsync|")));
@@ -1479,6 +1542,123 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
                            4000);
   reload->click();
   QVERIFY(viewer->text().contains(QStringLiteral("PARTIAL-TAIL-MARKER completed")));
+  // With raw rsync logging on, the note disappears.
+  viewer->showLogFile(QStringLiteral("rsync log"), rsyncPath, false);
+  QVERIFY(logDisabled->isHidden());
+  // A truncation/status note must not be squeezed to a clipped stub.
+  auto* statusLabel =
+      viewer->findChild<QLabel*>(QStringLiteral("rsync-output-status"));
+  QVERIFY(statusLabel != nullptr);
+  statusLabel->setText(QStringLiteral("Showing the last 4200 lines"));
+  statusLabel->show();
+  QTest::qWait(10);
+  QVERIFY(statusLabel->width() >= statusLabel->sizeHint().width());
+}
+
+void UiTest::logViewerCanReplaceComparisonPane() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  const QString logPath = dir.path() + QStringLiteral("/journal.log");
+  {
+    QFile file(logPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("===== qpy-rsync session =====\n"
+               "embedded-log-marker\n");
+  }
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(20);
+  auto* comparison = window.findChild<ui::ComparisonView*>();
+  QVERIFY(comparison != nullptr);
+  QAction* logInstead = nullptr;
+  for (QAction* candidate : window.findChildren<QAction*>()) {
+    if (candidate->text().startsWith(
+            QLatin1String("Log viewer instead of comparison"))) {
+      logInstead = candidate;
+    }
+  }
+  QVERIFY(logInstead != nullptr);
+  QVERIFY(logInstead->isChecked());
+  QVERIFY(!comparison->isHidden());
+  QVERIFY(QMetaObject::invokeMethod(
+      &window, "viewLogFile", Q_ARG(QString, logPath),
+      Q_ARG(QString, QStringLiteral("journal log"))));
+  QTest::qWait(20);
+  ui::RsyncOutputWindow* embedded = nullptr;
+  for (ui::RsyncOutputWindow* candidate :
+       window.findChildren<ui::RsyncOutputWindow*>()) {
+    if (candidate->isEmbedded()) embedded = candidate;
+  }
+  QVERIFY(embedded != nullptr);
+  QVERIFY(embedded->isVisible());
+  QVERIFY(comparison->isHidden());
+  QVERIFY(embedded->text().contains(QStringLiteral("embedded-log-marker")));
+  // The main window search bar drives the docked viewer; the viewer's own
+  // search row and shortcuts are not competing with it.
+  auto* search = window.findChild<QLineEdit*>(QStringLiteral("search-edit"));
+  auto* searchStatus =
+      window.findChild<QLabel*>(QStringLiteral("search-status"));
+  auto* logSearch =
+      embedded->findChild<QLineEdit*>(QStringLiteral("log-search-edit"));
+  QVERIFY(search != nullptr && searchStatus != nullptr && logSearch != nullptr);
+  QVERIFY(logSearch->isHidden());
+  auto* logDisabled =
+      embedded->findChild<QLabel*>(QStringLiteral("rsync-output-log-disabled"));
+  QVERIFY(logDisabled != nullptr && logDisabled->isHidden());
+  {
+    QFile file(logPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("===== qpy-rsync session =====\n"
+               "first needle line\n"
+               "second needle line\n");
+  }
+  QVERIFY(QMetaObject::invokeMethod(
+      &window, "viewLogFile", Q_ARG(QString, logPath),
+      Q_ARG(QString, QStringLiteral("journal log"))));
+  search->setText(QStringLiteral("needle"));
+  QTRY_VERIFY_WITH_TIMEOUT(searchStatus->text() == QStringLiteral("1/2"),
+                           3000);
+  auto* view = embedded->findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(view != nullptr);
+  QVERIFY(view->textCursor().selectedText().contains(
+      QStringLiteral("needle")));
+  for (QAction* candidate : window.findChildren<QAction*>()) {
+    if (candidate->text() == QStringLiteral("Find Next")) {
+      candidate->trigger();
+      break;
+    }
+  }
+  QTRY_VERIFY_WITH_TIMEOUT(searchStatus->text() == QStringLiteral("2/2"),
+                           3000);
+  // Close returns to the hidden (not destroyed) comparison.
+  auto* close = embedded->findChild<QPushButton*>(
+      QStringLiteral("rsync-output-close"));
+  QVERIFY(close != nullptr);
+  close->click();
+  QTest::qWait(20);
+  QVERIFY(!comparison->isHidden());
+  QVERIFY(!embedded->isVisible());
+
+  // Esc in the docked viewer also returns to the comparison pane instead of
+  // merely hiding the stacked page.
+  QVERIFY(QMetaObject::invokeMethod(
+      &window, "viewLogFile", Q_ARG(QString, logPath),
+      Q_ARG(QString, QStringLiteral("journal log"))));
+  QTest::qWait(20);
+  QVERIFY(embedded->isVisible());
+  QVERIFY(comparison->isHidden());
+  view->setFocus();
+  QTest::keyClick(view, Qt::Key_Escape);
+  QTest::qWait(20);
+  QVERIFY(!comparison->isHidden());
+  QVERIFY(!embedded->isVisible());
 }
 
 void UiTest::logViewerReopenAfterMaximizeKeepsGeometry() {
@@ -1531,10 +1711,17 @@ void UiTest::logViewerReopenAfterMaximizeKeepsGeometry() {
     }
   }
   QVERIFY(viewJournal != nullptr);
+  // Exercise the standalone dialog rather than the default docked viewer.
+  for (QAction* candidate : window.findChildren<QAction*>()) {
+    if (candidate->text().startsWith(
+            QLatin1String("Log viewer instead of comparison"))) {
+      candidate->setChecked(false);
+    }
+  }
   log->menu()->aboutToShow();
   viewJournal->trigger();
   viewer = window.findChild<ui::RsyncOutputWindow*>();
-  QVERIFY(viewer != nullptr && viewer->isVisible());
+  QVERIFY(viewer != nullptr && !viewer->isEmbedded() && viewer->isVisible());
   const QRect normalBefore = viewer->geometry();
   // The close-only guard reverts any maximize attempt right away, so the
   // window can never enter the maximized state that used to corrupt its
@@ -4372,7 +4559,8 @@ void UiTest::menusAndShortcutsAreWired() {
   const QStringList layoutTexts = menuTexts(layouts->menu());
   for (const QString& expected :
        {QStringLiteral("Normal\tN"), QStringLiteral("Compare only\tC"),
-        QStringLiteral("Compare with overview\tO")}) {
+        QStringLiteral("Compare with overview\tO"),
+        QStringLiteral("Log viewer instead of comparison\tL")}) {
     QVERIFY2(layoutTexts.contains(expected),
              qPrintable(expected + QStringLiteral(" missing in ") +
                         layoutTexts.join(QLatin1Char('|'))));
@@ -4888,6 +5076,14 @@ void UiTest::journalSeverityColoursMatchPython() {
   append(QStringLiteral("error message"));
   append(QStringLiteral("comparison complete"));
   append(QStringLiteral("$ rsync --dry-run -- /src/ /dst/"));
+  append(QStringLiteral(">f+++++++++ created.txt"));
+  append(QStringLiteral(".f...p..... metadata.txt"));
+  append(QStringLiteral("*deleting  old.txt"));
+  append(QStringLiteral("backed up a.txt to a.txt~"));
+  append(QStringLiteral("found tree basis: old/a.txt => a.txt (copy)"));
+  append(QStringLiteral("      500  50%  1.00MB/s    0:00:01 (xfr#1, to-chk=1/2)"));
+  append(QStringLiteral("Remote rsync --fuzzy-tree: supported"));
+  append(QStringLiteral("Remote rsync --fuzzy-tree: not supported"));
   const auto colourOf = [journal](int row) {
     QTextBlock block = journal->document()->findBlockByNumber(row);
     QTextBlock::iterator it = block.begin();
@@ -4904,6 +5100,32 @@ void UiTest::journalSeverityColoursMatchPython() {
   QVERIFY(!colourOf(0).isEmpty());
   QVERIFY(colourOf(0) != colourOf(1));
   QCOMPARE(colourOf(3), QStringLiteral("#d97706"));
+  // Itemized action, delete, backup, tree-basis and progress lines borrow
+  // the log viewer's colouring instead of falling back to plain text.
+  QCOMPARE(colourOf(4), QStringLiteral("#208020"));
+  QCOMPARE(colourOf(5), QStringLiteral("#7c3aed"));
+  QCOMPARE(colourOf(6), QStringLiteral("#ef4444"));
+  QVERIFY(colourOf(7) != colourOf(8));
+  const QColor darkCheck = journal->palette().color(QPalette::Base);
+  const bool dark =
+      (darkCheck.red() * 299 + darkCheck.green() * 587 +
+       darkCheck.blue() * 114) / 255 < 128;
+  QCOMPARE(colourOf(7), QString(dark ? "#f472b6" : "#db2777"));
+  QCOMPARE(colourOf(8), QString(dark ? "#60a5fa" : "#2563eb"));
+  QCOMPARE(colourOf(9), QString(dark ? "#9ca3af" : "#6b7280"));
+  QCOMPARE(colourOf(10), QStringLiteral("#15803d"));
+  QCOMPARE(colourOf(11), QStringLiteral("#b45309"));
+  QTextBlock progressBlock = journal->document()->findBlockByNumber(9);
+  QTextBlock::iterator progressIt = progressBlock.begin();
+  bool progressItalic = false;
+  while (!progressIt.atEnd()) {
+    if (progressIt.fragment().isValid() &&
+        progressIt.fragment().text().contains(QStringLiteral("to-chk="))) {
+      progressItalic = progressIt.fragment().charFormat().fontItalic();
+    }
+    ++progressIt;
+  }
+  QVERIFY(progressItalic);
 }
 
 void UiTest::journalTimestampsAreFadedAndRounded() {

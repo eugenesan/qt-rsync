@@ -169,10 +169,12 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
       "logs for the launch."));
   options->addWidget(reviewLog_);
   liveOutput_ = new QCheckBox(QStringLiteral("Show live rsync output"), this);
+  liveOutput_->setChecked(true);
   liveOutput_->setToolTip(QStringLiteral(
-      "Open a modeless window that tails the synchronization output while "
-      "it runs. Works for a dry run and a real synchronization. This does "
-      "not require the raw rsync log setting."));
+      "Shows live rsync output that tails the synchronization while it runs "
+      "(in the comparison area when the log viewer is docked there, "
+      "otherwise in a modeless window). Works for a dry run and a real "
+      "synchronization. This does not require the raw rsync log setting."));
   options->addWidget(liveOutput_);
   compareAfter_ = new QCheckBox(QStringLiteral("Compare again after synchronization"), this);
   compareAfter_->setChecked(true);

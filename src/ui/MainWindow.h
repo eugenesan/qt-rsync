@@ -23,6 +23,8 @@ class QPushButton;
 
 namespace qt_rsync::ui {
 
+class RsyncOutputWindow;
+
 class MainWindow : public QMainWindow {
   Q_OBJECT
  public:
@@ -113,6 +115,8 @@ class MainWindow : public QMainWindow {
   void viewJournalLog();
   void viewRsyncLog();
   void viewLogFile(const QString& path, const QString& title);
+  void showLogFileView(const QString& path, const QString& title,
+                       bool rsyncLoggingDisabled);
   void reportListingProgress(QProcess* process, const QByteArray& bytes,
                              const QString& format);
   QString takeListingText(QProcess* process);
@@ -149,6 +153,8 @@ class MainWindow : public QMainWindow {
   void updateProfileHeader();
   void refreshSearchMatches();
   void stepSearch(int direction, bool focusResult = false);
+  bool logDocked() const;
+  void syncSearchUiFromViewer();
   void rememberSearchOrigin();
   void restoreSearchFocus();
   void applyActionColours();
@@ -164,6 +170,9 @@ class MainWindow : public QMainWindow {
   void refreshStaleness(const QString& reason, const QString& restoredMessage = {});
   void updateStateIcons();
   void applyLayoutMode(const QString& mode);
+  RsyncOutputWindow* ensureEmbeddedLogWindow();
+  void showEmbeddedLogWindow();
+  void restoreComparisonFromLog();
   void playCompletionSound(const QString& kind);
   void restoreWindowState();
   void saveWindowState();
