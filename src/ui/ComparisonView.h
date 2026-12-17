@@ -24,6 +24,7 @@ class ComparisonView : public QWidget {
   Q_OBJECT
  public:
   explicit ComparisonView(QWidget* parent = nullptr);
+  ~ComparisonView() override;
 
   // A held Shift shows the tooltip of the focused item in this view.
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -160,6 +161,8 @@ class ComparisonView : public QWidget {
   // Last pane widths, so a pane resize is absorbed by the name column while
   // the other columns keep their user-chosen widths.
   int paneWidths_[3] = {0, 0, 0};
+  bool fittingName_ = false;
+  bool disposing_ = false;
   QVector<QHash<QString, core::Decision>> decisionHistory_;
   QVector<QHash<QString, core::Decision>> redoHistory_;
   // Per row: it has rows below it and all of them are destination-only.

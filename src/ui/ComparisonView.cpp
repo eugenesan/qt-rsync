@@ -264,6 +264,13 @@ ComparisonView::ComparisonView(QWidget* parent) : QWidget(parent) {
     header->resizeSection(itemsColumn, 60);
     header->resizeSection(sizeColumn, 85);
     header->resizeSection(nameColumn, 320);
+    connect(header, &QHeaderView::sectionResized, this,
+            [this](int, int, int) {
+              if (!fittingName_) fitNameColumns();
+            });
+    connect(header, &QHeaderView::geometriesChanged, this, [this]() {
+      if (!fittingName_) fitNameColumns();
+    });
   }
   QTimer::singleShot(0, this, [this]() { fitNameColumns(); });
   QHeaderView* decisionHeader = views_[1]->horizontalHeader();
@@ -447,38 +454,65 @@ QList<int> ComparisonView::destinationColumnWidths() const {
   return widths;
 }
 
+ComparisonView::~ComparisonView() { disposing_ = true; }
+
 void ComparisonView::fitNameColumns() {
+  if (disposing_ || fittingName_) return;
+  fittingName_ = true;
   for (int pane : {0, 2}) {
     if (pane >= static_cast<int>(views_.size())) continue;
     QHeaderView* header = views_[pane]->horizontalHeader();
     const int nameColumn = pane == 0 ? 0 : 5;
-    const int fixed = header->sectionSize(pane == 0 ? 1 : 6) +
-                      header->sectionSize(pane == 0 ? 2 : 7);
-    // Fit to the viewport, not the full header width: the destination
-    // pane shows a vertical scrollbar on long lists, and fitting to the
-    // wider header width left a permanent horizontal overflow.
-    const int viewportWidth = views_[pane]->viewport()->width();
-    header->resizeSection(nameColumn,
-                          qMax(120, viewportWidth - fixed));
+    int flexible = !header->isSectionHidden(nameColumn) ? nameColumn : -1;
+    if (flexible < 0) {
+      for (int column = 10; column >= 0; --column) {
+        if (!header->isSectionHidden(column)) {
+          flexible = column;
+          break;
+        }
+      }
+    }
+    if (flexible >= 0) {
+      int fixed = 0;
+      for (int column = 0; column < 11; ++column) {
+        if (column != flexible && !header->isSectionHidden(column)) {
+          fixed += header->sectionSize(column);
+        }
+      }
+      // Fit to the viewport, not the full header width: the destination
+      // pane shows a vertical scrollbar on long lists, and fitting to the
+      // wider header width left a permanent horizontal overflow.
+      const int viewportWidth = views_[pane]->viewport()->width();
+      const int width =
+          qMax(header->minimumSectionSize(), viewportWidth - fixed);
+      if (header->sectionSize(flexible) != width) {
+        header->resizeSection(flexible, width);
+      }
+    }
     paneWidths_[pane] = views_[pane]->width();
   }
+  fittingName_ = false;
 }
 
 void ComparisonView::setSourceColumnWidths(const QList<int>& widths) {
   if (views_.isEmpty()) return;
+  fittingName_ = true;
   QHeaderView* header = views_.at(0)->horizontalHeader();
   for (int i = 0; i < widths.size() && i < 4; ++i) {
     if (widths.at(i) > 0) header->resizeSection(i, widths.at(i));
   }
+  fittingName_ = false;
   QTimer::singleShot(0, this, [this]() { fitNameColumns(); });
 }
 
 void ComparisonView::setDestinationColumnWidths(const QList<int>& widths) {
   if (views_.size() < 3) return;
+  fittingName_ = true;
   QHeaderView* header = views_.at(2)->horizontalHeader();
   for (int i = 0; i < widths.size() && i < 4; ++i) {
     if (widths.at(i) > 0) header->resizeSection(5 + i, widths.at(i));
   }
+  fittingName_ = false;
   QTimer::singleShot(0, this, [this]() { fitNameColumns(); });
 }
 
@@ -1358,39 +1392,14 @@ void ComparisonView::foldAll(bool collapse) {
 }
 
 bool ComparisonView::eventFilter(QObject* watched, QEvent* event) {
+  if (disposing_) return false;
   // A pane resize is absorbed by its name column, so manually chosen
   // Items/Size widths survive window resizes.
   if (event->type() == QEvent::Resize) {
     for (int pane : {0, 2}) {
-      const bool isView = watched == views_[pane];
-      const bool isViewport = watched == views_[pane]->viewport();
-      if (isView || isViewport) {
-        const int width = isView
-                              ? static_cast<QResizeEvent*>(event)->size().width()
-                              : views_[pane]->width();
-        const int old = paneWidths_[pane];
-        if (isView) paneWidths_[pane] = width;
-        QHeaderView* header = views_[pane]->horizontalHeader();
-        const int nameColumn = pane == 0 ? 0 : 5;
-        const int itemsColumn = pane == 0 ? 1 : 6;
-        const int sizeColumn = pane == 0 ? 2 : 7;
-        if (isView && old > 0 && width != old) {
-          header->resizeSection(
-              nameColumn,
-              qMax(80, header->sectionSize(nameColumn) + width - old));
-        }
-        // Absolute clamp against the viewport width (not the full view
-        // width: the destination pane's vertical scrollbar narrows the
-        // viewport, and fitting to the wider header width left a
-        // permanent horizontal overflow). Delta absorption alone also
-        // leaves a restored too-wide name column overflowing forever.
-        const int fixed = header->sectionSize(itemsColumn) +
-                          header->sectionSize(sizeColumn);
-        const int viewportWidth = views_[pane]->viewport()->width();
-        const int fitted = qMax(80, viewportWidth - fixed);
-        if (header->sectionSize(nameColumn) > fitted) {
-          header->resizeSection(nameColumn, fitted);
-        }
+      if (watched == views_[pane] ||
+          watched == views_[pane]->viewport()) {
+        fitNameColumns();
         break;
       }
     }
@@ -1737,9 +1746,11 @@ void ComparisonView::showHeaderMenu(int pane, const QPoint& position) {
     action->setCheckable(true);
     action->setChecked(!header->isSectionHidden(column));
     action->setEnabled(pane != 1 || column == 4);
-    connect(action, &QAction::toggled, header, [header, column](bool checked) {
-      header->setSectionHidden(column, !checked);
-    });
+    connect(action, &QAction::toggled, header,
+            [this, header, column](bool checked) {
+              header->setSectionHidden(column, !checked);
+              fitNameColumns();
+            });
   }
   menu.exec(header->mapToGlobal(position));
 }

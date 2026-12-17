@@ -1,8 +1,15 @@
 #pragma once
 
+#include <QHash>
+#include <QPoint>
 #include <QSet>
 #include <QString>
 #include <QWidget>
+
+#include <functional>
+
+#include "core/Decision.h"
+#include "core/ExternalTools.h"
 
 #include "model/DataStore.h"
 #include "ui/StatsBar.h"
@@ -15,6 +22,7 @@ class OverviewPane : public QWidget {
   Q_OBJECT
  public:
   explicit OverviewPane(QWidget* parent = nullptr);
+  ~OverviewPane() override;
 
   void rebuild(const model::DataStore& store);
   void refreshStats(const model::DataStore& store);
@@ -35,15 +43,31 @@ class OverviewPane : public QWidget {
 
   bool eventFilter(QObject* watched, QEvent* event) override;
 
+  // Lookups supplied by MainWindow for the folder context menu.
+  std::function<core::Decision(const QString&)> explicitDecisionLookup;
+  std::function<bool(const QString&)> decidableLookup;
+  std::function<bool()> canUndoLookup;
+  std::function<bool(int)> paneLocalLookup;
+  std::function<QVector<core::ExternalTool>()> externalToolsLookup;
+
  signals:
   void folderActivated(const QString& path);
   void excludeRequested(const QString& path);
-  void restoreRequested(const QString& path);
+  void undoRequested();
+  void resetDecisionRequested(const QString& path);
   void filterRequested(const QString& pattern, const QString& path);
+  void deleteFilterRequested(const QString& pattern, const QString& path);
+  void deleteRequested(const QString& path);
+  void diffRequested(const QString& path);
+  void toolRequested(const QString& name, const QString& path, int pane);
+  void openDirectoryRequested(int pane, const QString& path);
   void useAsLocationRequested(const QString& path);
 
  private:
   void showFolderMenu(const QString& path, const QPoint& globalPosition);
+  void showHeaderMenu(const QPoint& position);
+  void fitColumns();
+  void sortExpandedFolders(int column, Qt::SortOrder order);
   void updateStats(const model::DataStore& store);
   void rebuild(const model::DataStore& store, bool reuseExpanded);
 
@@ -54,6 +78,11 @@ class OverviewPane : public QWidget {
   bool firstBuild_ = true;
   bool syncMode_ = false;
   int lastTreeWidth_ = 0;
+  QHash<int, int> hiddenColumnWidths_;
+  bool fittingColumns_ = false;
+  bool disposing_ = false;
+  int lastSortSection_ = 1;
+  bool rebuildingExpansion_ = false;
 };
 
 }  // namespace qt_rsync::ui

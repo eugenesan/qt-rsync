@@ -3,6 +3,7 @@
 #include "core/Perf.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QContextMenuEvent>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -22,6 +23,41 @@
 
 namespace qt_rsync::ui {
 namespace {
+
+class OverviewContextMenu : public QMenu {
+ public:
+  using QMenu::QMenu;
+
+  void bindKey(int key, QAction* action) { actions_.insert(key, action); }
+
+ protected:
+  void keyPressEvent(QKeyEvent* event) override {
+    if (event->key() == Qt::Key_Escape) {
+      close();
+      event->accept();
+      return;
+    }
+    const auto found = actions_.constFind(event->key());
+    if (found != actions_.cend() && found.value() != nullptr &&
+        found.value()->isEnabled()) {
+      QAction* action = found.value();
+      if (action->menu() != nullptr) {
+        setActiveAction(action);
+        QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+        QMenu::keyPressEvent(&right);
+      } else {
+        action->trigger();
+        close();
+      }
+      event->accept();
+      return;
+    }
+    QMenu::keyPressEvent(event);
+  }
+
+ private:
+  QHash<int, QAction*> actions_;
+};
 
 class OverviewTree : public QTreeView {
  public:
@@ -70,6 +106,17 @@ class OverviewTree : public QTreeView {
   }
 
   void keyPressEvent(QKeyEvent* event) override {
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        contextCallback) {
+      const QModelIndex index = currentIndex();
+      const QString path = index.data(Qt::UserRole).toString();
+      if (index.isValid() && !path.isEmpty()) {
+        const QRect row = visualRect(index);
+        contextCallback(path, viewport()->mapToGlobal(row.center()));
+        event->accept();
+        return;
+      }
+    }
     if (event->key() == Qt::Key_Space && excludeCallback) {
       const QString path = currentIndex().data(Qt::UserRole).toString();
       if (!path.isEmpty()) {
@@ -130,9 +177,8 @@ class ShareDelegate : public QStyledItemDelegate {
   }
 };
 
-// Draws a size's unit in italic when the setting is on: the Size column,
-// and the Δ size inside the Total root row's label. Everything else
-// falls back to the default delegate.
+// Draws a size's unit in italic when the setting is on: the Size and Delta
+// columns. Everything else falls back to the default delegate.
 class SizeUnitDelegate : public QStyledItemDelegate {
  public:
   using QStyledItemDelegate::QStyledItemDelegate;
@@ -142,11 +188,8 @@ class SizeUnitDelegate : public QStyledItemDelegate {
     const QString text = index.data(Qt::DisplayRole).toString();
     QString numberPart;
     QString unitPart;
-    const bool totalRow =
-        index.column() == 0 && !index.parent().isValid() &&
-        text.startsWith(QLatin1String("Total - Δ "));
     if (!model::sizeFormatSettings().italicUnits ||
-        !(index.column() == 3 || totalRow) ||
+        !(index.column() == 3 || index.column() == 4) ||
         !model::splitSizeUnit(text, &numberPart, &unitPart)) {
       QStyledItemDelegate::paint(painter, option, index);
       return;
@@ -203,7 +246,7 @@ OverviewPane::OverviewPane(QWidget* parent)
   tree_->sortByColumn(1, Qt::DescendingOrder);
   tree_->setItemDelegateForColumn(1, new ShareDelegate(tree_));
   tree_->setItemDelegateForColumn(3, new SizeUnitDelegate(tree_));
-  tree_->setItemDelegateForColumn(0, new SizeUnitDelegate(tree_));
+  tree_->setItemDelegateForColumn(4, new SizeUnitDelegate(tree_));
   tree_->header()->setStretchLastSection(false);
   tree_->header()->setSectionsClickable(true);
   tree_->header()->setSortIndicatorShown(true);
@@ -212,7 +255,7 @@ OverviewPane::OverviewPane(QWidget* parent)
   // fitted to the remaining width once laid out and absorbs later tree
   // resizes (see eventFilter), so Share/Items/Size keep chosen widths.
   tree_->header()->setMinimumSectionSize(36);
-  for (int column = 0; column <= 3; ++column) {
+  for (int column = 0; column <= 4; ++column) {
     tree_->header()->setSectionResizeMode(column, QHeaderView::Interactive);
   }
   tree_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -221,12 +264,53 @@ OverviewPane::OverviewPane(QWidget* parent)
   tree_->header()->resizeSection(1, 96);
   tree_->header()->resizeSection(2, 64);
   tree_->header()->resizeSection(3, 84);
+  tree_->header()->resizeSection(4, 96);
+  tree_->header()->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(tree_->header(), &QHeaderView::customContextMenuRequested, this,
+          [this](const QPoint& position) {
+            showHeaderMenu(tree_->header()->mapToGlobal(position));
+          });
+  connect(tree_->header(), &QHeaderView::sectionResized, this,
+          [this](int, int, int) {
+            if (!fittingColumns_) fitColumns();
+          });
+  connect(tree_->header(), &QHeaderView::geometriesChanged, this,
+          [this]() {
+            if (!fittingColumns_) fitColumns();
+          });
+  connect(tree_, &QTreeView::expanded, this, [this](const QModelIndex& index) {
+    const QString path = index.data(Qt::UserRole).toString();
+    if (rebuildingExpansion_) return;
+    if (!path.isEmpty()) expandedPaths_.insert(path);
+    const int column = tree_->header()->sortIndicatorSection();
+    if (column >= 0) {
+      model_->sortSubtree(index, column,
+                          tree_->header()->sortIndicatorOrder());
+    }
+  });
+  connect(tree_, &QTreeView::collapsed, this, [this](const QModelIndex& index) {
+    if (rebuildingExpansion_) return;
+    const QString path = index.data(Qt::UserRole).toString();
+    if (!path.isEmpty()) expandedPaths_.remove(path);
+  });
+  connect(tree_->header(), &QHeaderView::sortIndicatorChanged, this,
+          [this](int column, Qt::SortOrder order) {
+            if (!rebuildingExpansion_ && column >= 0) {
+              sortExpandedFolders(column, order);
+            }
+          });
+  connect(tree_->header(), &QHeaderView::sectionClicked, this,
+          [this](int section) {
+            // The Delta column reads naturally largest positive to largest
+            // negative on the first click.
+            if (section == 4 && lastSortSection_ != 4) {
+              tree_->header()->setSortIndicator(4, Qt::DescendingOrder);
+            }
+            lastSortSection_ = section;
+          });
   tree_->installEventFilter(this);
   QTimer::singleShot(0, this, [this]() {
-    QHeaderView* header = tree_->header();
-    const int fixed =
-        header->sectionSize(1) + header->sectionSize(2) + header->sectionSize(3);
-    header->resizeSection(0, qMax(120, header->width() - fixed));
+    fitColumns();
     lastTreeWidth_ = tree_->width();
   });
   layout->addWidget(tree_);
@@ -235,16 +319,74 @@ OverviewPane::OverviewPane(QWidget* parent)
 
 QList<int> OverviewPane::columnWidths() const {
   QList<int> widths;
-  for (int column = 0; column < 4; ++column) {
+  for (int column = 0; column < 5; ++column) {
     widths.append(tree_->header()->sectionSize(column));
   }
   return widths;
 }
 
 void OverviewPane::setColumnWidths(const QList<int>& widths) {
-  for (int column = 0; column < widths.size() && column < 4; ++column) {
+  fittingColumns_ = true;
+  for (int column = 0; column < widths.size() && column < 5; ++column) {
     if (widths.at(column) > 0) {
       tree_->header()->resizeSection(column, widths.at(column));
+    }
+  }
+  fittingColumns_ = false;
+  fitColumns();
+}
+
+OverviewPane::~OverviewPane() { disposing_ = true; }
+
+void OverviewPane::fitColumns() {
+  if (disposing_ || fittingColumns_ || tree_ == nullptr) return;
+  QHeaderView* header = tree_->header();
+  fittingColumns_ = true;
+  int flexible = !header->isSectionHidden(0) ? 0 : -1;
+  if (flexible < 0) {
+    for (int column = 4; column >= 0; --column) {
+      if (!header->isSectionHidden(column)) {
+        flexible = column;
+        break;
+      }
+    }
+  }
+  if (flexible >= 0) {
+    int fixed = 0;
+    for (int column = 0; column < 5; ++column) {
+      if (column != flexible && !header->isSectionHidden(column)) {
+        fixed += header->sectionSize(column);
+      }
+    }
+    const int available = tree_->viewport()->width();
+    const int width =
+        qMax(header->minimumSectionSize(), available - fixed);
+    if (header->sectionSize(flexible) != width) {
+      header->resizeSection(flexible, width);
+    }
+  }
+  fittingColumns_ = false;
+}
+
+void OverviewPane::sortExpandedFolders(int column, Qt::SortOrder order) {
+  if (model_ == nullptr || tree_ == nullptr || column < 0) return;
+  QStringList paths;
+  paths.reserve(expandedPaths_.size());
+  for (const QString& path : std::as_const(expandedPaths_)) {
+    if (!path.isEmpty()) paths.append(path);
+  }
+  // Parents before children: sorting a parent first also moves its
+  // descendants' rows, and index_for_path resolves the final rows.
+  std::sort(paths.begin(), paths.end(), [](const QString& a, const QString& b) {
+    const int depthA = a.count(QLatin1Char('/'));
+    const int depthB = b.count(QLatin1Char('/'));
+    if (depthA != depthB) return depthA < depthB;
+    return a < b;
+  });
+  for (const QString& path : std::as_const(paths)) {
+    const QModelIndex index = model_->index_for_path(path.toStdString());
+    if (index.isValid() && tree_->isExpanded(index)) {
+      model_->sortSubtree(index, column, order);
     }
   }
 }
@@ -254,55 +396,223 @@ void OverviewPane::setActionColours(const QVector<QString>& colours) {
 }
 
 bool OverviewPane::eventFilter(QObject* watched, QEvent* event) {
+  if (disposing_) return false;
   if (watched == tree_ && event->type() == QEvent::Resize) {
     const int width = static_cast<QResizeEvent*>(event)->size().width();
     const int old = lastTreeWidth_;
     lastTreeWidth_ = width;
-    if (old > 0 && width != old) {
-      QHeaderView* header = tree_->header();
-      header->resizeSection(
-          0, qMax(100, header->sectionSize(0) + width - old));
-    }
+    if (old > 0 && width != old) fitColumns();
     return false;
   }
   return QWidget::eventFilter(watched, event);
 }
 
+void OverviewPane::showHeaderMenu(const QPoint& position) {
+  QHeaderView* header = tree_->header();
+  QMenu menu(header);
+  static const QVector<QPair<QString, int>> names{
+      {QStringLiteral("Item"), 0},
+      {QStringLiteral("Share"), 1},
+      {QStringLiteral("Items"), 2},
+      {QStringLiteral("Size"), 3},
+      {QStringLiteral("Delta"), 4},
+  };
+  for (const auto& name : names) {
+    auto* action = menu.addAction(name.first);
+    action->setCheckable(true);
+    action->setChecked(!header->isSectionHidden(name.second));
+    const int column = name.second;
+    connect(action, &QAction::toggled, this,
+            [this, header, column](bool checked) {
+              if (!checked) {
+                hiddenColumnWidths_.insert(column,
+                                           header->sectionSize(column));
+                header->setSectionHidden(column, true);
+              } else {
+                header->setSectionHidden(column, false);
+                if (hiddenColumnWidths_.contains(column)) {
+                  const int width = hiddenColumnWidths_.take(column);
+                  if (width > 0) header->resizeSection(column, width);
+                }
+              }
+              fitColumns();
+            });
+  }
+  menu.exec(position);
+}
+
 void OverviewPane::showFolderMenu(const QString& path,
                                   const QPoint& globalPosition) {
-  QMenu menu(this);
+  OverviewContextMenu menu(this);
+  menu.setToolTipsVisible(true);
+  const auto addKeyed = [&menu](const QString& text, Qt::Key key,
+                                const std::function<void()>& slot) {
+    QAction* action = menu.addAction(
+        text + QLatin1Char('\t') + QKeySequence(key).toString());
+    QObject::connect(action, &QAction::triggered, action, slot);
+    menu.bindKey(key, action);
+    return action;
+  };
+
   QAction* heading = menu.addAction(path);
   heading->setEnabled(false);
   menu.addSeparator();
-  QAction* exclude = menu.addAction(QStringLiteral("Exclude Folder\tSpace"));
-  QAction* restore = menu.addAction(QStringLiteral("Restore Folder"));
-  menu.addSeparator();
-  // Overview rows with a path are always folders, so each can become a new
-  // endpoint (as in the comparison's context menu and qpy's overview).
-  QAction* useAsLocation =
-      menu.addAction(QStringLiteral("Use as Source/Destination..."));
-  menu.addSeparator();
-  QMenu* filterMenu = menu.addMenu(QStringLiteral("Exclude via Filter"));
-  QVector<QPair<QAction*, QString>> filterActions;
-  for (const core::FilterPhrase& phrase : core::phrasesFor(path, true)) {
-    QAction* action = filterMenu->addAction(phrase.label);
-    filterActions.append({action, phrase.pattern});
-  }
-  QAction* chosen = menu.exec(globalPosition);
-  if (chosen == exclude) {
-    emit excludeRequested(path);
-  } else if (chosen == restore) {
-    emit restoreRequested(path);
-  } else if (chosen == useAsLocation) {
-    emit useAsLocationRequested(path);
-  } else {
-    for (const auto& entry : filterActions) {
-      if (entry.first == chosen) {
-        emit filterRequested(entry.second, path);
-        break;
+
+  // Clipboard works on the relative comparison path.
+  addKeyed(QStringLiteral("Copy Path"), Qt::Key_P, [path]() {
+    QApplication::clipboard()->setText(path);
+  });
+  addKeyed(QStringLiteral("Copy Filename"), Qt::Key_F, [path]() {
+    QApplication::clipboard()->setText(path.section(QLatin1Char('/'), -1));
+  });
+  addKeyed(QStringLiteral("Copy Relative Path"), Qt::Key_R, [path]() {
+    QString relative = path;
+    while (relative.startsWith(QLatin1Char('/'))) relative.remove(0, 1);
+    QApplication::clipboard()->setText(relative);
+  });
+
+  // A folder can exist on either side of the comparison, so both local
+  // endpoints get their own open action when they are local.
+  const bool sourceLocal = !paneLocalLookup || paneLocalLookup(0);
+  const bool destinationLocal = !paneLocalLookup || paneLocalLookup(2);
+  if (sourceLocal || destinationLocal) {
+    menu.addSeparator();
+    if (sourceLocal) {
+      addKeyed(QStringLiteral("Open Source Directory"), Qt::Key_D,
+               [this, path]() { emit openDirectoryRequested(0, path); });
+    }
+    if (destinationLocal) {
+      QAction* openDestination =
+          menu.addAction(QStringLiteral("Open Destination Directory"));
+      QObject::connect(openDestination, &QAction::triggered, openDestination,
+                       [this, path]() { emit openDirectoryRequested(2, path); });
+      if (!sourceLocal) {
+        menu.bindKey(Qt::Key_D, openDestination);
+        openDestination->setText(
+            QStringLiteral("Open Destination Directory\t") +
+            QKeySequence(Qt::Key_D).toString());
       }
     }
   }
+
+  // Tools: the diff tool works on both sides cross-pane; external tools
+  // need a picked side, so they are offered for Source and Destination.
+  QVector<core::ExternalTool> tools;
+  if (externalToolsLookup) tools = externalToolsLookup();
+  core::ExternalTool diffTool;
+  bool hasDiffTool = false;
+  QVector<core::ExternalTool> externalTools;
+  for (const core::ExternalTool& tool : std::as_const(tools)) {
+    if (!tool.enabled) continue;
+    if (tool.isDiff) {
+      if (!hasDiffTool) {
+        diffTool = tool;
+        hasDiffTool = true;
+      }
+      continue;
+    }
+    if (tool.directories) externalTools.append(tool);
+  }
+  if (hasDiffTool || !externalTools.isEmpty()) {
+    menu.addSeparator();
+    if (hasDiffTool) {
+      addKeyed(QStringLiteral("Open with ") + diffTool.name, Qt::Key_1,
+               [this, path]() { emit diffRequested(path); });
+    }
+    if (!externalTools.isEmpty()) {
+      QMenu* sourceMenu = menu.addMenu(QStringLiteral("Open Source with ..."));
+      menu.bindKey(Qt::Key_2, sourceMenu->menuAction());
+      QMenu* destMenu = menu.addMenu(QStringLiteral("Open Destination with ..."));
+      menu.bindKey(Qt::Key_3, destMenu->menuAction());
+      for (const core::ExternalTool& tool : std::as_const(externalTools)) {
+        sourceMenu->addAction(tool.name, [this, tool, path]() {
+          emit toolRequested(tool.name, path, 0);
+        });
+        destMenu->addAction(tool.name, [this, tool, path]() {
+          emit toolRequested(tool.name, path, 2);
+        });
+      }
+    }
+  }
+
+  menu.addSeparator();
+  menu.addAction(QStringLiteral("Use as Source/Destination..."),
+                 [this, path]() { emit useAsLocationRequested(path); });
+  menu.addSeparator();
+
+  QMenu* excludeMenu = menu.addMenu(QStringLiteral("Exclude via Filter"));
+  excludeMenu->menuAction()->setText(
+      QStringLiteral("Exclude via Filter\t") +
+      QKeySequence(Qt::Key_X).toString());
+  menu.bindKey(Qt::Key_X, excludeMenu->menuAction());
+  for (const core::FilterPhrase& phrase : core::phrasesFor(path, true)) {
+    excludeMenu->addAction(phrase.label, [this, phrase, path]() {
+      emit filterRequested(phrase.pattern, path);
+    });
+  }
+  QMenu* deleteMenu = menu.addMenu(QStringLiteral("Delete on Destination"));
+  deleteMenu->menuAction()->setText(
+      QStringLiteral("Delete on Destination\t") +
+      QKeySequence(Qt::Key_Delete).toString());
+  menu.bindKey(Qt::Key_Delete, deleteMenu->menuAction());
+  for (const core::FilterPhrase& phrase : core::deletePhrasesFor(path, true)) {
+    deleteMenu->addAction(phrase.label, [this, phrase, path]() {
+      emit deleteFilterRequested(phrase.pattern, path);
+    });
+  }
+  deleteMenu->addSeparator();
+  deleteMenu->addAction(QStringLiteral("Decision only (apply at sync)"),
+                        [this, path]() { emit deleteRequested(path); });
+  menu.addSeparator();
+
+  QAction* undo = menu.addAction(QStringLiteral("Undo"));
+  undo->setEnabled(canUndoLookup && canUndoLookup());
+  QObject::connect(undo, &QAction::triggered, undo, [this]() {
+    emit undoRequested();
+  });
+
+  const core::Decision explicitDecision =
+      explicitDecisionLookup ? explicitDecisionLookup(path)
+                             : core::Decision::Inherit;
+  if (explicitDecision == core::Decision::Delete) {
+    menu.addAction(QStringLiteral("Remove Delete Decision"),
+                   [this, path]() { emit resetDecisionRequested(path); });
+  } else if (explicitDecision != core::Decision::Exclude) {
+    const bool decidable =
+        !decidableLookup || decidableLookup(path);
+    if (!decidable) {
+      QAction* exclude =
+          menu.addAction(QStringLiteral("Exclude Folder\tSpace"));
+      exclude->setEnabled(false);
+      exclude->setToolTip(QStringLiteral(
+          "Unchanged folders have nothing to synchronize. Use Exclude via "
+          "Filter to keep them out of future comparisons."));
+    } else {
+      addKeyed(QStringLiteral("Exclude Folder"), Qt::Key_Space,
+               [this, path]() { emit excludeRequested(path); });
+    }
+  }
+
+  // Folder view navigation, like the comparison's folder menu.
+  menu.addSeparator();
+  const QModelIndex folderIndex =
+      model_->index_for_path(path.toStdString());
+  if (folderIndex.isValid()) {
+    menu.addAction(tree_->isExpanded(folderIndex)
+                       ? QStringLiteral("Collapse Folder")
+                       : QStringLiteral("Expand Folder"),
+                   [this, folderIndex]() {
+                     tree_->setExpanded(folderIndex,
+                                        !tree_->isExpanded(folderIndex));
+                   });
+  }
+  addKeyed(QStringLiteral("Collapse All Folders"), Qt::Key_C, [this]() {
+    tree_->collapseAll();
+  });
+  addKeyed(QStringLiteral("Expand All Folders"), Qt::Key_E,
+           [this]() { tree_->expandAll(); });
+
+  menu.exec(globalPosition);
 }
 
 void OverviewPane::rebuild(const model::DataStore& store) {
@@ -333,7 +643,9 @@ void OverviewPane::rebuildForDecision(const model::DataStore& store) {
   const int sortSection = tree_->header()->sortIndicatorSection();
   if (sortSection >= 0) {
     core::ScopedPerf phase("ui.overviewSort");
-    model_->sort(sortSection, tree_->header()->sortIndicatorOrder());
+    const Qt::SortOrder sortOrder = tree_->header()->sortIndicatorOrder();
+    model_->sort(sortSection, sortOrder);
+    sortExpandedFolders(sortSection, sortOrder);
   }
   updateStats(store);
 }
@@ -361,6 +673,7 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
   // totals, like qpy's overview.
   const int sortSection = tree_->header()->sortIndicatorSection();
   const Qt::SortOrder sortOrder = tree_->header()->sortIndicatorOrder();
+  rebuildingExpansion_ = true;
   {
     core::ScopedPerf phase("ui.overviewBuild");
     model_->build(store, syncMode_ ? model::OverviewModel::Sync
@@ -379,11 +692,13 @@ void OverviewPane::rebuild(const model::DataStore& store, bool reuseExpanded) {
     if (total.isValid()) tree_->setExpanded(total, true);
     firstBuild_ = false;
   } else {
-    for (const QString& path : expandedPaths_) {
+    for (const QString& path : std::as_const(expandedPaths_)) {
       const QModelIndex index = model_->index_for_path(path.toStdString());
       if (index.isValid()) tree_->setExpanded(index, true);
     }
   }
+  if (sortSection >= 0) sortExpandedFolders(sortSection, sortOrder);
+  rebuildingExpansion_ = false;
 
   updateStats(store);
 }

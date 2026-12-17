@@ -316,6 +316,10 @@ class UiTest : public QObject {
   void overviewFollowsActionFilters();
   void overviewKeepsExpandedFoldersAcrossDecisions();
   void overviewStatsShowSizesAndChange();
+  void overviewDeltaColumnSortsAndColumnsCanBeHidden();
+  void comparisonPanesFillTheirViewport();
+  void overviewSortsEachDirectoryLevel();
+  void overviewContextMenuAndRestoreExclusions();
   void statsBarMatchesOverviewHeaderHeight();
   void sizeFormatSettingsApply();
   void toolTipsFollowAppWidthRule();
@@ -5373,14 +5377,18 @@ void UiTest::overviewFollowsActionFilters() {
   QTreeView* tree = overview.findChild<QTreeView*>();
   QVERIFY(tree != nullptr);
   QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
-           QStringLiteral("Total - Δ +2 B"));
+           QStringLiteral("Total"));
+  QCOMPARE(tree->model()->data(tree->model()->index(0, 4)).toString(),
+           QStringLiteral("+2 B"));
 
   auto* update = bar.findChild<QCheckBox*>(QStringLiteral("update-checkbox"));
   QVERIFY(update != nullptr);
   QTest::mouseClick(update, Qt::LeftButton);
   QVERIFY(!bar.actionVisible(1));
   QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
-           QStringLiteral("Total - Δ +1 B"));
+           QStringLiteral("Total"));
+  QCOMPARE(tree->model()->data(tree->model()->index(0, 4)).toString(),
+           QStringLiteral("+1 B"));
 }
 
 void UiTest::overviewStatsShowSizesAndChange() {
@@ -5444,8 +5452,307 @@ void UiTest::overviewStatsShowSizesAndChange() {
   auto* tree = overview.findChild<QTreeView*>();
   QVERIFY(tree != nullptr);
   QCOMPARE(tree->model()->data(tree->model()->index(0, 0)).toString(),
-           QStringLiteral("Total - Δ -24 B"));
+           QStringLiteral("Total"));
+  QCOMPARE(tree->model()->data(tree->model()->index(0, 4)).toString(),
+           QStringLiteral("-24 B"));
   restoreFormat();
+}
+
+void UiTest::overviewDeltaColumnSortsAndColumnsCanBeHidden() {
+  ui::ComparisonView view;
+  QVector<core::Change> changes;
+  const auto add = [&changes](const QString& path, core::Action action,
+                              long long size, long long destSize) {
+    core::Change change;
+    change.path = path;
+    change.action = action;
+    change.kind = core::Kind::File;
+    change.size = size;
+    change.destinationSize = destSize;
+    changes.append(change);
+  };
+  add(QStringLiteral("b/new.txt"), core::Action::Create, 100, 0);
+  add(QStringLiteral("a/grow.txt"), core::Action::UpdateContent, 300, 200);
+  add(QStringLiteral("c/gone.txt"), core::Action::Delete, 0, 400);
+  view.setChanges(changes);
+  view.applyDestinationMetadata({
+      {QStringLiteral("a/grow.txt"), {200, QString()}},
+      {QStringLiteral("c/gone.txt"), {400, QString()}},
+  });
+  ui::OverviewPane overview;
+  overview.rebuild(view.store());
+  overview.resize(520, 320);
+  overview.show();
+  QTest::qWait(20);
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  QAbstractItemModel* model = tree->model();
+  QCOMPARE(model->columnCount(), 5);
+  QCOMPARE(model->headerData(4, Qt::Horizontal).toString(),
+           QStringLiteral("Delta"));
+  const QModelIndex total = model->index(0, 0);
+  QCOMPARE(model->data(total).toString(), QStringLiteral("Total"));
+  // +100 (new) + 100 (grow) - 400 (delete) = -200.
+  QCOMPARE(model->data(total.siblingAtColumn(4)).toString(),
+           QStringLiteral("-200 B"));
+  const auto visibleWidth = [&tree]() {
+    QHeaderView* header = tree->header();
+    int sum = 0;
+    for (int column = 0; column < header->count(); ++column) {
+      if (!header->isSectionHidden(column)) sum += header->sectionSize(column);
+    }
+    return sum;
+  };
+  QCOMPARE(visibleWidth(), tree->viewport()->width());
+  const int itemWidth = tree->header()->sectionSize(0);
+  const int deltaWidth = tree->header()->sectionSize(4);
+  // Hiding Delta gives its width to the flexible Item column and keeps the
+  // rightmost visible column edge on the viewport edge.
+  tree->header()->setSectionHidden(4, true);
+  QTest::qWait(10);
+  QCOMPARE(visibleWidth(), tree->viewport()->width());
+  QCOMPARE(tree->header()->sectionSize(0), itemWidth + deltaWidth);
+  tree->header()->setSectionHidden(4, false);
+  QTest::qWait(10);
+  QCOMPARE(visibleWidth(), tree->viewport()->width());
+  QCOMPARE(tree->header()->sectionSize(4), deltaWidth);
+  QCOMPARE(tree->header()->sectionSize(0), itemWidth);
+  // First click on the Delta header sorts numerically descending (largest
+  // positive first), then the same header flips to ascending.
+  QHeaderView* header = tree->header();
+  const auto clickDelta = [&header]() {
+    QTest::mouseClick(
+        header->viewport(), Qt::LeftButton, Qt::NoModifier,
+        QPoint(header->sectionViewportPosition(4) +
+                   header->sectionSize(4) / 2,
+               header->height() / 2));
+    QTest::qWait(10);
+  };
+  const auto order = [&]() {
+    QStringList names;
+    for (int row = 0; row < model->rowCount(total); ++row) {
+      const QModelIndex child = model->index(row, 0, total);
+      names << model->data(child).toString();
+      if (model->data(child).toString() == QStringLiteral("b")) {
+        Q_ASSERT(model->data(child.siblingAtColumn(4)).toString() ==
+                 QStringLiteral("+100 B"));
+      }
+    }
+    return names;
+  };
+  clickDelta();
+  QCOMPARE(order(), QStringList({QStringLiteral("b"), QStringLiteral("a"),
+                                 QStringLiteral("c")}));
+  clickDelta();
+  QCOMPARE(order(), QStringList({QStringLiteral("c"), QStringLiteral("a"),
+                                 QStringLiteral("b")}));
+  // Columns are selectable from a checkable header context menu, like the
+  // comparison view's header menu.
+  QCOMPARE(tree->header()->contextMenuPolicy(), Qt::CustomContextMenu);
+}
+
+void UiTest::overviewSortsEachDirectoryLevel() {
+  ui::ComparisonView view;
+  QVector<core::Change> changes;
+  const auto add = [&changes](const QString& path, core::Action action,
+                              long long size, long long destSize) {
+    core::Change change;
+    change.path = path;
+    change.action = action;
+    change.kind = core::Kind::File;
+    change.size = size;
+    change.destinationSize = destSize;
+    changes.append(change);
+  };
+  // Two top-level folders; each has nested subfolders with distinct deltas.
+  add(QStringLiteral("topA/a1/f.txt"), core::Action::UpdateContent, 1000, 100000);
+  add(QStringLiteral("topA/a2/f.txt"), core::Action::Create, 300, 0);
+  add(QStringLiteral("topA/a3/f.txt"), core::Action::Create, 500, 0);
+  add(QStringLiteral("topB/b1/f.txt"), core::Action::Create, 100, 0);
+  add(QStringLiteral("topB/b2/f.txt"), core::Action::Create, 200, 0);
+  add(QStringLiteral("topB/b3/f.txt"), core::Action::Create, 300, 0);
+  view.setChanges(changes);
+  view.applyDestinationMetadata({
+      {QStringLiteral("topA/a1/f.txt"), {100000, QString()}},
+  });
+  ui::OverviewPane overview;
+  overview.rebuild(view.store());
+  overview.resize(520, 360);
+  overview.show();
+  QTest::qWait(20);
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  QAbstractItemModel* model = tree->model();
+  auto* overviewModel = static_cast<model::OverviewModel*>(model);
+  // Expand topA before sorting: sorting must reorder every directory level,
+  // not just the top level.
+  const QModelIndex topABefore =
+      overviewModel->index_for_path("topA");
+  QVERIFY(topABefore.isValid());
+  tree->expand(topABefore);
+  QTest::qWait(20);
+  QHeaderView* header = tree->header();
+  QTest::mouseClick(
+      header->viewport(), Qt::LeftButton, Qt::NoModifier,
+      QPoint(header->sectionViewportPosition(4) + header->sectionSize(4) / 2,
+             header->height() / 2));
+  QTest::qWait(20);
+  const QModelIndex total = model->index(0, 0);
+  QStringList top;
+  for (int row = 0; row < model->rowCount(total); ++row) {
+    top << model->data(model->index(row, 0, total)).toString();
+  }
+  QCOMPARE(top, QStringList({QStringLiteral("topB"), QStringLiteral("topA")}));
+  const QModelIndex topA = overviewModel->index_for_path("topA");
+  QVERIFY(topA.isValid());
+  QStringList inside;
+  for (int row = 0; row < model->rowCount(topA); ++row) {
+    inside << model->data(model->index(row, 0, topA)).toString();
+  }
+  // Size order would be a1, a3, a2; Delta descending is a3, a2, a1.
+  QCOMPARE(inside, QStringList({QStringLiteral("a3"), QStringLiteral("a2"),
+                                QStringLiteral("a1")}));
+  int previousTop = -1;
+  for (int row = 0; row < model->rowCount(topA); ++row) {
+    const int top = tree->visualRect(model->index(row, 0, topA)).top();
+    QVERIFY(top > previousTop);
+    previousTop = top;
+  }
+}
+
+void UiTest::overviewContextMenuAndRestoreExclusions() {
+  ui::ComparisonView menuView;
+  menuView.setChanges(fileChanges({QStringLiteral("docs/a.txt"),
+                                   QStringLiteral("docs/b.txt")}));
+  menuView.applyDecision(QStringLiteral("docs/a.txt"),
+                         static_cast<int>(core::Decision::Exclude));
+  ui::OverviewPane overview;
+  overview.explicitDecisionLookup = [&menuView](const QString& path) {
+    return menuView.decisions().explicitDecision(path);
+  };
+  overview.decidableLookup = [&menuView](const QString& path) {
+    const auto& store = menuView.store();
+    const auto found = store.path_to_id.find(path.toStdString());
+    return found != store.path_to_id.end() && store.decidable(found->second);
+  };
+  overview.canUndoLookup = [&menuView]() {
+    return !menuView.decisions().explicitItems().isEmpty();
+  };
+  overview.paneLocalLookup = [](int) { return true; };
+  overview.externalToolsLookup = []() {
+    QVector<core::ExternalTool> tools;
+    core::ExternalTool diff;
+    diff.name = QStringLiteral("Diff Tool");
+    diff.isDiff = true;
+    diff.enabled = true;
+    tools.append(diff);
+    return tools;
+  };
+  overview.rebuild(menuView.store());
+  overview.resize(420, 320);
+  overview.show();
+  overview.rebuild(menuView.store());
+  auto* tree = overview.findChild<QTreeView*>();
+  QVERIFY(tree != nullptr);
+  tree->expandAll();
+  QModelIndex folder;
+  std::function<void(const QModelIndex&)> find = [&](const QModelIndex& parent) {
+    for (int row = 0; row < tree->model()->rowCount(parent); ++row) {
+      const QModelIndex index = tree->model()->index(row, 0, parent);
+      if (index.data(Qt::UserRole).toString() == QLatin1String("docs")) {
+        folder = index;
+      }
+      find(index);
+    }
+  };
+  find({});
+  QVERIFY(folder.isValid());
+  QStringList labels;
+  QTimer::singleShot(50, [&labels]() {
+    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    if (menu == nullptr) return;
+    for (QAction* action : menu->actions()) labels.append(action->text());
+    menu->close();
+  });
+  const QPoint position = tree->visualRect(folder).center();
+  QContextMenuEvent event(QContextMenuEvent::Mouse, position,
+                          tree->viewport()->mapToGlobal(position));
+  QApplication::sendEvent(tree->viewport(), &event);
+  QTest::qWait(80);
+  const QString joined = labels.join(QLatin1Char('|'));
+  for (const QString& expected :
+       {QStringLiteral("Copy Path"), QStringLiteral("Copy Filename"),
+        QStringLiteral("Copy Relative Path"),
+        QStringLiteral("Open Source Directory"),
+        QStringLiteral("Open Destination Directory"),
+        QStringLiteral("Open with Diff Tool"),
+        QStringLiteral("Use as Source/Destination..."),
+        QStringLiteral("Exclude via Filter"),
+        QStringLiteral("Delete on Destination"),
+        QStringLiteral("Undo"),
+        QStringLiteral("Exclude Folder"),
+        QStringLiteral("Collapse Folder"), QStringLiteral("Expand All Folders")}) {
+    QVERIFY2(joined.contains(expected),
+             qPrintable(expected + QStringLiteral(" missing in ") + joined));
+  }
+  // Enter and Alt+Enter open the folder context menu from the keyboard.
+  tree->setCurrentIndex(folder);
+  tree->setFocus();
+  for (Qt::KeyboardModifier modifier :
+       {Qt::NoModifier, Qt::AltModifier}) {
+    bool opened = false;
+    QTimer::singleShot(30, [&opened]() {
+      auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+      if (menu == nullptr) return;
+      opened = true;
+      menu->close();
+    });
+    QTest::keyClick(tree, Qt::Key_Return, modifier);
+    QVERIFY(opened);
+    QTest::qWait(30);
+  }
+}
+
+void UiTest::comparisonPanesFillTheirViewport() {
+  ui::ComparisonView view;
+  QStringList names;
+  for (int i = 0; i < 60; ++i) {
+    names.append(QStringLiteral("file%04d.txt").arg(i));
+  }
+  view.setChanges(fileChanges(names));
+  view.resize(1280, 480);
+  view.show();
+  QTest::qWait(20);
+  const auto tables = comparisonPanes(view);
+  QVERIFY(tables.size() >= 3);
+  const auto visibleWidth = [](QTableView* table) {
+    QHeaderView* header = table->horizontalHeader();
+    int sum = 0;
+    for (int column = 0; column < header->count(); ++column) {
+      if (!header->isSectionHidden(column)) sum += header->sectionSize(column);
+    }
+    return sum;
+  };
+  for (int paneIndex : {0, 2}) {
+    QTableView* table = tables.at(paneIndex);
+    QHeaderView* header = table->horizontalHeader();
+    const int sizeColumn = paneIndex == 0 ? 2 : 7;
+    QCOMPARE(visibleWidth(table), table->viewport()->width());
+    QCOMPARE(table->horizontalScrollBar()->maximum(), 0);
+    const int nameColumn = paneIndex == 0 ? 0 : 5;
+    const int nameWidth = header->sectionSize(nameColumn);
+    const int sizeWidth = header->sectionSize(sizeColumn);
+    header->setSectionHidden(sizeColumn, true);
+    QTest::qWait(10);
+    QCOMPARE(visibleWidth(table), table->viewport()->width());
+    QCOMPARE(table->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(header->sectionSize(nameColumn), nameWidth + sizeWidth);
+    header->setSectionHidden(sizeColumn, false);
+    QTest::qWait(10);
+    QCOMPARE(visibleWidth(table), table->viewport()->width());
+    QCOMPARE(table->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(header->sectionSize(nameColumn), nameWidth);
+  }
 }
 
 void UiTest::statsBarMatchesOverviewHeaderHeight() {
@@ -8122,7 +8429,8 @@ void UiTest::overviewVisualCountsExcludedRows() {
   QVERIFY(tree != nullptr);
   QAbstractItemModel* model = tree->model();
   const QModelIndex total = model->index(0, 0);
-  QCOMPARE(model->data(total).toString(), QStringLiteral("Total - Δ +120 B"));
+  QCOMPARE(model->data(total).toString(), QStringLiteral("Total"));
+  QCOMPARE(model->data(total.siblingAtColumn(4)).toString(), QStringLiteral("+120 B"));
   QCOMPARE(model->data(total.siblingAtColumn(3)).toString(), QStringLiteral("120 B"));
   QStringList folders;
   for (int r = 0; r < model->rowCount(total); ++r) {

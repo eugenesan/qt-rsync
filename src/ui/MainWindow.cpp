@@ -1517,6 +1517,23 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   logColumnLayout->addWidget(d_->journal, 1);
   logSplitter->addWidget(logColumn);
   d_->overview = new OverviewPane(logSplitter);
+  d_->overview->explicitDecisionLookup = [this](const QString& path) {
+    return d_->comparison->decisions().explicitDecision(path);
+  };
+  d_->overview->decidableLookup = [this](const QString& path) {
+    const auto& store = d_->comparison->store();
+    const auto found = store.path_to_id.find(path.toStdString());
+    return found != store.path_to_id.end() && store.decidable(found->second);
+  };
+  d_->overview->canUndoLookup = [this]() {
+    return d_->undoAction != nullptr && d_->undoAction->isEnabled();
+  };
+  d_->overview->paneLocalLookup = [this](int pane) {
+    const core::Endpoint& endpoint =
+        pane == 2 ? d_->profile.destination : d_->profile.source;
+    return endpoint.kind == core::EndpointKind::Local;
+  };
+  d_->overview->externalToolsLookup = [this]() { return d_->externalTools; };
   connect(d_->overview, &OverviewPane::folderActivated, this,
           [this](const QString& path) {
             d_->comparison->activatePath(path);
@@ -1526,15 +1543,33 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
             d_->comparison->applyDecision(
                 path, static_cast<int>(core::Decision::Exclude));
           });
-  connect(d_->overview, &OverviewPane::restoreRequested, this,
+  connect(d_->overview, &OverviewPane::undoRequested, this,
+          [this]() { d_->comparison->undoDecision(); });
+  connect(d_->overview, &OverviewPane::resetDecisionRequested, this,
           [this](const QString& path) {
-            d_->comparison->applyDecision(
-                path, static_cast<int>(core::Decision::Inherit));
+            d_->comparison->resetDecision(path);
           });
   connect(d_->overview, &OverviewPane::filterRequested, this,
           [this](const QString& pattern, const QString& path) {
             addFilterPattern(pattern, path);
           });
+  connect(d_->overview, &OverviewPane::deleteFilterRequested, this,
+          [this](const QString& pattern, const QString& path) {
+            addFilterPattern(pattern, path);
+          });
+  connect(d_->overview, &OverviewPane::deleteRequested, this,
+          [this](const QString& path) { d_->comparison->markDelete(path); });
+  connect(d_->overview, &OverviewPane::diffRequested, this,
+          [this](const QString& path) { openDiff(path); });
+  connect(d_->overview, &OverviewPane::toolRequested, this,
+          &MainWindow::runExternalTool);
+  connect(d_->overview, &OverviewPane::openDirectoryRequested, this,
+          [this](int pane, const QString& path) {
+    const QString root = pane == 2 ? d_->profile.destination.path
+                                   : d_->profile.source.path;
+    QDesktopServices::openUrl(
+        QUrl::fromLocalFile(QDir(root).filePath(path)));
+  });
   connect(d_->overview, &OverviewPane::useAsLocationRequested, this,
           &MainWindow::useAsLocation);
   logSplitter->setStretchFactor(0, 1);
