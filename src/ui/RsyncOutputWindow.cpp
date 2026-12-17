@@ -320,10 +320,32 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent, bool embedded)
   scrollTimer_ = new QTimer(this);
   scrollTimer_->setSingleShot(true);
   connect(scrollTimer_, &QTimer::timeout, this, [this]() {
-    if (!followTail()) return;
+    if (!followTail()) {
+      followScrollPending_ = false;
+      return;
+    }
     auto* bar = view_->verticalScrollBar();
-    if (bar != nullptr) bar->setValue(bar->maximum());
+    if (bar == nullptr) return;
+    adjustingFollowScroll_ = true;
+    bar->setValue(bar->maximum());
+    adjustingFollowScroll_ = false;
   });
+  // Qt can raise the vertical range after the follow timer has run, for
+  // example when the horizontal scrollbar appears and shortens the viewport.
+  // Keep the newest line fully visible while a follow scroll is pending.
+  auto* vertical = view_->verticalScrollBar();
+  connect(vertical, &QScrollBar::rangeChanged, this,
+          [this, vertical](int, int maximum) {
+            if (!followTail() || !followScrollPending_) return;
+            adjustingFollowScroll_ = true;
+            vertical->setValue(maximum);
+            adjustingFollowScroll_ = false;
+          });
+  connect(vertical, &QScrollBar::valueChanged, this,
+          [this, vertical](int value) {
+            if (adjustingFollowScroll_ || !followScrollPending_) return;
+            if (value < vertical->maximum()) followScrollPending_ = false;
+          });
 }
 
 void RsyncOutputWindow::beginRun(const QString& title,
@@ -335,7 +357,7 @@ void RsyncOutputWindow::beginRun(const QString& title,
   entryBlocks_.clear();
   entryBlocksStale_ = false;
   for (QToolButton* button : {navStart_, navPrev_, navNext_, navEnd_}) {
-    button->setVisible(false);
+    button->setVisible(true);
   }
   reload_->setVisible(false);
   follow_->setVisible(true);
@@ -463,7 +485,6 @@ void RsyncOutputWindow::loadLogFile() {
     display.append(viewerDisplayLine(lines.at(i)));
   }
   appendLines(display);
-  rebuildEntryBlocks();
   if (truncated || lineTruncated) {
     status_->setText(
         QStringLiteral("Showing the last %1 lines").arg(display.size()));
@@ -517,13 +538,7 @@ void RsyncOutputWindow::appendNewLogData() {
   for (int i = skip; i < available; ++i) {
     display.append(viewerDisplayLine(lines.at(i)));
   }
-  const int blocksBefore = view_->document()->blockCount();
   appendLines(display);
-  if (entryBlocksStale_) {
-    rebuildEntryBlocks();
-  } else {
-    rebuildEntryBlocksFrom(qMax(0, blocksBefore - 1));
-  }
 }
 
 bool RsyncOutputWindow::isViewerMode() const { return mode_ == Mode::Viewer; }
@@ -535,6 +550,7 @@ void RsyncOutputWindow::appendLine(const QString& line) {
 void RsyncOutputWindow::appendLines(const QStringList& lines) {
   if (lines.isEmpty()) return;
   QTextDocument* document = view_->document();
+  const int blocksBefore = document->blockCount();
   auto* bar = view_->verticalScrollBar();
   const bool wasAtBottom =
       bar == nullptr || bar->maximum() == 0 ||
@@ -568,7 +584,7 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
         drop.movePosition(QTextCursor::Start);
         drop.setPosition(pos, QTextCursor::KeepAnchor);
         drop.removeSelectedText();
-        if (mode_ == Mode::Viewer) entryBlocksStale_ = true;
+        entryBlocksStale_ = true;
         // The retained last block decides progress replacement below.
         lastWasProgress =
             !document->isEmpty() &&
@@ -596,6 +612,12 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
     lastWasProgress = progress;
   }
   view_->setUpdatesEnabled(true);
+  // Keep entry navigation current in both the log viewer and live tail mode.
+  if (entryBlocksStale_) {
+    rebuildEntryBlocks();
+  } else {
+    rebuildEntryBlocksFrom(qMax(0, blocksBefore - 1));
+  }
   // Growing text can change the match set; the debounced refresh keeps up
   // without rescanning the document on every spool tick.
   if (searchTimer_ != nullptr && !searchText_.isEmpty()) {
@@ -703,7 +725,11 @@ void RsyncOutputWindow::jumpEntry(int direction) {
 }
 
 void RsyncOutputWindow::scrollToBottomIfFollowing(bool wasAtBottom) {
-  if (!followTail() || !wasAtBottom) return;
+  if (!followTail() || !wasAtBottom) {
+    followScrollPending_ = false;
+    return;
+  }
+  followScrollPending_ = true;
   scrollTimer_->start();  // restart coalesces bursts into one scroll
 }
 

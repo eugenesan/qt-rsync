@@ -98,6 +98,8 @@ class RsyncOutputWindow : public QDialog {
   int searchPosition_ = -1;
   QString searchText_;
   QTimer* scrollTimer_ = nullptr;
+  bool followScrollPending_ = false;
+  bool adjustingFollowScroll_ = false;
   QCheckBox* follow_ = nullptr;
   QLabel* pathLabel_ = nullptr;
   QLabel* logDisabledLabel_ = nullptr;

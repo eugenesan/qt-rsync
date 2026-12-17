@@ -324,6 +324,7 @@ class UiTest : public QObject {
   void overviewSortsEachDirectoryLevel();
   void overviewContextMenuAndRestoreExclusions();
   void logViewerCanReplaceComparisonPane();
+  void liveOutputFollowsBottomWithoutScrollbarClip();
   void statsBarMatchesOverviewHeaderHeight();
   void sizeFormatSettingsApply();
   void toolTipsFollowAppWidthRule();
@@ -1235,6 +1236,27 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
   QCOMPARE(colourOfLine(QStringLiteral(">f+++++++++ a.txt")),
            QStringLiteral("#208020"));
   QCOMPARE(colourOfLine(QStringLiteral("100%")), QStringLiteral("#6b7280"));
+  // Live output uses the same header navigation as a log viewer.
+  auto* navStart =
+      window.findChild<QToolButton*>(QStringLiteral("log-viewer-start"));
+  auto* navPrev =
+      window.findChild<QToolButton*>(QStringLiteral("log-viewer-prev-entry"));
+  auto* navNext =
+      window.findChild<QToolButton*>(QStringLiteral("log-viewer-next-entry"));
+  auto* navEnd =
+      window.findChild<QToolButton*>(QStringLiteral("log-viewer-end"));
+  QVERIFY(navStart && navPrev && navNext && navEnd);
+  QVERIFY(navStart->isVisible() && navPrev->isVisible() &&
+          navNext->isVisible() && navEnd->isVisible());
+  auto* liveView = window.findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(liveView != nullptr);
+  navStart->click();
+  QVERIFY(liveView->textCursor().block().text().contains(
+      QStringLiteral("$ rsync")));
+  navEnd->click();
+  QVERIFY(liveView->textCursor().block().text().contains(
+      QStringLiteral("Complete")));
 
   runDialog(false);
   QTRY_VERIFY_WITH_TIMEOUT(
@@ -1662,6 +1684,36 @@ void UiTest::logViewerCanReplaceComparisonPane() {
   QTest::qWait(20);
   QVERIFY(!comparison->isHidden());
   QVERIFY(!embedded->isVisible());
+}
+
+void UiTest::liveOutputFollowsBottomWithoutScrollbarClip() {
+  ui::RsyncOutputWindow viewer;
+  viewer.resize(480, 220);
+  viewer.show();
+  QTest::qWait(10);
+  viewer.beginRun(QStringLiteral("sync"), QStringLiteral("rsync"));
+  QStringList lines;
+  // A long line turns on the horizontal scrollbar in the same batch; the
+  // newest lines must still end fully above the viewport edge.
+  lines << QStringLiteral("long-line ") + QString(5000, QLatin1Char('x'));
+  for (int i = 0; i < 120; ++i) {
+    lines << QStringLiteral("line %1").arg(i);
+  }
+  viewer.appendLines(lines);
+  QTest::qWait(30);
+  auto* view = viewer.findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(view != nullptr);
+  auto* bar = view->verticalScrollBar();
+  QVERIFY(bar != nullptr);
+  QCOMPARE(bar->value(), bar->maximum());
+  const QTextBlock last = view->document()->lastBlock();
+  QVERIFY(last.isValid());
+  const QRect cursor = view->cursorRect(QTextCursor(last));
+  QVERIFY2(cursor.bottom() <= view->viewport()->height(),
+           qPrintable(QStringLiteral("last line bottom %1, viewport height %2")
+                          .arg(cursor.bottom())
+                          .arg(view->viewport()->height())));
 }
 
 void UiTest::logViewerReopenAfterMaximizeKeepsGeometry() {
