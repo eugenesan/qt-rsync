@@ -1299,6 +1299,14 @@ void CoreTest::treeBasisAdvisoryLinesParse() {
   QVERIFY(isRsyncSummaryLine(
       QStringLiteral("Number of 4 KiB logical blocks touched: 1,536")));
   QVERIFY(!isRsyncSummaryLine(QStringLiteral("found tree basis: a => b (copy)")));
+  // Backup notices are live/raw-log lines, even when the path or filename
+  // contains a severity word that would otherwise match the journal filter.
+  QVERIFY(isRsyncBackupLine(QStringLiteral("backed up a.txt to /tmp/bak/a.txt")));
+  QVERIFY(isRsyncBackupLine(QStringLiteral("(new) backup_dir is /tmp/bak")));
+  QVERIFY(!isRsyncSummaryLine(QStringLiteral("backed up a.txt to /tmp/bak/a.txt")));
+  QVERIFY(!isRsyncSummaryLine(QStringLiteral("(new) backup_dir is /tmp/bak")));
+  QVERIFY(!isRsyncSummaryLine(QStringLiteral("backed up error.log to /tmp/warning/error.log~")));
+  QVERIFY(!isRsyncSummaryLine(QStringLiteral("(new) backup_dir is /tmp/error-bak")));
 }
 
 void CoreTest::profileJsonRoundTrip() {

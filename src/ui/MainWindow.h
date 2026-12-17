@@ -154,6 +154,7 @@ class MainWindow : public QMainWindow {
   void refreshSearchMatches();
   void stepSearch(int direction, bool focusResult = false);
   bool logDocked() const;
+  bool liveOutputUsesLogViewer() const;
   void syncSearchUiFromViewer();
   void rememberSearchOrigin();
   void restoreSearchFocus();

@@ -92,8 +92,6 @@ RAW=/tmp/opencode/qt-ft/env/cache/qt-rsync/*-rsync.log
 
 grep 'Tree basis' $J
 # Tree basis: 3 match(es) - link 0, copy 3, delta 0
-#   oldroot/.../alpha.dat => newroot/.../alpha.dat (copy)
-#   ... Greek βήτα.dat ...                      (UTF-8 intact)
 
 grep '\[synchronization\]' $RAW | grep -c 'found tree basis'   # 3
 grep '\[synchronization\]' $RAW | grep -c 'cf++++'             # 3
@@ -113,9 +111,6 @@ journal is:
 
 ```
 Tree basis: 3 match(es) - link 0, copy 0, delta 3
-  oldroot/.../data-v1.bin => newroot/.../data-v2.bin (delta)
-  oldroot/.../report-v1.dat => newroot/.../report-v2.dat (delta)
-  oldroot/.../レポート-v1.txt => newroot/.../レポート-v2.txt (delta)
 Literal data: ~4 KB        # for ~6 MB of sparse fixture files
 ```
 

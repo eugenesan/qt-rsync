@@ -32,6 +32,10 @@ struct SyncProgress {
 };
 
 std::optional<SyncProgress> parseSyncProgress(const QString& line);
+// Raw backup notices from --info=backup1: "backed up X to Y" and
+// "[ (new) ] backup_dir is DIR". They belong to live/raw logs, not the
+// journal summary.
+bool isRsyncBackupLine(const QString& line);
 bool isRsyncSummaryLine(const QString& line);
 
 // Advisory lines from patched rsync with --info=copy1:

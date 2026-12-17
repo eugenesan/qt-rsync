@@ -48,8 +48,7 @@ inline QTextCharFormat logLineFormat(const QString& line,
   const QColor base = palette.color(QPalette::Base);
   const bool darkBackground =
       (base.red() * 299 + base.green() * 587 + base.blue() * 114) / 255 < 128;
-  if (line.startsWith(QLatin1String("backed up ")) ||
-      line.contains(QLatin1String("backup_dir is"))) {
+  if (core::isRsyncBackupLine(line)) {
     setColour(QColor(QLatin1String(darkBackground ? "#F472B6" : "#DB2777")));
     return format;
   }

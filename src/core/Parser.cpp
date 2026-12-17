@@ -233,8 +233,15 @@ std::optional<SyncProgress> parseSyncProgress(const QString& rawLine) {
   return result;
 }
 
+bool isRsyncBackupLine(const QString& rawLine) {
+  const QString line = rawLine.trimmed();
+  return line.startsWith(QLatin1String("backed up ")) ||
+         line.contains(QLatin1String("backup_dir is"));
+}
+
 bool isRsyncSummaryLine(const QString& rawLine) {
   const QString line = rawLine.trimmed();
+  if (isRsyncBackupLine(line)) return false;
   if (line.contains(QLatin1String("error"), Qt::CaseInsensitive) ||
       line.contains(QLatin1String("failed"), Qt::CaseInsensitive) ||
       line.contains(QLatin1String("warning"), Qt::CaseInsensitive)) {

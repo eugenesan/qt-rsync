@@ -596,7 +596,6 @@ class MainWindow::Private {
   // link/copy outcome. Track those paths so one match is counted once.
   int treeBasisVerify = 0;
   QSet<QString> treeBasisVerifyPaths;
-  QStringList treeBasisSamples;
   // --debug enables diagnostics for this launch without writing settings.
   bool debugForLaunch = false;
   QString profilePath;
@@ -984,6 +983,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
                                   configureLocation](QToolButton* button,
                                                      bool logging) {
     auto* keyedMenu = new KeyedMenu(button);
+    keyedMenu->setToolTipsVisible(true);
     QMenu* menu = keyedMenu;
     const auto addAction = [keyedMenu, logging](const QString& text,
                                                 Qt::Key key) {
@@ -1022,11 +1022,25 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
               [this]() { viewRsyncLog(); });
       connect(menu, &QMenu::aboutToShow, button,
               [this, openRsync, viewJournal, viewRsync]() {
+                const bool liveBusy = liveOutputUsesLogViewer();
+                const QString journalTip = QStringLiteral(
+                    "Show <profile>-journal.log in the log viewer, with the "
+                    "same colouring and operation navigation as the journal "
+                    "pane.");
+                const QString rsyncTip = QStringLiteral(
+                    "Show <profile>-rsync.log in the log viewer, with "
+                    "itemized lines shown readably and the same colouring as "
+                    "live output.");
+                const QString busyTip = QStringLiteral(
+                    "Unavailable while live output is using the log viewer.");
                 openRsync->setEnabled(d_->rsyncLogEnabledBySettings);
-                viewJournal->setEnabled(!d_->logPath.isEmpty() &&
+                viewJournal->setEnabled(!liveBusy &&
+                                        !d_->logPath.isEmpty() &&
                                         QFile::exists(d_->logPath));
-                viewRsync->setEnabled(QFile::exists(
+                viewRsync->setEnabled(!liveBusy && QFile::exists(
                     core::paths::rsyncLogPath(d_->logProfile)));
+                viewJournal->setToolTip(liveBusy ? busyTip : journalTip);
+                viewRsync->setToolTip(liveBusy ? busyTip : rsyncTip);
               });
       menu->addSeparator();
       QAction* clearLogs =
@@ -3519,7 +3533,6 @@ void MainWindow::synchronize() {
     d_->treeBasisDeltas = 0;
     d_->treeBasisVerify = 0;
     d_->treeBasisVerifyPaths.clear();
-    d_->treeBasisSamples.clear();
     setProcessEnvironment(dry, d_->operationProcess);
     clearCommandPreview();
     beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization dry run"),
@@ -3552,7 +3565,6 @@ void MainWindow::startSynchronization(const core::ProcessSpec& spec) {
   d_->treeBasisDeltas = 0;
   d_->treeBasisVerify = 0;
   d_->treeBasisVerifyPaths.clear();
-  d_->treeBasisSamples.clear();
   beginRsyncRun(d_->operationProcess, QStringLiteral("synchronization"), spec);
   setOperationControls(true);
   d_->progress->show();
@@ -4520,6 +4532,15 @@ bool MainWindow::logDocked() const {
          d_->comparisonStack->currentWidget() == d_->embeddedLogWindow;
 }
 
+bool MainWindow::liveOutputUsesLogViewer() const {
+  // The docked live tail and a log-file viewer share one embedded window.
+  // Repurposing it while live output keeps streaming would append rsync
+  // lines into the opened log.
+  return d_->liveOutputRequested && d_->logInsteadOfComparison &&
+         d_->liveOutputWindow != nullptr && d_->embeddedLogWindow != nullptr &&
+         d_->liveOutputWindow == d_->embeddedLogWindow;
+}
+
 void MainWindow::syncSearchUiFromViewer() {
   if (d_->embeddedLogWindow == nullptr) return;
   const bool hasText = !d_->search->text().trimmed().isEmpty();
@@ -4595,6 +4616,12 @@ void MainWindow::showLogFileView(const QString& path, const QString& title,
                                  bool rsyncLoggingDisabled) {
   if (path.isEmpty() || !QFile::exists(path)) {
     setStatus(QStringLiteral("The %1 log has no records yet.").arg(title));
+    return;
+  }
+  if (liveOutputUsesLogViewer()) {
+    setStatus(QStringLiteral(
+        "Cannot open a log viewer while live output is active; finish or "
+        "cancel the synchronization first."));
     return;
   }
   if (d_->logInsteadOfComparison) {
@@ -5342,32 +5369,14 @@ bool MainWindow::fuzzyTreeEnabled() const {
 }
 
 void MainWindow::recordTreeBasis(const core::TreeBasis& basis) {
-  const auto kindText = [](core::TreeBasis::Kind kind) {
-    switch (kind) {
-      case core::TreeBasis::Kind::Link: return QStringLiteral("link");
-      case core::TreeBasis::Kind::Copy: return QStringLiteral("copy");
-      case core::TreeBasis::Kind::Delta: return QStringLiteral("delta");
-      case core::TreeBasis::Kind::Verify: return QStringLiteral("verify");
-    }
-    return QStringLiteral("delta");
-  };
-  const QString sample = QStringLiteral("%1 => %2 (%3)")
-                             .arg(basis.oldPath, basis.newPath,
-                                  kindText(basis.kind));
   if (basis.kind == core::TreeBasis::Kind::Verify) {
     ++d_->treeBasisVerify;
     d_->treeBasisVerifyPaths.insert(basis.newPath);
-    if (d_->treeBasisSamples.size() < 3) d_->treeBasisSamples.append(sample);
     return;
   }
   // A verified final outcome supersedes the provisional "(verify)" line.
   if (d_->treeBasisVerifyPaths.remove(basis.newPath)) {
     --d_->treeBasisVerify;
-    const QString provisional = QStringLiteral("%1 => %2 (verify)")
-                                    .arg(basis.oldPath, basis.newPath);
-    for (QString& entry : d_->treeBasisSamples) {
-      if (entry == provisional) entry = sample;
-    }
   }
   switch (basis.kind) {
     case core::TreeBasis::Kind::Link: ++d_->treeBasisLinks; break;
@@ -5375,7 +5384,6 @@ void MainWindow::recordTreeBasis(const core::TreeBasis& basis) {
     case core::TreeBasis::Kind::Delta: ++d_->treeBasisDeltas; break;
     case core::TreeBasis::Kind::Verify: break;
   }
-  if (d_->treeBasisSamples.size() < 3) d_->treeBasisSamples.append(sample);
 }
 
 void MainWindow::journalTreeBasisSummary() {
@@ -5390,16 +5398,12 @@ void MainWindow::journalTreeBasisSummary() {
             .arg(d_->treeBasisLinks)
             .arg(d_->treeBasisCopies)
             .arg(deltas));
-    for (const QString& sample : std::as_const(d_->treeBasisSamples)) {
-      appendJournalLine(QStringLiteral("  %1").arg(sample));
-    }
   }
   d_->treeBasisLinks = 0;
   d_->treeBasisCopies = 0;
   d_->treeBasisDeltas = 0;
   d_->treeBasisVerify = 0;
   d_->treeBasisVerifyPaths.clear();
-  d_->treeBasisSamples.clear();
 }
 
 void MainWindow::writeJournalHeader() {

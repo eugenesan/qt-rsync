@@ -325,6 +325,7 @@ class UiTest : public QObject {
   void overviewContextMenuAndRestoreExclusions();
   void logViewerCanReplaceComparisonPane();
   void liveOutputFollowsBottomWithoutScrollbarClip();
+  void liveOutputBlocksLogViewerDuringSync();
   void statsBarMatchesOverviewHeaderHeight();
   void sizeFormatSettingsApply();
   void toolTipsFollowAppWidthRule();
@@ -1716,6 +1717,142 @@ void UiTest::liveOutputFollowsBottomWithoutScrollbarClip() {
                           .arg(view->viewport()->height())));
 }
 
+void UiTest::liveOutputBlocksLogViewerDuringSync() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("live-conflict");
+  profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
+  const QString profilePath = core::paths::profilesDirectory() +
+                              QStringLiteral("/live-conflict.json");
+  core::storage::saveProfile(profilePath, profile);
+  const QString journalPath = core::paths::appLogPath(profile.name);
+  QDir().mkpath(QFileInfo(journalPath).absolutePath());
+  {
+    QFile journal(journalPath);
+    QVERIFY(journal.open(QIODevice::WriteOnly | QIODevice::Text));
+    journal.write("journal-marker\n");
+  }
+  QTemporaryDir bin;
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write(
+      "#!/bin/sh\n"
+      "case \"$*\" in\n"
+      "  *--help*) echo '--fuzzy-tree'; exit 0 ;;\n"
+      "  *--list-only*) exit 0 ;;\n"
+      "  *--dry-run*) printf '%s\\n' "
+      "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
+      "esac\n"
+      "printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
+      "printf '%s\\n' 'backed up error.log to /tmp/warning/error.log~'\n"
+      "printf '%s\\n' '(new) backup_dir is /tmp/warning-bak'\n"
+      "sleep 10\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  core::capabilities::clearCache();
+
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  QMetaObject::invokeMethod(&window, "loadProfileFile",
+                            Q_ARG(QString, profilePath));
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  QAbstractButton* cancel = nullptr;
+  QToolButton* log = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+    if (button->text() == QLatin1String("Cancel")) cancel = button;
+  }
+  for (QToolButton* button : window.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Logs")) log = button;
+  }
+  QVERIFY(compare && sync && cancel && log);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Comparison complete")), 5000);
+  QTimer::singleShot(200, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          !dialog->windowTitle().contains(QStringLiteral("synchronization"))) {
+        continue;
+      }
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains(QStringLiteral("Compare again"))) box->setChecked(false);
+        if (box->text().contains(QStringLiteral("Show live rsync output"))) {
+          box->setChecked(true);
+        }
+      }
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains(QStringLiteral("Synchronize"))) button->click();
+      }
+      return;
+    }
+  });
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().contains(QStringLiteral("Synchronizing")), 5000);
+  ui::RsyncOutputWindow* live = nullptr;
+  for (ui::RsyncOutputWindow* candidate :
+       window.findChildren<ui::RsyncOutputWindow*>()) {
+    if (candidate->isEmbedded()) live = candidate;
+  }
+  QVERIFY(live != nullptr);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      live->text().contains(QStringLiteral("backed up error.log")), 5000);
+  QVERIFY(!live->isViewerMode());
+  // Viewing a log file is blocked while the embedded viewer carries live
+  // output, so rsync lines cannot be appended into the opened log.
+  QMetaObject::invokeMethod(log->menu(), "aboutToShow");
+  QAction* viewJournal = nullptr;
+  for (QAction* action : log->menu()->actions()) {
+    if (action->text().startsWith(QStringLiteral("View journal log"))) {
+      viewJournal = action;
+    }
+  }
+  QVERIFY(viewJournal != nullptr && !viewJournal->isEnabled());
+  QVERIFY(log->menu()->toolTipsVisible());
+  QCOMPARE(viewJournal->toolTip(),
+           QStringLiteral("Unavailable while live output is using the log viewer."));
+  QMetaObject::invokeMethod(&window, "viewJournalLog");
+  QVERIFY(status->text().contains(QStringLiteral("live output is active")));
+  QVERIFY(!live->isViewerMode());
+  QVERIFY(live->text().contains(QStringLiteral("backed up error.log")));
+  QVERIFY(!live->text().contains(QStringLiteral("journal-marker")));
+  cancel->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().contains(QStringLiteral("cancelled")), 5000);
+  QPlainTextEdit* journal = nullptr;
+  for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+    if (edit->objectName() != QStringLiteral("command-preview-label") &&
+        edit->objectName() != QStringLiteral("rsync-output-view")) {
+      journal = edit;
+    }
+  }
+  QVERIFY(journal != nullptr);
+  const QString journalText = journal->toPlainText();
+  QVERIFY2(!journalText.contains(QStringLiteral("backed up error.log")),
+           qPrintable(journalText));
+  QVERIFY2(!journalText.contains(QStringLiteral("(new) backup_dir is")),
+           qPrintable(journalText));
+  qputenv("PATH", oldPath);
+  core::capabilities::clearCache();
+}
+
 void UiTest::logViewerReopenAfterMaximizeKeepsGeometry() {
   // Regression: the viewer is a reused window. A maximized state carried
   // across a close/reopen cycle corrupted its geometry (window came back
@@ -2069,7 +2206,8 @@ void UiTest::syncJournalsTreeBasisMatches() {
   const QString journal = journalText(window);
   QVERIFY2(journal.contains("Tree basis: 3 match(es) - link 2, copy 0, delta 1"),
            qPrintable(journal));
-  QVERIFY(journal.contains("old/a.txt => new/a.txt (link)"));
+  QVERIFY(!journal.contains("old/a.txt => new/a.txt"));
+  QVERIFY(!journal.contains("old/b.dat => new/b.dat"));
   QVERIFY(journal.contains("Number of 4 KiB logical blocks touched: 3"));
   qputenv("PATH", oldPath);
   core::capabilities::clearCache();
