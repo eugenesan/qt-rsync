@@ -200,7 +200,7 @@ overview.
 
 ### Filters, backups and profiles
 
-- **Filters** (F7) maintains the ordered include and exclude rules. The first
+- **Filters** (F2) maintains the ordered include and exclude rules. The first
   matching rsync rule wins, and the rules apply to the comparison and to the
   execution. An excluded folder is written as one wildcard rule for its whole
   tree, with include rules first for any nested item that was explicitly kept;
@@ -209,9 +209,9 @@ overview.
   changed or removed on the destination, and syncs pass `--info=backup1` so
   rsync names each backup it makes. When the backup folder lies inside
   the compared tree, it is protected automatically.
-- **Save Profile** (F2) and **Load Profile** (F3) store the endpoints, the
-  method, the rules and the backup settings. Profile locks prevent two
-  instances from writing the same profile at once.
+- **Save Profile** and **Load Profile** (Profiles menu, F3) store the
+  endpoints, the method, the rules and the backup settings. Profile locks
+  prevent two instances from writing the same profile at once.
 
 ### Fuzzy basis and delete timing
 
@@ -309,11 +309,11 @@ audio files are bundled with qt-rsync.
 | Key | Action |
 |---|---|
 | F1 | the how-to |
-| F2 / F3 | save and load a profile |
+| F2 | filters |
+| F3 | the profiles menu |
 | F4 | edit the profile |
-| F5 / F6 / F7 | compare, toggle unchanged items (Inventory), filters |
+| F5 / F6 / F7 | compare, layouts menu, logs menu |
 | F8 | review, verify and synchronize |
-| F9 | the profiles menu |
 | F10 / F11 | cancel a running operation, pause it |
 | F12 | cycle the synchronization method |
 | Ctrl+F | focus the search field (Esc restores the previous pane and row) |

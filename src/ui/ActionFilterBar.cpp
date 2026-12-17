@@ -124,8 +124,7 @@ ActionFilterBar::ActionFilterBar(QWidget* parent) : QWidget(parent) {
           "The inventory lists both sides, so the unchanged items can be "
           "shown next to the changed ones.\n"
           "Ctrl+click shows only the unchanged items.\n"
-          "Alt+8 clicks this checkbox; Ctrl+8 inverts it.\n\n"
-          "Shortcut: F6"),
+          "Alt+8 clicks this checkbox; Ctrl+8 inverts it."),
       icons::toolbarIcon(QStringLiteral("unchanged")), 8, false);
   unchanged_->setAccessibleName(QStringLiteral("Show unchanged items"));
   unchanged_->setObjectName(QStringLiteral("unchanged-checkbox"));

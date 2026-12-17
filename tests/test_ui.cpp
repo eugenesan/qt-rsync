@@ -945,12 +945,12 @@ void UiTest::logMenuCanClearRsyncLogSeparately() {
   window.applyStartupOptions(app::StartupOptions());
   QToolButton* log = nullptr;
   for (QToolButton* button : window.findChildren<QToolButton*>()) {
-    if (button->accessibleName() == QLatin1String("Open the journal log")) log = button;
+    if (button->accessibleName() == QLatin1String("Logs")) log = button;
   }
   QVERIFY(log != nullptr && log->menu() != nullptr);
   QAction* clearRsync = nullptr;
   for (QAction* action : log->menu()->actions()) {
-    if (action->text() == QLatin1String("Clear logs...")) clearRsync = action;
+    if (action->text().startsWith(QLatin1String("Clear logs..."))) clearRsync = action;
   }
   QVERIFY(clearRsync != nullptr);
   log->menu()->aboutToShow();
@@ -1373,14 +1373,17 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
                                     Q_ARG(QString, profilePath)));
   QToolButton* log = nullptr;
   for (QToolButton* button : window.findChildren<QToolButton*>()) {
-    if (button->accessibleName() == QLatin1String("Open the journal log")) {
+    if (button->accessibleName() == QLatin1String("Logs")) {
       log = button;
     }
   }
   QVERIFY(log != nullptr && log->menu() != nullptr);
   const auto action = [&log](const QString& text) {
     for (QAction* candidate : log->menu()->actions()) {
-      if (candidate->text() == text) return candidate;
+      if (candidate->text() == text ||
+          candidate->text().startsWith(text + QLatin1Char('\t'))) {
+        return candidate;
+      }
     }
     return static_cast<QAction*>(nullptr);
   };
@@ -1515,14 +1518,15 @@ void UiTest::logViewerReopenAfterMaximizeKeepsGeometry() {
   // Open the viewer through the Log menu, as a user does.
   QToolButton* log = nullptr;
   for (QToolButton* button : window.findChildren<QToolButton*>()) {
-    if (button->accessibleName() == QLatin1String("Open the journal log")) {
+    if (button->accessibleName() == QLatin1String("Logs")) {
       log = button;
     }
   }
   QVERIFY(log != nullptr && log->menu() != nullptr);
   QAction* viewJournal = nullptr;
   for (QAction* candidate : log->menu()->actions()) {
-    if (candidate->text() == QLatin1String("View journal log")) {
+    if (candidate->text().startsWith(
+            QLatin1String("View journal log"))) {
       viewJournal = candidate;
     }
   }
@@ -2997,11 +3001,19 @@ void UiTest::layoutModesRearrangeWidgets() {
   auto* comparison = window.findChild<ui::ComparisonView*>();
   QVERIFY(overview != nullptr);
   QVERIFY(comparison != nullptr);
-  auto* mainSplitter = qobject_cast<QSplitter*>(comparison->parentWidget());
+  QWidget* splitterParent = comparison->parentWidget();
+  while (splitterParent != nullptr &&
+         qobject_cast<QSplitter*>(splitterParent) == nullptr) {
+    splitterParent = splitterParent->parentWidget();
+  }
+  auto* mainSplitter = qobject_cast<QSplitter*>(splitterParent);
   QVERIFY(mainSplitter != nullptr);
   const auto action = [&window](const QString& text) -> QAction* {
     for (QAction* candidate : window.findChildren<QAction*>()) {
-      if (candidate->text() == text) return candidate;
+      if (candidate->text() == text ||
+          candidate->text().startsWith(text + QLatin1Char('\t'))) {
+        return candidate;
+      }
     }
     return nullptr;
   };
@@ -4280,7 +4292,10 @@ void UiTest::menusAndShortcutsAreWired() {
   QTest::qWait(10);
   const auto action = [&window](const QString& text) -> QAction* {
     for (QAction* candidate : window.findChildren<QAction*>()) {
-      if (candidate->text() == text) return candidate;
+      if (candidate->text() == text ||
+          candidate->text().startsWith(text + QLatin1Char('\t'))) {
+        return candidate;
+      }
     }
     return nullptr;
   };
@@ -4306,11 +4321,71 @@ void UiTest::menusAndShortcutsAreWired() {
   }
   for (Qt::Key key : {Qt::Key_F1, Qt::Key_F2, Qt::Key_F3, Qt::Key_F4,
                       Qt::Key_F5, Qt::Key_F6, Qt::Key_F7, Qt::Key_F8,
-                      Qt::Key_F9, Qt::Key_F10, Qt::Key_F11, Qt::Key_F12}) {
+                      Qt::Key_F10, Qt::Key_F11, Qt::Key_F12}) {
     QVERIFY2(shortcutKeys.contains(QKeySequence(key).toString()),
              qPrintable(QStringLiteral("missing F-key shortcut %1").arg(
                  static_cast<int>(key))));
   }
+  QVERIFY(!shortcutKeys.contains(QKeySequence(Qt::Key_F9).toString()));
+
+  const auto byName = [&window](const QString& name) -> QToolButton* {
+    for (QToolButton* tool : window.findChildren<QToolButton*>()) {
+      if (tool->accessibleName() == name) return tool;
+    }
+    return nullptr;
+  };
+  QToolButton* profiles = byName(QStringLiteral("Manage Profiles"));
+  QToolButton* logs = byName(QStringLiteral("Logs"));
+  QToolButton* layouts = byName(QStringLiteral("Compare layout"));
+  QVERIFY(profiles != nullptr && logs != nullptr && layouts != nullptr);
+  const auto menuTexts = [](QMenu* menu) {
+    QStringList texts;
+    for (QAction* item : menu->actions()) texts << item->text();
+    return texts;
+  };
+  QMetaObject::invokeMethod(profiles->menu(), "aboutToShow");
+  const QStringList profileTexts = menuTexts(profiles->menu());
+  for (const QString& expected :
+       {QStringLiteral("Load...\tL"), QStringLiteral("Save\tS"),
+        QStringLiteral("Edit...\tE"), QStringLiteral("Filters...\tF"),
+        QStringLiteral("Save As...\tA"),
+        QStringLiteral("Open profiles directory\tO"),
+        QStringLiteral("New\tN")}) {
+    QVERIFY2(profileTexts.contains(expected),
+             qPrintable(expected + QStringLiteral(" missing in ") +
+                        profileTexts.join(QLatin1Char('|'))));
+  }
+  QVERIFY(profileTexts.contains(QStringLiteral("Backups...\tB")) ||
+          profileTexts.contains(QStringLiteral("Open backup location\tB")));
+  const QStringList logTexts = menuTexts(logs->menu());
+  for (const QString& expected :
+       {QStringLiteral("Open journal log\tO"),
+        QStringLiteral("Open rsync log\tR"),
+        QStringLiteral("View journal log\tJ"),
+        QStringLiteral("View rsync log\tV"),
+        QStringLiteral("Clear logs...\tC"),
+        QStringLiteral("Logging settings...\tS")}) {
+    QVERIFY2(logTexts.contains(expected),
+             qPrintable(expected + QStringLiteral(" missing in ") +
+                        logTexts.join(QLatin1Char('|'))));
+  }
+  const QStringList layoutTexts = menuTexts(layouts->menu());
+  for (const QString& expected :
+       {QStringLiteral("Normal\tN"), QStringLiteral("Compare only\tC"),
+        QStringLiteral("Compare with overview\tO")}) {
+    QVERIFY2(layoutTexts.contains(expected),
+             qPrintable(expected + QStringLiteral(" missing in ") +
+                        layoutTexts.join(QLatin1Char('|'))));
+  }
+  // Single-key handling works while a button menu is open.
+  layouts->menu()->popup(layouts->mapToGlobal(QPoint(0, layouts->height())));
+  QTest::qWait(20);
+  QVERIFY(layouts->menu()->isVisible());
+  QTest::keyClick(layouts->menu(), Qt::Key_C);
+  QTest::qWait(20);
+  QVERIFY(!layouts->menu()->isVisible());
+  auto* overview = window.findChild<ui::OverviewPane*>();
+  QVERIFY(overview != nullptr && overview->isHidden());
 
   QToolButton* sync = nullptr;
   for (QToolButton* tool : window.findChildren<QToolButton*>()) {
@@ -4775,7 +4850,10 @@ void UiTest::startupActionStatesMatchPython() {
   QTest::qWait(10);
   const auto findAction = [&window](const QString& text) {
     for (QAction* action : window.findChildren<QAction*>()) {
-      if (action->text() == text) return action;
+      if (action->text() == text ||
+          action->text().startsWith(text + QLatin1Char('\t'))) {
+        return action;
+      }
     }
     return static_cast<QAction*>(nullptr);
   };
@@ -6252,8 +6330,8 @@ void UiTest::startupControlsAndDialogDefaults() {
   QMetaObject::invokeMethod(profileMenu, "aboutToShow");
   QStringList labels;
   for (QAction* action : profileMenu->actions()) labels.append(action->text());
-  QVERIFY(labels.indexOf(QStringLiteral("Edit...")) <
-          labels.indexOf(QStringLiteral("Save As...")));
+  QVERIFY(labels.indexOf(QStringLiteral("Edit...\tE")) <
+          labels.indexOf(QStringLiteral("Save As...\tA")));
 
   core::SyncProfile profile;
   profile.source = core::parseEndpoint(gSrc + QLatin1Char('/'));
@@ -6319,7 +6397,10 @@ void UiTest::overviewWidthStableAcrossLayouts() {
   QVERIFY(overview != nullptr);
   const auto action = [&window](const QString& text) -> QAction* {
     for (QAction* candidate : window.findChildren<QAction*>()) {
-      if (candidate->text() == text) return candidate;
+      if (candidate->text() == text ||
+          candidate->text().startsWith(text + QLatin1Char('\t'))) {
+        return candidate;
+      }
     }
     return nullptr;
   };
@@ -6767,9 +6848,11 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QToolButton* profiles = byAccessibleName(QStringLiteral("Manage Profiles"));
   QToolButton* editProfile = byAccessibleName(QStringLiteral("Edit Profile"));
   QToolButton* filters = byAccessibleName(QStringLiteral("Filters"));
-  QToolButton* log = byAccessibleName(QStringLiteral("Open the journal log"));
+  QToolButton* log = byAccessibleName(QStringLiteral("Logs"));
   QVERIFY(profiles != nullptr && editProfile != nullptr && filters != nullptr &&
           log != nullptr);
+  QVERIFY(log->toolTip().startsWith(QStringLiteral("Logs")));
+  QVERIFY(log->toolTip().contains(QStringLiteral("Shortcut: F7")));
   QVERIFY(profiles->x() < editProfile->x());
   QVERIFY(editProfile->x() < filters->x());
   QVERIFY(filters->x() < log->x());
@@ -6783,19 +6866,19 @@ void UiTest::toolbarOrderAndLocationStaleness() {
   QVERIFY(editProfile->toolTip().startsWith(QStringLiteral("Edit profile:")));
   QCOMPARE(log->popupMode(), QToolButton::InstantPopup);
   QCOMPARE(log->menu()->actions().first()->text(),
-           QStringLiteral("Open journal log"));
+           QStringLiteral("Open journal log\tO"));
   QCOMPARE(log->menu()->actions().at(1)->text(),
-           QStringLiteral("Open rsync log"));
+           QStringLiteral("Open rsync log\tR"));
   QCOMPARE(log->menu()->actions().at(2)->text(),
-           QStringLiteral("View journal log"));
+           QStringLiteral("View journal log\tJ"));
   QCOMPARE(log->menu()->actions().at(3)->text(),
-           QStringLiteral("View rsync log"));
+           QStringLiteral("View rsync log\tV"));
   QVERIFY(log->menu()->actions().at(4)->isSeparator());
   QCOMPARE(log->menu()->actions().at(5)->text(),
-           QStringLiteral("Clear logs..."));
+           QStringLiteral("Clear logs...\tC"));
   QVERIFY(log->menu()->actions().at(6)->isSeparator());
   QCOMPARE(log->menu()->actions().at(7)->text(),
-           QStringLiteral("Logging settings..."));
+           QStringLiteral("Logging settings...\tS"));
   QMetaObject::invokeMethod(log->menu(), "aboutToShow");
   QVERIFY(!log->menu()->actions().at(1)->isEnabled());
 
@@ -6805,11 +6888,11 @@ void UiTest::toolbarOrderAndLocationStaleness() {
     for (QAction* action : profiles->menu()->actions()) texts << action->text();
     return texts;
   };
-  QVERIFY(menuTexts().contains(QStringLiteral("Configure backup dir")));
+  QVERIFY(menuTexts().contains(QStringLiteral("Backups...\tB")));
   app::StartupOptions withBackup;
   withBackup.backup = QStringLiteral("/tmp/qt-rsync-toolbar-backup");
   window.applyStartupOptions(withBackup);
-  QVERIFY(menuTexts().contains(QStringLiteral("Open backup location")));
+  QVERIFY(menuTexts().contains(QStringLiteral("Open backup location\tB")));
   QVERIFY(swap->parentWidget() != edits.at(0)->parentWidget());
 
   for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
@@ -8569,6 +8652,12 @@ void UiTest::menuActionsShowTheirShortcuts() {
   QCOMPARE(shortcutOf(QStringLiteral("Synchronize...")), QKeySequence(Qt::Key_F8));
   QCOMPARE(shortcutOf(QStringLiteral("Compare")), QKeySequence(Qt::Key_F5));
   QCOMPARE(shortcutOf(QStringLiteral("Undo Decision")), QKeySequence(QKeySequence::Undo));
+  // File Load/Save and the Decisions Inventory/Filters actions no longer own
+  // F-keys; those keys now open toolbar menus or trigger the Filters button.
+  QCOMPARE(shortcutOf(QStringLiteral("Load Profile...")), QKeySequence());
+  QCOMPARE(shortcutOf(QStringLiteral("Save Profile")), QKeySequence());
+  QCOMPARE(shortcutOf(QStringLiteral("Inventory")), QKeySequence());
+  QCOMPARE(shortcutOf(QStringLiteral("Filters")), QKeySequence());
   for (QAction* top : window.menuBar()->actions()) {
     if (top->menu() == nullptr) continue;
     for (QAction* action : top->menu()->actions()) {
@@ -9110,7 +9199,7 @@ void UiTest::dirPairStartupUsesTemporaryDefaultProfile() {
     QMetaObject::invokeMethod(profilesButton->menu(), "aboutToShow");
     bool switched = false;
     for (QAction* action : profilesButton->menu()->actions()) {
-      if (action->text() == QLatin1String("real.json")) {
+      if (action->text().startsWith(QLatin1String("real.json\t"))) {
         action->trigger();
         switched = true;
         break;

@@ -25,6 +25,7 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QActionGroup>
+#include <QHash>
 #include <QMenu>
 #include <QPainter>
 #include <QStyleOptionToolButton>
@@ -191,6 +192,43 @@ class MenuToolButton : public QToolButton {
     triangle << QPoint(x, y) << QPoint(x + 5, y) << QPoint(x + 2, y + 5);
     painter.drawPolygon(triangle);
   }
+};
+
+class KeyedMenu : public QMenu {
+ public:
+  using QMenu::QMenu;
+
+  QAction* addKeyedAction(const QString& text, Qt::Key key) {
+    QAction* action = addAction(
+        text + QLatin1Char('\t') + QKeySequence(key).toString());
+    bindKey(key, action);
+    return action;
+  }
+  void bindKey(Qt::Key key, QAction* action) { actions_.insert(key, action); }
+  void clearKeys() { actions_.clear(); }
+
+ protected:
+  void keyPressEvent(QKeyEvent* event) override {
+    if (event->key() == Qt::Key_Escape) {
+      close();
+      event->accept();
+      return;
+    }
+    const auto found = actions_.constFind(
+        static_cast<Qt::Key>(event->key()));
+    if (found != actions_.cend() && found.value() != nullptr &&
+        found.value()->isEnabled()) {
+      QAction* action = found.value();
+      action->trigger();
+      close();
+      event->accept();
+      return;
+    }
+    QMenu::keyPressEvent(event);
+  }
+
+ private:
+  QHash<Qt::Key, QAction*> actions_;
 };
 
 
@@ -810,11 +848,11 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   d_->profileButton = new MenuToolButton(toolbarRow);
   d_->profileButton->setIcon(icons::toolbarIcon(QStringLiteral("profile")));
   d_->profileButton->setAccessibleName(QStringLiteral("Manage Profiles"));
-  d_->profileButton->setMenu(new QMenu(d_->profileButton));
+  d_->profileButton->setMenu(new KeyedMenu(d_->profileButton));
   d_->profileButton->setPopupMode(QToolButton::InstantPopup);
   d_->profileButton->setToolTip(
-      QStringLiteral("Manage profiles (F2/F3, edit F4)\nRight-click for more options."
-                     "\n\nShortcut: F9"));
+      QStringLiteral("Manage profiles\nRight-click for more options."
+                     "\n\nShortcut: F3"));
   connect(d_->profileButton->menu(), &QMenu::aboutToShow,
           this, &MainWindow::updateProfileMenu);
   styleTool(d_->profileButton);
@@ -833,7 +871,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   addTool(d_->filtersButton, QStringLiteral("Filters"), QStringLiteral("filters"),
           QStringLiteral(
               "Edit the filter rules stored in the current profile. Save the "
-          "profile to keep them.\n\nShortcut: F7"));
+          "profile to keep them.\n\nShortcut: F2"));
 
   const auto openLocation = [this](bool logging) {
     if (logging) {
@@ -936,14 +974,22 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   const auto configureOpenMenu = [this, openLocation, showClearLogsDialog,
                                   configureLocation](QToolButton* button,
                                                      bool logging) {
-    auto* menu = new QMenu(button);
-    QAction* open = menu->addAction(
+    auto* keyedMenu = new KeyedMenu(button);
+    QMenu* menu = keyedMenu;
+    const auto addAction = [keyedMenu, logging](const QString& text,
+                                                Qt::Key key) {
+      return logging ? keyedMenu->addKeyedAction(text, key)
+                     : keyedMenu->addAction(text);
+    };
+    QAction* open = addAction(
         logging ? QStringLiteral("Open journal log")
-                : QStringLiteral("Open backup directory"));
+                : QStringLiteral("Open backup directory"),
+        Qt::Key_O);
     connect(open, &QAction::triggered, button,
             [openLocation, logging]() { openLocation(logging); });
     if (logging) {
-      QAction* openRsync = menu->addAction(QStringLiteral("Open rsync log"));
+      QAction* openRsync =
+          addAction(QStringLiteral("Open rsync log"), Qt::Key_R);
       openRsync->setToolTip(QStringLiteral(
           "Open <profile>-rsync.log with the default text viewer. Requires "
           "Enable logging and Log raw rsync output in Settings > Logging; "
@@ -951,13 +997,15 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       connect(openRsync, &QAction::triggered, button, [this]() {
         openRsyncLog();
       });
-      QAction* viewJournal = menu->addAction(QStringLiteral("View journal log"));
+      QAction* viewJournal =
+          addAction(QStringLiteral("View journal log"), Qt::Key_J);
       viewJournal->setToolTip(QStringLiteral(
           "Show <profile>-journal.log in the log viewer, with the same "
           "colouring and operation navigation as the journal pane."));
       connect(viewJournal, &QAction::triggered, button,
               [this]() { viewJournalLog(); });
-      QAction* viewRsync = menu->addAction(QStringLiteral("View rsync log"));
+      QAction* viewRsync =
+          addAction(QStringLiteral("View rsync log"), Qt::Key_V);
       viewRsync->setToolTip(QStringLiteral(
           "Show <profile>-rsync.log in the log viewer, with itemized lines "
           "shown readably and the same colouring as live output."));
@@ -972,7 +1020,8 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
                     core::paths::rsyncLogPath(d_->logProfile)));
               });
       menu->addSeparator();
-      QAction* clearLogs = menu->addAction(QStringLiteral("Clear logs..."));
+      QAction* clearLogs =
+          addAction(QStringLiteral("Clear logs..."), Qt::Key_C);
       clearLogs->setToolTip(QStringLiteral(
           "Clear the journal, the raw rsync log, or both. The dialog shows "
           "both sizes; clearing stays available after logging is disabled."));
@@ -980,9 +1029,10 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
               [showClearLogsDialog]() { showClearLogsDialog(false); });
       menu->addSeparator();
     }
-    QAction* configure = menu->addAction(
-        logging ? QStringLiteral("Logging settings...")
-                : QStringLiteral("Backup settings..."));
+    QAction* configure =
+        logging ? keyedMenu->addKeyedAction(QStringLiteral("Logging settings..."),
+                                             Qt::Key_S)
+                : menu->addAction(QStringLiteral("Backup settings..."));
     connect(configure, &QAction::triggered, button,
             [configureLocation, logging]() { configureLocation(logging); });
     button->setMenu(menu);
@@ -1080,8 +1130,9 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   auto* logButton = new MenuToolButton(toolbarRow);
   d_->logButton = logButton;
   logButton->setIcon(icons::toolbarIcon(QStringLiteral("log")));
-  logButton->setAccessibleName(QStringLiteral("Open the journal log"));
-  logButton->setToolTip(QStringLiteral("Open the journal log"));
+  logButton->setAccessibleName(QStringLiteral("Logs"));
+  logButton->setToolTip(QStringLiteral(
+      "Logs\nRight-click for more options.\n\nShortcut: F7"));
   styleTool(logButton);
   configureOpenMenu(logButton, true);
   toolbarLayout->addWidget(logButton);
@@ -1116,17 +1167,21 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   layoutButton->setIcon(icons::toolbarIcon(QStringLiteral("layout")));
   layoutButton->setAccessibleName(QStringLiteral("Compare layout"));
   layoutButton->setToolTip(QStringLiteral(
-      "Compare layout\n\nShortcut: Ctrl+Tab next, Ctrl+Shift+Tab previous"));
-  auto* layoutMenu = new QMenu(layoutButton);
+      "Compare layout\n\nShortcut: F6\n"
+      "Ctrl+Tab next, Ctrl+Shift+Tab previous"));
+  auto* layoutMenu = new KeyedMenu(layoutButton);
   const QVector<QPair<QString, QString>> layoutModes{
       {QStringLiteral("Normal"), QStringLiteral("normal")},
       {QStringLiteral("Compare only"), QStringLiteral("focus")},
       {QStringLiteral("Compare with overview"), QStringLiteral("wide")},
   };
+  const QVector<Qt::Key> layoutKeys{Qt::Key_N, Qt::Key_C, Qt::Key_O};
   auto* layoutGroup = new QActionGroup(this);
   layoutGroup->setExclusive(true);
-  for (const auto& mode : layoutModes) {
-    auto* action = layoutMenu->addAction(mode.first);
+  for (int index = 0; index < layoutModes.size(); ++index) {
+    const auto& mode = layoutModes.at(index);
+    auto* action = layoutMenu->addKeyedAction(mode.first,
+                                              layoutKeys.at(index));
     action->setCheckable(true);
     action->setChecked(mode.second == QStringLiteral("normal"));
     layoutGroup->addAction(action);
@@ -1150,10 +1205,8 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   // Menu shortcuts are re-registered as window QShortcuts below (KDE global menu).
   auto* fileMenu = menuBar()->addMenu(QStringLiteral("File"));
   auto* loadAction = fileMenu->addAction(QStringLiteral("Load Profile..."));
-  loadAction->setShortcut(QKeySequence(Qt::Key_F3));
   connect(loadAction, &QAction::triggered, this, [this]() { loadProfile(); });
   auto* saveAction = fileMenu->addAction(QStringLiteral("Save Profile"));
-  saveAction->setShortcut(QKeySequence(Qt::Key_F2));
   connect(saveAction, &QAction::triggered, this, &MainWindow::saveCurrentProfile);
   auto* saveAsAction = fileMenu->addAction(QStringLiteral("Save Profile As..."));
   connect(saveAsAction, &QAction::triggered, this, &MainWindow::saveProfileAs);
@@ -1233,11 +1286,9 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   compareAction->setShortcut(QKeySequence(Qt::Key_F5));
   connect(compareAction, &QAction::triggered, this, &MainWindow::startCompare);
   auto* inventoryAction = actionsMenu->addAction(QStringLiteral("Inventory"));
-  inventoryAction->setShortcut(QKeySequence(Qt::Key_F6));
   connect(inventoryAction, &QAction::triggered, this,
           [this]() { d_->filterBar->toggleUnchanged(); });
   auto* filtersAction = actionsMenu->addAction(QStringLiteral("Filters"));
-  filtersAction->setShortcut(QKeySequence(Qt::Key_F7));
   connect(filtersAction, &QAction::triggered, d_->filtersButton,
           &QAbstractButton::click);
   auto* syncAction = actionsMenu->addAction(QStringLiteral("Synchronize..."));
@@ -1276,8 +1327,9 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
             "<b>4. Synchronize.</b> Press F8 to review the commands and "
             "rules, Verify the decisions there, then Synchronize Now. The "
             "comparison becomes stale after writing.<br><br>"
-            "F2/F3 save/load, F4 profile, F6 unchanged items, F7 filters, "
-            "F9 profiles menu, F10 cancel, F11 pause, F12 method."));
+            "F2 filters, F3 profiles menu, F4 profile, F5 compare, "
+            "F6 layouts, F7 logs, F8 synchronize, F10 cancel, F11 pause, "
+            "F12 method."));
     box.exec();
   };
   auto* helpMenu = menuBar()->addMenu(QStringLiteral("Help"));
@@ -1816,16 +1868,13 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     connect(shortcut, &QShortcut::activated, this, slot);
   };
   addKey(QKeySequence(Qt::Key_F1), showHowTo);
-  addKey(QKeySequence(Qt::Key_F2), &MainWindow::saveCurrentProfile);
-  addKey(QKeySequence(Qt::Key_F3), &MainWindow::loadProfile);
+  addKey(QKeySequence(Qt::Key_F2), [this]() { d_->filtersButton->click(); });
+  addKey(QKeySequence(Qt::Key_F3), [this]() { d_->profileButton->showMenu(); });
   addKey(QKeySequence(Qt::Key_F4), &MainWindow::editProfile);
   addKey(QKeySequence(Qt::Key_F5), &MainWindow::startCompare);
-  addKey(QKeySequence(Qt::Key_F6), [this]() {
-    d_->filterBar->toggleUnchanged();
-  });
-  addKey(QKeySequence(Qt::Key_F7), [this]() { d_->filtersButton->click(); });
+  addKey(QKeySequence(Qt::Key_F6), [this]() { d_->layoutButton->showMenu(); });
+  addKey(QKeySequence(Qt::Key_F7), [this]() { d_->logButton->showMenu(); });
   addKey(QKeySequence(Qt::Key_F8), &MainWindow::synchronize);
-  addKey(QKeySequence(Qt::Key_F9), [this]() { d_->profileButton->showMenu(); });
   addKey(QKeySequence(Qt::Key_F10), &MainWindow::cancelOperation);
   addKey(QKeySequence(Qt::Key_F11), [this]() {
     d_->pauseButton->toggle();
@@ -3189,8 +3238,12 @@ void MainWindow::updateOpenButtonStates() {
   if (d_->logButton != nullptr) {
     const bool configured = !d_->logPath.isEmpty();
     d_->logButton->setToolTip(
-        configured ? QStringLiteral("Open the journal log\nRight-click for more options.")
-                   : QStringLiteral("Configure logging\nRight-click for more options."));
+        configured
+            ? QStringLiteral(
+                  "Logs\nRight-click for more options.\n\nShortcut: F7")
+            : QStringLiteral(
+                  "Logs\nConfigure logging.\nRight-click for more "
+                  "options.\n\nShortcut: F7"));
   }
 }
 
@@ -5498,22 +5551,38 @@ void MainWindow::editProfileSection(const QString& section) {
 
 void MainWindow::updateProfileMenu() {
   auto* menu = d_->profileButton->menu();
+  auto* keyed = dynamic_cast<KeyedMenu*>(menu);
+  if (keyed != nullptr) keyed->clearKeys();
   menu->clear();
-  connect(menu->addAction(QStringLiteral("Load...")), &QAction::triggered,
-          this, &MainWindow::loadProfile);
-  connect(menu->addAction(QStringLiteral("Save")), &QAction::triggered,
-          this, &MainWindow::saveCurrentProfile);
-  connect(menu->addAction(QStringLiteral("Edit...")), &QAction::triggered,
-          this, &MainWindow::editProfile);
+  const auto addAction = [menu, keyed](const QString& text, Qt::Key key) {
+    return keyed != nullptr ? keyed->addKeyedAction(text, key)
+                            : menu->addAction(text);
+  };
+  connect(addAction(QStringLiteral("Load..."), Qt::Key_L),
+          &QAction::triggered, this, &MainWindow::loadProfile);
+  connect(addAction(QStringLiteral("Save"), Qt::Key_S),
+          &QAction::triggered, this, &MainWindow::saveCurrentProfile);
+  connect(addAction(QStringLiteral("Edit..."), Qt::Key_E),
+          &QAction::triggered, this, &MainWindow::editProfile);
+  connect(addAction(QStringLiteral("Filters..."), Qt::Key_F),
+          &QAction::triggered, d_->filtersButton,
+          &QAbstractButton::click);
   menu->addSeparator();
   const QStringList profiles = core::storage::listProfiles();
   if (profiles.isEmpty()) {
     auto* note = menu->addAction(QStringLiteral("No recent profiles"));
     note->setEnabled(false);
   } else {
-    for (const QString& file : profiles) {
+    for (int index = 0; index < profiles.size(); ++index) {
+      const QString& file = profiles.at(index);
       const QString path = core::paths::profilesDirectory() + '/' + file;
-      auto* action = menu->addAction(file);
+      QAction* action = nullptr;
+      if (keyed != nullptr && index < 9) {
+        action = keyed->addKeyedAction(
+            file, static_cast<Qt::Key>(static_cast<int>(Qt::Key_1) + index));
+      } else {
+        action = menu->addAction(file);
+      }
       action->setCheckable(true);
       action->setChecked(path == d_->profilePath);
       action->setToolTip(path);
@@ -5536,20 +5605,20 @@ void MainWindow::updateProfileMenu() {
     }
   }
   menu->addSeparator();
-  connect(menu->addAction(QStringLiteral("Save As...")), &QAction::triggered,
-          this, &MainWindow::saveProfileAs);
-  connect(menu->addAction(QStringLiteral("Open profiles directory")),
+  connect(addAction(QStringLiteral("Save As..."), Qt::Key_A),
+          &QAction::triggered, this, &MainWindow::saveProfileAs);
+  connect(addAction(QStringLiteral("Open profiles directory"), Qt::Key_O),
           &QAction::triggered, this, [this]() {
             QDesktopServices::openUrl(
                 QUrl::fromLocalFile(core::paths::profilesDirectory()));
           });
   const QString backupDir = d_->profile.backup.directory.trimmed();
   if (backupDir.isEmpty()) {
-    connect(menu->addAction(QStringLiteral("Configure backup dir")),
+    connect(addAction(QStringLiteral("Backups..."), Qt::Key_B),
             &QAction::triggered, this,
             [this]() { editProfileSection(QStringLiteral("backup")); });
   } else {
-    connect(menu->addAction(QStringLiteral("Open backup location")),
+    connect(addAction(QStringLiteral("Open backup location"), Qt::Key_B),
             &QAction::triggered, this, [backupDir]() {
               QString path = backupDir;
               if (path.startsWith(QLatin1String("~/"))) {
@@ -5558,8 +5627,8 @@ void MainWindow::updateProfileMenu() {
               QDesktopServices::openUrl(QUrl::fromLocalFile(path));
             });
   }
-  connect(menu->addAction(QStringLiteral("Reset")), &QAction::triggered,
-          this, &MainWindow::resetProfile);
+  connect(addAction(QStringLiteral("New"), Qt::Key_N),
+          &QAction::triggered, this, &MainWindow::resetProfile);
 }
 
 }  // namespace qt_rsync::ui

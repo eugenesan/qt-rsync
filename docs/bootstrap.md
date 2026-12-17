@@ -277,7 +277,7 @@ equivalent, so there is no qpy case to port for them):
     hidden completed this cycle (ADR-011).
 23. **Menus show shortcuts again** — QActions carry keys; window
     `QShortcut`s duplicate them for KDE's global menu. F8 is Synchronize,
-    F9 opens the profiles menu (ADR-009).
+    F3 opens the profiles menu (ADR-009).
 24. **Strict parser and other optimizations** — records glued to a progress
     update are kept, compare builds only the plan summary, decisions resolve
     through `Decisions::KeyIndex` in one pass, the view takes column storage
@@ -415,7 +415,7 @@ for each removal are summarised above.
 - Unchanged files are not decidable: no checkbox, and every write route is
   refused by `applyDecision`; only Delete on Destination still applies. An
   unchanged folder with a changed row below is decidable.
-- Verify belongs to the F8 review dialog, not a toolbar button; F9 opens the
+- Verify belongs to the F8 review dialog, not a toolbar button; F3 opens the
   profiles menu. `verification/enabled` gates Synchronize Now,
   `verification/rsync` adds a second dry run.
 - `sound/enabled` defaults to off; Preserve/Inventory show their on state with

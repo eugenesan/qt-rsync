@@ -110,7 +110,7 @@ remote runs need no guard, askpass search or runner layer.
 Synchronize Now and Cancel; its `Outcome` is `Verified | Mismatch | Failed |
 Cancelled`. `verifyRequested`/`stopRequested` call into `MainWindow::verifyPlan`,
 which reports through `verificationStarted`/`verificationFinished`. The toolbar
-Verify button is gone (F9 opens the profiles menu). `verification/enabled`
+Verify button is gone (F3 opens the profiles menu). `verification/enabled`
 (now "Require verification before synchronizing") gates Synchronize Now;
 `verification/rsync` additionally runs a second rsync dry run. A mismatch
 warns and writes reports but does not block an explicit Sync.
