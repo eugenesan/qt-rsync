@@ -1254,6 +1254,17 @@ void CoreTest::parseItemizedRecords() {
 
   const ParseResult retained = parseOutput(output, false);
   QCOMPARE(retained.changes.at(1).action, Action::DestinationOnly);
+
+  // Hard-link records (how --fuzzy-tree reports link matches) carry
+  // "path => first-link"; only the created path is the compared item.
+  const auto hardlink = parseRecord(QStringLiteral(
+      "hf+++++++++|qt-rsync|211971|qt-rsync|2026-12-16-14:21:59|qt-rsync|"
+      "android-nexus/configs/msm8974-kern-6.16.config => "
+      "android-nexus/msm8974-kern-6.16.config"));
+  QVERIFY(hardlink.has_value());
+  QCOMPARE(hardlink->path,
+           QStringLiteral("android-nexus/configs/msm8974-kern-6.16.config"));
+  QCOMPARE(hardlink->action, Action::Create);
 }
 
 void CoreTest::treeBasisAdvisoryLinesParse() {

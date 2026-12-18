@@ -168,6 +168,14 @@ std::optional<Change> parseRecordView(QStringView rawLine, bool deleteEnabled,
       path = path.left(marker);
     }
   }
+  if (!code.isEmpty() && code.at(0) == u'h') {
+    // Hard-link records name the created file first, then the first link
+    // it shares the inode with: "path => first-link". With --fuzzy-tree
+    // every tree-basis link match arrives this way, so keeping the suffix
+    // would invent a bogus "a => b" path (and folders) in the comparison.
+    const qsizetype arrow = path.indexOf(QLatin1String(" => "));
+    if (arrow >= 0) path = path.left(arrow);
+  }
   // The compared folder itself is "." or "./": the root, not an item.
   if (path == QLatin1String(".") || path == QLatin1String("./")) return std::nullopt;
   if (path.isEmpty()) return fail(QStringLiteral("Empty change path"));
