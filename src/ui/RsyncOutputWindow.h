@@ -125,6 +125,7 @@ class RsyncOutputWindow : public QDialog {
   Mode mode_ = Mode::Tail;
   bool embedded_ = false;
   bool retainAll_ = false;
+  bool discardConfirmed_ = false;
   static constexpr int kMaxDocumentBlocks = 10000;
 };
 

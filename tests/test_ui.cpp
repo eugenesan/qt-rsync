@@ -230,6 +230,7 @@ class UiTest : public QObject {
   void syncDryRunDoesNotWrite();
   void syncLiveOutputWindowTailsRuns();
   void syncLiveOutputHandlesManyLines();
+  void liveOutputCloseAsksWhenOnlyCopy();
   void logViewerShowsJournalAndRsyncLogs();
   void logViewerHandlesLargeLog();
   void logViewerReopenAfterMaximizeKeepsGeometry();
@@ -1269,6 +1270,45 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
   // destroyed, otherwise its rsync process can still be running.
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().startsWith(QStringLiteral("Comparison complete")), 8000);
+}
+
+void UiTest::liveOutputCloseAsksWhenOnlyCopy() {
+  QWidget parent;
+  ui::RsyncOutputWindow window(&parent);
+  window.setRetainAllOutput(true);
+  window.beginRun(QStringLiteral("synchronization"),
+                  QStringLiteral("rsync src/ dst/"));
+  window.appendLine(QStringLiteral("some output"));
+  window.show();
+  QVERIFY(window.isVisible());
+
+  int stage = 0;
+  QTimer timer;
+  timer.setInterval(20);
+  connect(&timer, &QTimer::timeout, [&timer, &stage]() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* box = qobject_cast<QMessageBox*>(widget);
+      if (box == nullptr || !box->isVisible()) continue;
+      const QString wantNo = stage == 0 ? QStringLiteral("No")
+                                        : QStringLiteral("Yes");
+      for (QAbstractButton* button : box->buttons()) {
+        // Button texts carry mnemonic ampersands ("&No", "&Yes").
+        if (button->text().remove(QLatin1Char('&')) == wantNo) {
+          ++stage;
+          button->click();
+          return;
+        }
+      }
+    }
+  });
+  timer.start();
+  window.close();
+  QVERIFY(window.isVisible());
+  QVERIFY(window.text().contains(QStringLiteral("some output")));
+  window.close();
+  timer.stop();
+  QVERIFY(!window.isVisible());
+  QCOMPARE(stage, 2);
 }
 
 void UiTest::syncLiveOutputHandlesManyLines() {

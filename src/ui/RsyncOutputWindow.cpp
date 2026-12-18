@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMessageBox>
 #include <QLineEdit>
 #include <QPalette>
 #include <QPlainTextEdit>
@@ -350,6 +351,7 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent, bool embedded)
 
 void RsyncOutputWindow::beginRun(const QString& title,
                                  const QString& commandLine) {
+  discardConfirmed_ = false;
   mode_ = Mode::Tail;
   tailTimer_->stop();
   logPath_.clear();
@@ -432,6 +434,23 @@ void RsyncOutputWindow::showLogFile(const QString& title, const QString& path,
 }
 
 void RsyncOutputWindow::closeEvent(QCloseEvent* event) {
+  // Retain-all mode means this window holds the only copy of the run
+  // output (raw rsync logging is disabled); confirm before discarding.
+  if (retainAll_ && mode_ == Mode::Tail && !discardConfirmed_ &&
+      !view_->document()->isEmpty()) {
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("Close live rsync output?"),
+        QStringLiteral(
+            "This window contains the only copy of the rsync output "
+            "because raw rsync logging is disabled.\n\n"
+            "Close it and discard the output?"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+      event->ignore();
+      return;
+    }
+    discardConfirmed_ = true;
+  }
   QDialog::closeEvent(event);
   if (embedded_) emit closed();
 }
@@ -440,7 +459,10 @@ void RsyncOutputWindow::keyPressEvent(QKeyEvent* event) {
   // QDialog's default Esc handling calls reject()/hide(), which closes a
   // docked viewer's widget without emitting closeEvent(). Route Esc through
   // close() so the main window can restore the comparison pane.
-  if (embedded_ && event->key() == Qt::Key_Escape) {
+  const bool onlyCopy = retainAll_ && mode_ == Mode::Tail &&
+                        !discardConfirmed_ &&
+                        !view_->document()->isEmpty();
+  if ((embedded_ || onlyCopy) && event->key() == Qt::Key_Escape) {
     event->accept();
     close();
     return;
