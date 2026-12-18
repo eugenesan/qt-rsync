@@ -256,6 +256,7 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent, bool embedded)
   clear->setFixedHeight(barHeight);
   connect(clear, &QPushButton::clicked, this, [this]() {
     view_->clear();
+    resetFormatTracker(false);
     if (!searchText_.isEmpty()) searchTimer_->start();
   });
   topBar->addWidget(clear);
@@ -330,6 +331,7 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent, bool embedded)
     adjustingFollowScroll_ = true;
     bar->setValue(bar->maximum());
     adjustingFollowScroll_ = false;
+    formatVisibleBlocks();
   });
   // Qt can raise the vertical range after the follow timer has run, for
   // example when the horizontal scrollbar appears and shortens the viewport.
@@ -344,6 +346,7 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent, bool embedded)
           });
   connect(vertical, &QScrollBar::valueChanged, this,
           [this, vertical](int value) {
+            formatVisibleBlocks();
             if (adjustingFollowScroll_ || !followScrollPending_) return;
             if (value < vertical->maximum()) followScrollPending_ = false;
           });
@@ -366,6 +369,7 @@ void RsyncOutputWindow::beginRun(const QString& title,
   baseTitle_ = title;
   setWindowTitle(QStringLiteral("rsync output — %1").arg(title));
   view_->clear();
+  resetFormatTracker(false);
   pathLabel_->clear();
   pathLabel_->hide();
   logDisabledLabel_->hide();
@@ -472,6 +476,7 @@ void RsyncOutputWindow::keyPressEvent(QKeyEvent* event) {
 
 void RsyncOutputWindow::loadLogFile() {
   view_->clear();
+  resetFormatTracker(false);
   entryBlocks_.clear();
   logOffset_ = 0;
   QFile file(logPath_);
@@ -570,14 +575,136 @@ void RsyncOutputWindow::appendLine(const QString& line) {
   appendLines(QStringList{line});
 }
 
+void RsyncOutputWindow::resetFormatTracker(bool formatted) {
+  const int count =
+      view_ != nullptr ? view_->document()->blockCount() : 0;
+  formattedBlocks_.resize(count);
+  formattedBlocks_.fill(formatted ? 1 : 0, count);
+}
+
+void RsyncOutputWindow::formatVisibleBlocks() {
+  if (formattingVisible_ || view_ == nullptr) return;
+  QTextDocument* document = view_->document();
+  const int count = document->blockCount();
+  if (count == 0) return;
+  if (formattedBlocks_.size() != size_t(count)) {
+    // Only the large retained live path formats lazily; anything else is
+    // already formatted when inserted.
+    if (!retainAll_) return;
+    formattedBlocks_.resize(count);
+  }
+  formattingVisible_ = true;
+  QTextCursor edit(document);
+  edit.beginEditBlock();
+  const int lineHeight = qMax(1, view_->fontMetrics().lineSpacing());
+  const int visible = qMax(
+      8, view_->viewport()->height() / lineHeight + 6);
+  const QTextBlock first = view_->cursorForPosition(QPoint(1, 1)).block();
+  const int start = first.isValid()
+                        ? qMax(0, first.blockNumber() - 2)
+                        : qMax(0, count - visible);
+  const int end = qMin(count, start + visible);
+  for (int number = start; number < end; ++number) {
+    if (formattedBlocks_.at(number)) continue;
+    const QTextBlock block = document->findBlockByNumber(number);
+    if (!block.isValid()) continue;
+    const QString text = block.text();
+    formattedBlocks_[number] = 1;
+    if (text.isEmpty()) continue;
+    QTextCursor cursor(block);
+    cursor.movePosition(QTextCursor::EndOfBlock,
+                        QTextCursor::KeepAnchor);
+    cursor.setCharFormat(formatForLine(text));
+  }
+  edit.endEditBlock();
+  formattingVisible_ = false;
+}
+
 void RsyncOutputWindow::appendLines(const QStringList& lines) {
   if (lines.isEmpty()) return;
   QTextDocument* document = view_->document();
   const int blocksBefore = document->blockCount();
+  if (formattedBlocks_.size() != size_t(blocksBefore)) {
+    if (formattedBlocks_.size() > size_t(blocksBefore)) {
+      formattedBlocks_.resize(blocksBefore);
+    } else {
+      const int missing = blocksBefore - int(formattedBlocks_.size());
+      formattedBlocks_.insert(int(formattedBlocks_.size()), missing, 1);
+    }
+  }
   auto* bar = view_->verticalScrollBar();
   const bool wasAtBottom =
       bar == nullptr || bar->maximum() == 0 ||
       bar->value() >= bar->maximum() - 1;
+
+  // Large retained runs: insert plain text in bulk and colour only the
+  // visible blocks. Per-line rich-text insertion for a 200k-line sync
+  // stalled the GUI thread for seconds on every spool tick.
+  const bool lazy = retainAll_ && mode_ == Mode::Tail &&
+                    blocksBefore + int(lines.size()) > kLazyFormattingAfter;
+  if (lazy) {
+    bool lastWasProgress =
+        !document->isEmpty() &&
+        core::parseSyncProgress(document->lastBlock().text()).has_value();
+    QTextCursor cursor(document);
+    cursor.movePosition(QTextCursor::End);
+    QStringList run;
+    bool documentEmpty = document->isEmpty();
+    const auto flushRun = [&]() {
+      if (run.isEmpty()) return;
+      const QString text = run.join(QLatin1Char('\n'));
+      const int added = int(run.size());
+      if (!document->isEmpty()) cursor.insertBlock();
+      cursor.insertText(text);
+      cursor.movePosition(QTextCursor::End);
+      formattedBlocks_.insert(int(formattedBlocks_.size()), added, 0);
+      run.clear();
+    };
+    for (const QString& line : lines) {
+      if (documentEmpty && line.isEmpty()) continue;
+      const bool progress = core::parseSyncProgress(line).has_value();
+      if (progress && lastWasProgress) {
+        flushRun();
+        const QTextBlock last = document->lastBlock();
+        QTextCursor replace(document);
+        replace.setPosition(last.position());
+        replace.setPosition(last.position() + last.text().length(),
+                            QTextCursor::KeepAnchor);
+        replace.insertText(line, formatForLine(line));
+        cursor.movePosition(QTextCursor::End);
+        if (last.blockNumber() < int(formattedBlocks_.size())) {
+          formattedBlocks_[last.blockNumber()] = 1;
+        }
+      } else if (line.isEmpty()) {
+        flushRun();
+        if (document->isEmpty()) continue;
+        cursor.insertBlock();
+        cursor.movePosition(QTextCursor::End);
+        formattedBlocks_.append(0);
+      } else {
+        run.append(line);
+      }
+      lastWasProgress = progress;
+      documentEmpty = document->isEmpty();
+    }
+    flushRun();
+    if (entryBlocksStale_) {
+      rebuildEntryBlocks();
+    } else {
+      rebuildEntryBlocksFrom(qMax(0, blocksBefore - 1));
+    }
+    if (searchTimer_ != nullptr && !searchText_.isEmpty()) {
+      searchTimer_->start();
+    }
+    if (followTail() && wasAtBottom) {
+      followScrollPending_ = true;
+      scrollTimer_->start();
+    } else {
+      followScrollPending_ = false;
+      formatVisibleBlocks();
+    }
+    return;
+  }
 
   // One batch insert with painting off: on a big sync the spool delivers
   // thousands of lines per tick, and per-line layouts/paints froze the GUI.
@@ -674,8 +801,17 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
   // Keep entry navigation current in both the log viewer and live tail mode.
   if (entryBlocksStale_) {
     rebuildEntryBlocks();
+    resetFormatTracker(true);
   } else {
     rebuildEntryBlocksFrom(qMax(0, blocksBefore - 1));
+    const int added = document->blockCount() - blocksBefore;
+    if (added > 0) {
+      if (formattedBlocks_.size() != size_t(blocksBefore)) {
+        resetFormatTracker(true);
+      } else {
+        formattedBlocks_.insert(int(formattedBlocks_.size()), added, 1);
+      }
+    }
   }
   // Growing text can change the match set; the debounced refresh keeps up
   // without rescanning the document on every spool tick.
@@ -754,6 +890,7 @@ void RsyncOutputWindow::jumpToBlock(int blockNumber) {
   if (auto* bar = view_->verticalScrollBar(); bar != nullptr) {
     bar->setValue(block.firstLineNumber());
   }
+  formatVisibleBlocks();
 }
 
 void RsyncOutputWindow::jumpToFirst() { jumpToBlock(0); }
@@ -765,6 +902,7 @@ void RsyncOutputWindow::jumpToLast() {
   if (auto* bar = view_->verticalScrollBar(); bar != nullptr) {
     bar->setValue(bar->maximum());
   }
+  formatVisibleBlocks();
 }
 
 void RsyncOutputWindow::jumpEntry(int direction) {

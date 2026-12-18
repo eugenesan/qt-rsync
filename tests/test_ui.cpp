@@ -231,6 +231,7 @@ class UiTest : public QObject {
   void syncLiveOutputWindowTailsRuns();
   void syncLiveOutputHandlesManyLines();
   void liveOutputCloseAsksWhenOnlyCopy();
+  void liveOutputFormatsLargeRetainedBlocksLazily();
   void logViewerShowsJournalAndRsyncLogs();
   void logViewerHandlesLargeLog();
   void logViewerReopenAfterMaximizeKeepsGeometry();
@@ -1270,6 +1271,54 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
   // destroyed, otherwise its rsync process can still be running.
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().startsWith(QStringLiteral("Comparison complete")), 8000);
+}
+
+void UiTest::liveOutputFormatsLargeRetainedBlocksLazily() {
+  ui::RsyncOutputWindow window;
+  window.setRetainAllOutput(true);
+  window.resize(900, 300);
+  window.beginRun(QStringLiteral("synchronization"),
+                  QStringLiteral("rsync src/ dst/"));
+  window.show();
+  QStringList lines;
+  lines.reserve(2500);
+  for (int i = 0; i < 2500; ++i) {
+    lines.append(QStringLiteral(">f+++++++++ file%1.txt").arg(i));
+  }
+  window.appendLines(lines);
+  QCoreApplication::processEvents();
+  auto* view = window.findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(view != nullptr);
+  QVERIFY(window.text().contains(QStringLiteral("file0.txt")));
+  QVERIFY(window.text().contains(QStringLiteral("file2499.txt")));
+  auto colourOf = [view](const QString& marker) {
+    for (QTextBlock block = view->document()->begin(); block.isValid();
+         block = block.next()) {
+      if (!block.text().contains(marker)) continue;
+      for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        if (it.fragment().isValid() &&
+            !it.fragment().text().trimmed().isEmpty()) {
+          return it.fragment()
+              .charFormat()
+              .foreground()
+              .color()
+              .name()
+              .toLower();
+        }
+      }
+    }
+    return QString();
+  };
+  view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+  QCoreApplication::processEvents();
+  QCOMPARE(colourOf(QStringLiteral("file2499.txt")),
+           QStringLiteral("#208020"));
+  view->verticalScrollBar()->setValue(0);
+  QCoreApplication::processEvents();
+  QCOMPARE(colourOf(QStringLiteral("file0.txt")), QStringLiteral("#208020"));
+  window.setRetainAllOutput(false);
+  window.close();
 }
 
 void UiTest::liveOutputCloseAsksWhenOnlyCopy() {

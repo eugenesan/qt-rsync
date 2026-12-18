@@ -87,6 +87,8 @@ class RsyncOutputWindow : public QDialog {
   void loadLogFile();
   void reloadLogFile();
   void appendNewLogData();
+  void formatVisibleBlocks();
+  void resetFormatTracker(bool formatted);
 
   QPlainTextEdit* view_ = nullptr;
   QLineEdit* searchEdit_ = nullptr;
@@ -126,7 +128,12 @@ class RsyncOutputWindow : public QDialog {
   bool embedded_ = false;
   bool retainAll_ = false;
   bool discardConfirmed_ = false;
+  // Large retained runs insert plain text in bulk and apply line colours
+  // lazily to the visible blocks only (a full 200k-line sync stays light).
+  QVector<quint8> formattedBlocks_;
+  bool formattingVisible_ = false;
   static constexpr int kMaxDocumentBlocks = 10000;
+  static constexpr int kLazyFormattingAfter = 2000;
 };
 
 }  // namespace qt_rsync::ui
