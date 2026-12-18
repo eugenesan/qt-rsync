@@ -619,10 +619,31 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
   }
   QTextCursor cursor(document);
   cursor.movePosition(QTextCursor::End);
+  // Insert consecutive non-progress lines that share one format as a single
+  // text run: a per-line insertBlock/insertText pair for a 200k-line sync
+  // flooded the live viewer faster than one spool tick and froze the UI.
+  QString runText;
+  QTextCharFormat runFormat;
+  bool haveRun = false;
+  const auto sameFormat = [](const QTextCharFormat& left,
+                             const QTextCharFormat& right) {
+    return left.foreground() == right.foreground() &&
+           left.fontWeight() == right.fontWeight() &&
+           left.fontItalic() == right.fontItalic();
+  };
+  const auto flushRun = [&]() {
+    if (!haveRun) return;
+    if (!document->isEmpty()) cursor.insertBlock();
+    cursor.insertText(runText, runFormat);
+    cursor.movePosition(QTextCursor::End);
+    runText.clear();
+    haveRun = false;
+  };
   for (const QString& line : lines) {
     if (document->isEmpty() && line.isEmpty()) continue;
     const bool progress = core::parseSyncProgress(line).has_value();
     if (progress && lastWasProgress) {
+      flushRun();
       const QTextBlock last = document->lastBlock();
       QTextCursor replace(document);
       replace.setPosition(last.position());
@@ -630,12 +651,25 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
                           QTextCursor::KeepAnchor);
       replace.insertText(line, formatForLine(line));
       cursor.movePosition(QTextCursor::End);
-    } else {
+    } else if (line.isEmpty()) {
+      flushRun();
       if (!document->isEmpty()) cursor.insertBlock();
       cursor.insertText(line, formatForLine(line));
+    } else {
+      const QTextCharFormat format = formatForLine(line);
+      if (haveRun && sameFormat(format, runFormat)) {
+        runText += QLatin1Char('\n');
+        runText += line;
+      } else {
+        flushRun();
+        runText = line;
+        runFormat = format;
+        haveRun = true;
+      }
     }
     lastWasProgress = progress;
   }
+  flushRun();
   view_->setUpdatesEnabled(true);
   // Keep entry navigation current in both the log viewer and live tail mode.
   if (entryBlocksStale_) {
