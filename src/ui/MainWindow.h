@@ -75,7 +75,6 @@ class MainWindow : public QMainWindow {
   void openRsyncLog();
   void checkLogSizes();
   [[nodiscard]] bool shouldLogRsyncRun(const QString& label) const;
-  void restoreTemporaryRsyncLog();
   void addFilterPattern(const QString& pattern, const QString& path);
   void useAsLocation(const QString& path);
   void runExternalTool(const QString& name, const QString& path, int pane);

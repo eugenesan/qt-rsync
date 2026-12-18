@@ -43,7 +43,6 @@ class SyncDialog : public QDialog {
 
   [[nodiscard]] bool compareAfterSync() const;
   [[nodiscard]] bool dryRunRequested() const;
-  [[nodiscard]] bool reviewLogRequested() const;
   [[nodiscard]] bool liveOutputRequested() const;
   [[nodiscard]] bool verifying() const { return verifying_; }
 
@@ -64,7 +63,6 @@ class SyncDialog : public QDialog {
 
   QCheckBox* compareAfter_ = nullptr;
   QCheckBox* dryRun_ = nullptr;
-  QCheckBox* reviewLog_ = nullptr;
   QCheckBox* liveOutput_ = nullptr;
   QLabel* heading_ = nullptr;
   QLabel* details_ = nullptr;

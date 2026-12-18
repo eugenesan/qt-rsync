@@ -392,6 +392,7 @@ void RsyncOutputWindow::beginRun(const QString& title,
 
 void RsyncOutputWindow::showLogFile(const QString& title, const QString& path,
                                     bool rsyncLoggingDisabled) {
+  setRetainAllOutput(false);
   mode_ = Mode::Viewer;
   baseTitle_ = title;
   logPath_ = path;
@@ -574,8 +575,10 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
       if (!(progress && progressState)) ++newBlocks;
       progressState = progress;
     }
-    const int excess = document->blockCount() + newBlocks -
-                       kMaxDocumentBlocks;
+    const int excess = retainAll_
+                           ? 0
+                           : document->blockCount() + newBlocks -
+                                 kMaxDocumentBlocks;
     if (excess > 0) {
       const int dropTo = qMin(excess, document->blockCount() - 1);
       if (dropTo > 0) {
@@ -624,6 +627,13 @@ void RsyncOutputWindow::appendLines(const QStringList& lines) {
     searchTimer_->start();
   }
   scrollToBottomIfFollowing(wasAtBottom);
+}
+
+void RsyncOutputWindow::setRetainAllOutput(bool retain) {
+  retainAll_ = retain;
+  if (view_ != nullptr) {
+    view_->setMaximumBlockCount(retain ? 0 : kMaxDocumentBlocks);
+  }
 }
 
 void RsyncOutputWindow::setActionColours(const QVector<QString>& colours) {

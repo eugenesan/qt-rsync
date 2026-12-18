@@ -160,14 +160,6 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
       "journal and raw log show the advisory tree-basis lines, mainly useful "
       "with --fuzzy-tree; no files are written."));
   options->addWidget(dryRun_);
-  reviewLog_ = new QCheckBox(QStringLiteral("Review the rsync log afterwards"),
-                             this);
-  reviewLog_->setToolTip(QStringLiteral(
-      "Open <profile>-rsync.log in the default text viewer after the run. "
-      "This turns on raw rsync logging temporarily for this run only; the "
-      "Settings choice is not changed. --no-log-file still disables both "
-      "logs for the launch."));
-  options->addWidget(reviewLog_);
   liveOutput_ = new QCheckBox(QStringLiteral("Show live rsync output"), this);
   liveOutput_->setChecked(true);
   liveOutput_->setToolTip(QStringLiteral(
@@ -423,10 +415,6 @@ bool SyncDialog::compareAfterSync() const {
 
 bool SyncDialog::dryRunRequested() const {
   return dryRun_ != nullptr && dryRun_->isEnabled() && dryRun_->isChecked();
-}
-
-bool SyncDialog::reviewLogRequested() const {
-  return reviewLog_ != nullptr && reviewLog_->isChecked();
 }
 
 bool SyncDialog::liveOutputRequested() const {

@@ -42,6 +42,10 @@ class RsyncOutputWindow : public QDialog {
   // destination_only, in that order (see core::storage::actionColourKeys()).
   // An empty entry leaves that operation in the default text colour.
   void setActionColours(const QVector<QString>& colours);
+  // With raw rsync logging off, this window is the only record of the run,
+  // so the anti-freeze caps must not discard early lines.
+  void setRetainAllOutput(bool retain);
+  [[nodiscard]] bool retainAllOutput() const { return retainAll_; }
   [[nodiscard]] QString text() const;
   [[nodiscard]] bool followTail() const;
   [[nodiscard]] bool isEmbedded() const { return embedded_; }
@@ -120,6 +124,8 @@ class RsyncOutputWindow : public QDialog {
   bool entryBlocksStale_ = false;
   Mode mode_ = Mode::Tail;
   bool embedded_ = false;
+  bool retainAll_ = false;
+  static constexpr int kMaxDocumentBlocks = 10000;
 };
 
 }  // namespace qt_rsync::ui

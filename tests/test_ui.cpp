@@ -870,11 +870,7 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   QVERIFY(compareAgain != nullptr && compareAgain->isEnabled());
   dry->setChecked(true);
   QVERIFY(!compareAgain->isEnabled());
-  auto* review = findBox(dialog, QStringLiteral("Review the rsync log"));
-  QVERIFY(review != nullptr);
-  QVERIFY(review->isEnabled());
-  QVERIFY(!review->isChecked());
-  QVERIFY(review->toolTip().contains(QStringLiteral("temporarily")));
+  QVERIFY(findBox(dialog, QStringLiteral("Review the rsync log")) == nullptr);
   auto* live = findBox(dialog, QStringLiteral("Show live rsync output"));
   QVERIFY(live != nullptr);
   QVERIFY(live->isEnabled());
@@ -883,10 +879,7 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
 
   ui::SyncDialog logged(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
                         false, false, QStringLiteral("rsync"), false);
-  auto* loggedReview = findBox(logged, QStringLiteral("Review the rsync log"));
-  QVERIFY(loggedReview != nullptr);
-  QVERIFY(loggedReview->isEnabled());
-  QVERIFY(!loggedReview->isChecked());
+  QVERIFY(findBox(logged, QStringLiteral("Review the rsync log")) == nullptr);
 }
 
 void UiTest::profileDefaultsResetOnlyTheCurrentTab() {
@@ -1356,6 +1349,10 @@ void UiTest::syncLiveOutputHandlesManyLines() {
   QVERIFY(live != nullptr);
   QVERIFY2(live->text().contains(QStringLiteral("f19999.txt")),
            qPrintable(live->text().right(500)));
+  // Raw logging is off in this profile, so the live window is the only
+  // record and must retain the whole run, not just the newest lines.
+  QVERIFY2(live->retainAllOutput(), "live output should retain all lines");
+  QVERIFY(live->text().contains(QStringLiteral("f0.txt")));
   QVERIFY(live->text().contains(QStringLiteral("--- Complete ---")));
 }
 
