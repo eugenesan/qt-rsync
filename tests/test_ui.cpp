@@ -392,6 +392,7 @@ class UiTest : public QObject {
   void verificationFollowsDecisionsAndStaleness();
   void undoButtonFollowsDecisionHistory();
   void unknownDestinationSizeIsBlank();
+  void destinationFolderSizeExcludesListingSize();
   void crashedCompareIsReportedAsAFailure();
 
   // Report 3
@@ -9078,6 +9079,30 @@ void UiTest::unknownDestinationSizeIsBlank() {
   };
   QCOMPARE(shown("updated.txt"), QString());
   QCOMPARE(shown("gone.txt"), QStringLiteral("320 B"));
+}
+
+void UiTest::destinationFolderSizeExcludesListingSize() {
+  ui::ComparisonView view;
+  QVector<core::Change> changes = fileChanges({QStringLiteral("folder/a.txt")});
+  changes[0].action = core::Action::UpdateContent;
+  changes[0].size = 500;
+  view.setChanges(changes);
+  QHash<QString, QPair<qlonglong, QString>> metadata;
+  metadata.insert(QStringLiteral("folder"), {4096, QStringLiteral("t")});
+  metadata.insert(QStringLiteral("folder/a.txt"), {100, QStringLiteral("t")});
+  view.applyDestinationMetadata(metadata);
+  auto* destination = comparisonPanes(view).at(2);
+  QVERIFY(destination != nullptr);
+  const auto& store = view.store();
+  const auto folderPath = QStringLiteral("folder").toStdString();
+  const int folderId = store.path_to_id.at(folderPath);
+  const int row = store.row_of_id.at(folderId);
+  QCOMPARE(destination->model()->index(row, 7).data().toString(),
+           QStringLiteral("100 B"));
+  const int fileId = store.path_to_id.at(QStringLiteral("folder/a.txt").toStdString());
+  const int fileRow = store.row_of_id.at(fileId);
+  QCOMPARE(destination->model()->index(fileRow, 7).data().toString(),
+           QStringLiteral("100 B"));
 }
 
 void UiTest::crashedCompareIsReportedAsAFailure() {

@@ -801,7 +801,11 @@ struct DataStore {
     for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
       auto it = dest_metadata.find(paths[i]);
       if (it != dest_metadata.end()) {
-        dest_sizes[i] = it->second.first;
+        // A folder's listing size (often 4096) is filesystem metadata, not
+        // content; source folder totals exclude it too. The children roll
+        // up below to give the folder's destination total.
+        const bool directory = i < static_cast<int>(is_dir.size()) && is_dir[i];
+        dest_sizes[i] = directory ? 0 : it->second.first;
         dest_times[i] = it->second.second;
       }
     }
