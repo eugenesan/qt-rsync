@@ -864,6 +864,22 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   };
 
   ui::SyncDialog dialog(profile, plan, QStringLiteral("/tmp/rules"));
+  dialog.show();
+  QTest::qWait(10);
+  auto* synchronizeNow =
+      dialog.findChild<QPushButton*>(QStringLiteral("synchronize-button"));
+  auto* closeButton =
+      dialog.findChild<QPushButton*>(QStringLiteral("close-button"));
+  QVERIFY(synchronizeNow != nullptr && !synchronizeNow->icon().isNull());
+  QVERIFY(closeButton != nullptr && !closeButton->icon().isNull());
+  bool sawRetained = false;
+  for (QLabel* label : dialog.findChildren<QLabel*>()) {
+    if (label->text() == QStringLiteral("Retained in Destination")) {
+      sawRetained = true;
+      QVERIFY(label->width() >= label->sizeHint().width());
+    }
+  }
+  QVERIFY(sawRetained);
   auto* dry = findBox(dialog, QStringLiteral("Dry run instead"));
   QVERIFY(dry != nullptr);
   QVERIFY(dry->isEnabled());

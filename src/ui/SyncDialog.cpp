@@ -22,6 +22,7 @@
 #include <QWidget>
 
 #include "core/Command.h"
+#include "model/DataStore.h"
 
 namespace qt_rsync::ui {
 namespace {
@@ -34,16 +35,6 @@ void reserveWrappedHeight(QLabel* label, int width) {
       QRect(0, 0, width, QWIDGETSIZE_MAX), Qt::TextWordWrap | Qt::AlignLeft,
       label->text());
   label->setMinimumHeight(box.height() + 2);
-}
-
-QString formatSize(std::int64_t bytes) {
-  if (bytes < 1024) return QString::number(bytes) + QStringLiteral(" B");
-  if (bytes < 1024 * 1024) {
-    return QString::number(bytes / 1024.0, 'f', 1) +
-           QStringLiteral(" KiB");
-  }
-  return QString::number(bytes / (1024.0 * 1024.0), 'f', 1) +
-         QStringLiteral(" MiB");
 }
 
 }  // namespace
@@ -109,23 +100,27 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
 
   // Left: what will happen.
   auto* left = new QWidget(this);
-  left->setFixedWidth(400);
   auto* leftLayout = new QVBoxLayout(left);
   leftLayout->setContentsMargins(0, 0, 0, 0);
   leftLayout->setSpacing(8);
 
   auto* grid = new QGridLayout();
+  grid->setContentsMargins(0, 0, 0, 0);
   grid->setColumnStretch(1, 1);
   grid->setColumnStretch(3, 1);
   const auto addCell = [&](int row, int column, const QString& text) {
-    grid->addWidget(new QLabel(text, this), row, column);
+    auto* label = new QLabel(text, this);
+    if (column == 0 || column == 2) {
+      label->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    }
+    grid->addWidget(label, row, column);
   };
   addCell(0, 0, QStringLiteral("Included"));
   addCell(0, 1, QString::number(summary.included));
   addCell(0, 2, QStringLiteral("Create"));
   addCell(0, 3, QString::number(summary.creates));
   addCell(1, 0, QStringLiteral("Total size"));
-  addCell(1, 1, formatSize(summary.includedSize));
+  addCell(1, 1, model::qpy_format_size_ui(summary.includedSize));
   addCell(1, 2, QStringLiteral("Update"));
   addCell(1, 3, QString::number(summary.updates));
   addCell(2, 0, QStringLiteral("Unchecked"));
@@ -136,6 +131,8 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   addCell(3, 1, QString::number(summary.retainedDestinationOnly));
   addCell(3, 2, QStringLiteral("Delete"));
   addCell(3, 3, QString::number(summary.deletions));
+  const int leftWidth = qMax(400, grid->sizeHint().width() + 8);
+  left->setFixedWidth(leftWidth);
   leftLayout->addLayout(grid);
 
   auto* warning = new QLabel(
@@ -151,7 +148,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
           ? QStringLiteral("color: #B91C1C; font-weight: bold;")
           : QStringLiteral("color: #15803D; font-weight: bold;"));
   warning->setWordWrap(true);
-  reserveWrappedHeight(warning, 400);
+  reserveWrappedHeight(warning, leftWidth);
   leftLayout->addWidget(warning);
   auto* options = new QVBoxLayout();
   dryRun_ = new QCheckBox(QStringLiteral("Dry run instead of synchronizing"), this);
@@ -248,9 +245,11 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   synchronize_ = new QPushButton(QStringLiteral("Synchronize Now"), this);
   synchronize_->setObjectName(QStringLiteral("synchronize-button"));
   synchronize_->setAutoDefault(false);
+  synchronize_->setIcon(style()->standardIcon(QStyle::SP_DialogOkButton));
   close_ = new QPushButton(QStringLiteral("Cancel"), this);
   close_->setObjectName(QStringLiteral("close-button"));
   close_->setAutoDefault(false);
+  close_->setIcon(style()->standardIcon(QStyle::SP_DialogCancelButton));
   for (QPushButton* button : {verify_, synchronize_}) {
     button->setAttribute(Qt::WA_Hover, true);
     button->installEventFilter(this);
