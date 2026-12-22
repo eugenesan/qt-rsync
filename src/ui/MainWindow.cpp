@@ -1091,6 +1091,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
       if (!d_->changes.isEmpty()) {
         refreshStaleness(QStringLiteral("filter rules changed"));
       }
+      updateStateIcons();
     }
   });
 
@@ -4057,6 +4058,7 @@ void MainWindow::addFilterPattern(const QString& pattern, const QString& path) {
   } else {
     setStatus(QStringLiteral("Filter added: %1").arg(pattern));
   }
+  updateStateIcons();
 }
 
 void MainWindow::openDiff(const QString& path) {
@@ -4347,6 +4349,7 @@ void MainWindow::useAsLocation(const QString& path) {
   appendJournalLine(QStringLiteral("STATE stale (locations changed to %1)")
                         .arg(relative));
   refreshStaleness(QStringLiteral("locations changed to %1").arg(relative));
+  updateStateIcons();
   if (d_->changes.isEmpty()) {
     setStatus(QStringLiteral("Locations changed to %1. Compare, then Save or Save As "
                              "to persist the profile.")
@@ -4994,6 +4997,7 @@ void MainWindow::saveProfileAs() {
   // would ask to save the profile we just wrote.
   d_->baselineProfile = d_->profile;
   d_->hasBaseline = true;
+  updateStateIcons();
   setStatus(QStringLiteral("Profile saved: %1").arg(QFileInfo(path).fileName()));
 }
 
@@ -5028,6 +5032,7 @@ void MainWindow::writeCurrentProfile() {
   setProfilePath(d_->profilePath);
   d_->baselineProfile = d_->profile;
   d_->hasBaseline = true;
+  updateStateIcons();
   setStatus(QStringLiteral("Profile saved"));
 }
 
@@ -5517,17 +5522,33 @@ bool MainWindow::profileIsModified() const {
 }
 
 void MainWindow::updateProfileHeader() {
-  if (d_->journalHeader == nullptr) return;
   const QString name =
       !d_->profilePath.isEmpty()
           ? QFileInfo(d_->profilePath).completeBaseName()
           : (!d_->profile.name.trimmed().isEmpty() ? d_->profile.name.trimmed()
                                                    : QStringLiteral("none"));
+  const bool loaded = !d_->profilePath.isEmpty();
+  const bool modified = loaded && profileIsModified();
+  if (d_->profileButton != nullptr) {
+    const QColor info(QStringLiteral("#0891B2"));
+    const QColor warning(QStringLiteral("#f59e0b"));
+    QIcon profile = icons::toolbarIcon(QStringLiteral("profile"));
+    if (loaded) profile = icons::badgedIcon(profile, modified ? warning : info);
+    d_->profileButton->setIcon(profile);
+    const QString fileName =
+        loaded ? QFileInfo(d_->profilePath).fileName() : QStringLiteral("no profile");
+    d_->profileButton->setToolTip(
+        QStringLiteral("Manage profiles — %1%2\nRight-click for more options."
+                       "\n\nShortcut: F3")
+            .arg(fileName,
+                 modified ? QStringLiteral(" (changed)") : QString()));
+  }
+  if (d_->journalHeader == nullptr) return;
   d_->journalHeader->setText(
       QStringLiteral("Journal of profile: %1%2")
           .arg(name,
-               (profileIsModified() || d_->stale) ? QStringLiteral(" modified")
-                                                  : QString()));
+               (modified || d_->stale) ? QStringLiteral(" modified")
+                                       : QString()));
   d_->journalHeader->setToolTip(
       QStringLiteral("Journal file: %1\nProfile file: %2")
           .arg(d_->logPath.isEmpty() ? QStringLiteral("(disabled)") : d_->logPath,
@@ -5570,12 +5591,6 @@ void MainWindow::updateStateIcons() {
   QIcon sync = icons::toolbarIcon(QStringLiteral("sync"));
   if (d_->verified) sync = icons::badgedIcon(sync, info);
   d_->sync->setIcon(sync);
-
-  QIcon profile = icons::toolbarIcon(QStringLiteral("profile"));
-  if (!d_->profilePath.isEmpty()) {
-    profile = icons::badgedIcon(profile, info);
-  }
-  d_->profileButton->setIcon(profile);
 
   QIcon filters = icons::toolbarIcon(QStringLiteral("filters"));
   if (!d_->profile.filterText.trimmed().isEmpty()) {
@@ -5738,6 +5753,7 @@ void MainWindow::editProfileSection(const QString& section) {
   d_->inventoryAfter->setChecked(d_->profile.inventoryAfterCompare);
   updateOpenButtonStates();
   updateBackupStatus();
+  updateStateIcons();
   if (!d_->changes.isEmpty() && comparisonKey() != d_->comparedKey) {
     refreshStaleness(QStringLiteral("profile options changed"));
     return;
