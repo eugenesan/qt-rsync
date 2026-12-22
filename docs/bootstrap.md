@@ -16,14 +16,13 @@ and /tmp cleanup.
 - Single source of truth: one C++ core decision store / comparison dataset;
   the Qt item models only project it. No Python runtime, no QML, no `.ui`
   files, no second internal state, no Python↔C++ bridge.
-- Version: `0.4.3`, released `2026-12-16` (`CMakeLists.txt`,
-  `debian/changelog`, `CHANGELOG.md`; git tag pending). That release adds
-  the live-output window and log-viewer search, docked log viewing and
-  shared journal colouring, overview size/delta statistics with lazy
-  sorting and configurable size formatting, shortcut remapping with keyed
-  menus, remote fuzzy-tree checks/fallback, dependent close-only dialogs
-  with persisted sizes, and assorted focus/selection fixes. qpy-rsync
-  `0.4.1` is the behavioural oracle.
+- Version: `0.4.4`, released `2026-12-21` (`CMakeLists.txt`,
+  `debian/changelog`, `CHANGELOG.md`; git tag pending). That release fixes
+  --fuzzy-tree hard-link record parsing, filters rsync backup notices out of
+  the journal, blocks log viewing while docked live output is active, keeps
+  live output complete without raw logging with a close confirmation, and
+  makes large retained live output fast via batched, lazily coloured plain
+  insertion. qpy-rsync `0.4.4` is the behavioural oracle.
 - **Never push** unless the user explicitly approves — keep all work local.
 - **Do not repack `.deb` files on every iteration** — package rebuilds only at
   release milestones, when the user asks.
@@ -35,7 +34,7 @@ and /tmp cleanup.
 - **Pre-1.x releases are unstable: no settings/profile migration or legacy
   compatibility is provided. Legacy keys/formats are ignored; do not add shims
   for them.**
-- State at hand-off: `master` is the `0.4.3` release (tag pending);
+- State at hand-off: `master` is the `0.4.4` release (tag pending);
   nothing has been pushed.
   Exact revisions, branch names and ahead/behind counts are a snapshot
   in the appendix; re-check them with `git` before relying on them. Debian
@@ -141,10 +140,10 @@ without agent/askpass".
   not deliver them reliably. `menusAndShortcutsAreWired` and
   `menuActionsShowTheirShortcuts` pin this down.
 - Settings are two INI backends split by `Settings::isConfigKey()` prefix
-  (`logging/ sound/ verification/ decisions/ advanced/ tools/ colours/
-  comparison/backup comparison/filter-directories profile/current_path` are
-  config; `main-window/*` and `comparison/flat-*` are state at
-  `$XDG_STATE_HOME/qt-rsyncstaterc`); writes are debounced 1 s via
+  (`logging/ sound/ search/ sizes/ verification/ decisions/ advanced/ tools/
+  colours/ comparison/backup comparison/filter-directories overview/
+  profile/current_path` are config; `main-window/*` and `dialogs/*` are state
+  at `$XDG_STATE_HOME/qt-rsyncstaterc`); writes are debounced 1 s via
   `queueSetting()`/`flushSettings()`. Session/rsync logs are
   `<profile>-journal.log` / `<profile>-rsync.log` in the XDG cache; the raw
   log needs `logging/enabled` and its own `logging/rsync_output` checkbox,
@@ -487,7 +486,7 @@ Snapshot only; re-check with `git status -sb`, `git log --oneline -5` and
 qt-rsync:
   path:      /home/user/Develop/src/qt-rsync
   branch:    master
-  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.3 pending)
+  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.4 pending)
   describe:  (snapshot; re-check with git describe --tags --always)
   upstream:  origin/master [ahead, nothing pushed]
   branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig

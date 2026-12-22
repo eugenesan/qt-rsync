@@ -4,7 +4,39 @@ All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, 0.4.1
-on 2026-12-04, 0.4.2 on 2026-12-06, and 0.4.3 on 2026-12-16.
+on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
+2026-12-21.
+
+## 0.4.4 — 2026-12-21
+
+- Search-regex, size-format and overview display-mode preferences now live
+  in `settingsrc` with the other configuration instead of `staterc`.
+- Saving the Settings dialog no longer writes the obsolete `tools/commands`
+  key as `@Invalid()`; the Tools tab uses only `tools/diff/*` and
+  `tools/external/*`, and ignores/removes the old key.
+- The profile toolbar button shows a changed-profile badge and updates it
+  after filter edits in the Filters dialog, Add filter actions, location
+  changes and profile saves; destination folder totals no longer include the
+  folder's own listing size; the Sync review summary uses plain grid labels
+  that no longer clip the total size or "Retained in Destination", uses the
+  shared app size format, and gives Synchronize Now / Cancel their dialog
+  icons like qpy.
+- Hard-link itemized records — the form `--fuzzy-tree` uses for tree-basis
+  link matches — are now parsed by the created path before ` => ` only, so
+  link matches no longer invent bogus `old => new` folders in the comparison.
+- Journal summary filtering ignores rsync backup notices (`backed up …` and
+  `(new) backup_dir is …`) even when their paths contain severity words, and
+  tree-basis summaries show only aggregate counts; opening a log viewer is
+  blocked while docked live output is active, with explanatory tooltips on
+  the disabled menu entries.
+- Live output now retains the full run when raw rsync logging is disabled,
+  asks for confirmation before closing a window that holds the only copy,
+  and no longer offers the "Review the rsync log afterwards" checkbox or its
+  temporary raw-logging flow.
+- Large retained live-output runs insert plain text in bulk and colour only
+  the visible blocks lazily in one edit block, keeping 200k-line syncs
+  responsive (insertion ~10.8 s → ~1.8 s, 1,000-line chunk 211 ms → 14 ms).
+- Test counts: 80 core and 194 UI QtTest cases (274).
 
 ## 0.4.3 — 2026-12-16
 

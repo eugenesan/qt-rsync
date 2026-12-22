@@ -453,7 +453,7 @@ are passed to CMake.
 
 ```sh
 dpkg-buildpackage -us -uc -b -d
-sudo apt install ../qt-rsync_0.4.3-0_amd64.deb
+sudo apt install ../qt-rsync_0.4.4-0_amd64.deb
 ```
 
 The package installs `/usr/bin/qt-rsync`, the desktop entry and the scalable
@@ -466,8 +466,8 @@ desktop appearance.
 |---|---|
 | `~/.config/qt-rsync/profiles/` | JSON profiles (`*.json`) |
 | `<profile>.lock` | PID lock beside a profile; stale locks are taken over automatically |
-| `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, verification, decisions, advanced (`overview/sync-mode`, rsync program, inventory preload, two-pass), tools, colours, comparison options, current profile |
-| `$XDG_STATE_HOME/qt-rsyncstaterc` (default `~/.local/state/qt-rsyncstaterc`) | Window geometry, splitter/layout state and other session state |
+| `~/.config/qt-rsync/settingsrc` | Configuration: logging, sound, search, size format, verification, decisions, advanced (`overview/sync-mode`, rsync program, inventory preload, two-pass), tools, colours, comparison options, current profile |
+| `$XDG_STATE_HOME/qt-rsyncstaterc` (default `~/.local/state/qt-rsyncstaterc`) | Window geometry, splitter/layout/column state, dialog sizes and other session state |
 | `$XDG_CACHE_HOME/qt-rsync/<profile>-journal.log` | Session journal with commands, decisions and diagnostics (when logging is enabled) |
 | `$XDG_CACHE_HOME/qt-rsync/<profile>-rsync.log` | Raw rsync output for the selected run types (when *Log raw rsync output* is enabled in Settings → Logging, which also requires *Enable logging*) |
 | `<QDir::tempPath()>/qt-rsync.<PID>/plan.rules` | Decision rules shared by Verify and Synchronize |

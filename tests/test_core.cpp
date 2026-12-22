@@ -1346,18 +1346,50 @@ void CoreTest::profileJsonRoundTrip() {
 
 void CoreTest::settingsAreSplitByPrefix() {
   QTemporaryDir dir;
+  QVERIFY(dir.isValid());
   qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
   qputenv("XDG_STATE_HOME", dir.path().toUtf8());
   storage::Settings settings;
-  settings.setValue(QStringLiteral("logging/timing"), true);
-  settings.setValue(QStringLiteral("decisions/preserve"), true);
-  settings.setValue(QStringLiteral("operation/clock"), 42);
+  const QStringList configKeys{
+      QStringLiteral("logging/timing"),
+      QStringLiteral("sound/enabled"),
+      QStringLiteral("search/regex"),
+      QStringLiteral("sizes/binary"),
+      QStringLiteral("verification/enabled"),
+      QStringLiteral("decisions/preserve"),
+      QStringLiteral("advanced/rsync_program"),
+      QStringLiteral("tools/diff/command"),
+      QStringLiteral("colours/actions/create"),
+      QStringLiteral("comparison/backup"),
+      QStringLiteral("comparison/filter-directories"),
+      QStringLiteral("overview/sync-mode"),
+      QStringLiteral("profile/current_path"),
+  };
+  const QStringList stateKeys{
+      QStringLiteral("main-window/geometry"),
+      QStringLiteral("main-window/layout-state-normal"),
+      QStringLiteral("dialogs/settings/size"),
+      QStringLiteral("operation/clock"),
+  };
+  for (const QString& key : configKeys) settings.setValue(key, QStringLiteral("value"));
+  for (const QString& key : stateKeys) settings.setValue(key, QStringLiteral("value"));
   settings.sync();
-  QVERIFY(settings.value(QStringLiteral("logging/timing")).toBool());
-  QCOMPARE(settings.value(QStringLiteral("operation/clock")).toInt(), 42);
+  QVERIFY(settings.value(QStringLiteral("logging/timing")).toString() ==
+          QStringLiteral("value"));
   QVERIFY(QFile::exists(settings.statePath()));
   QVERIFY(QFile::exists(settings.configPath()));
   QVERIFY(settings.configPath() != settings.statePath());
+
+  const QSettings config(settings.configPath(), QSettings::IniFormat);
+  const QSettings state(settings.statePath(), QSettings::IniFormat);
+  for (const QString& key : configKeys) {
+    QVERIFY2(config.contains(key), qPrintable(key));
+    QVERIFY2(!state.contains(key), qPrintable(key));
+  }
+  for (const QString& key : stateKeys) {
+    QVERIFY2(state.contains(key), qPrintable(key));
+    QVERIFY2(!config.contains(key), qPrintable(key));
+  }
 
   storage::setCurrentProfilePath(QStringLiteral("/tmp/profile.json"));
   QCOMPARE(storage::currentProfilePath(), QStringLiteral("/tmp/profile.json"));

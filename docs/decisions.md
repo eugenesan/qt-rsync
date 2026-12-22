@@ -75,9 +75,10 @@ created on first use), `$XDG_CONFIG_HOME/qt-rsync/settingsrc`
 (`paths::configSettingsPath()`), `$XDG_STATE_HOME/qt-rsyncstaterc`
 (`paths::stateHome()`/`paths::settingsPath()`; default `~/.local/state`) and
 `$XDG_CACHE_HOME/qt-rsync/...`. `Settings::isConfigKey()` widened the config
-prefixes to `logging/ sound/ verification/ decisions/ advanced/ tools/
-colours/ comparison/backup comparison/filter-directories profile/current_path`;
-everything else (`main-window/*`, `comparison/flat-*`) is window state. There
+prefixes to `logging/ sound/ search/ sizes/ verification/ decisions/ advanced/
+tools/ colours/ comparison/backup comparison/filter-directories overview/
+profile/current_path`; everything else (`main-window/*`, `dialogs/*`) is
+window/session state. There
 is deliberately **no** import or migration of qpy settings or profiles, no
 legacy-key or old-format shims, and no base64-encoded values: settings and
 widget state are plain INI scalars, while profiles stay JSON. Pre-1.x releases

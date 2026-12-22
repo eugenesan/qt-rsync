@@ -180,11 +180,12 @@ Settings::Settings()
 bool Settings::isConfigKey(const QString& key) {
   static const QStringList prefixes{
       QStringLiteral("logging/"), QStringLiteral("sound/"),
+      QStringLiteral("search/"), QStringLiteral("sizes/"),
       QStringLiteral("verification/"), QStringLiteral("decisions/"),
       QStringLiteral("advanced/"), QStringLiteral("tools/"),
       QStringLiteral("colours/"), QStringLiteral("comparison/backup"),
       QStringLiteral("comparison/filter-directories"),
-      QStringLiteral("profile/current_path"),
+      QStringLiteral("overview/"), QStringLiteral("profile/current_path"),
   };
   for (const QString& prefix : prefixes) {
     if (key.startsWith(prefix)) return true;

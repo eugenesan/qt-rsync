@@ -1,3 +1,25 @@
+qt-rsync (0.4.4-0) resolute; urgency=medium
+
+  * 0.4.4: live-output correctness and performance release.
+  * Hard-link records reported for --fuzzy-tree link matches now parse by
+    the created path only; journal summary filtering ignores backup notices
+    and tree-basis samples, and log viewing is blocked while docked live
+    output runs (with tooltips on disabled menu entries).
+  * Live output retains the full run when raw rsync logging is off, asks
+    before closing the only copy, removes the "Review the rsync log
+    afterwards" checkbox, and batches/lazily colours large output so long
+    syncs stay responsive.
+  * Pre-release parity fixes: changed-profile badge on the profile button,
+    destination folder totals exclude the folder's own listing size, the
+    sync review dialog uses a non-clipping label grid with shared size
+    formatting and button icons, and search, size-format and overview
+    preferences route to settingsrc like the other configuration. Saving
+    settings no longer writes the obsolete tools/commands key as @Invalid()
+    and removes/ignores any old one.
+  * 80 core and 194 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Mon, 21 Dec 2026 12:00:00 -0700
+
 qt-rsync (0.4.3-0) resolute; urgency=medium
 
   * 0.4.3: live output, log viewer and overview/search polish release.
