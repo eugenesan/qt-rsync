@@ -7968,6 +7968,12 @@ void UiTest::diffToolIsFirstNonRemovableToolsRow() {
   EnvGuard stateEnv("XDG_STATE_HOME");
   qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
   qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  {
+    core::storage::Settings seed;
+    seed.setValue(QStringLiteral("tools/commands"),
+                  QStringList{QStringLiteral("oldtool %a")});
+    seed.sync();
+  }
 
   ui::SettingsDialog dialog;
   QTableWidget* table = nullptr;
@@ -7979,7 +7985,7 @@ void UiTest::diffToolIsFirstNonRemovableToolsRow() {
     }
   }
   QVERIFY(table != nullptr);
-  QVERIFY(table->rowCount() >= 1);
+  QCOMPARE(table->rowCount(), 1);
   QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Diff Tool"));
   table->selectRow(0);
   QAbstractButton* remove = buttonWithText(dialog, QStringLiteral("Remove"));
@@ -8007,6 +8013,12 @@ void UiTest::diffToolIsFirstNonRemovableToolsRow() {
   core::storage::Settings settings;
   QCOMPARE(settings.value(QStringLiteral("tools/diff/name")).toString(),
            QStringLiteral("Diff Tool"));
+  QVERIFY(!settings.contains(QStringLiteral("tools/commands")));
+  QFile configFile(settings.configPath());
+  QVERIFY(configFile.open(QIODevice::ReadOnly | QIODevice::Text));
+  const QByteArray configText = configFile.readAll();
+  QVERIFY(!configText.contains("@Invalid()"));
+  QVERIFY(!configText.contains("commands="));
 }
 
 void UiTest::diffToolCanOpenDirectories() {

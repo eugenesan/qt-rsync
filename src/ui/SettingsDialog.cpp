@@ -556,17 +556,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     return result;
   };
 
-  QVector<core::ExternalTool> loadedTools = core::loadExternalTools();
-  if (loadedTools.isEmpty()) {
-    for (const QString& command :
-         settings.value(QStringLiteral("tools/commands")).toStringList()) {
-      if (command.trimmed().isEmpty()) continue;
-      core::ExternalTool tool;
-      tool.name = command.section(' ', 0, 0);
-      tool.command = command;
-      loadedTools.append(tool);
-    }
-  }
+  const QVector<core::ExternalTool> loadedTools = core::loadExternalTools();
   setTools(core::loadDiffTool(), loadedTools);
 
   const auto validTool = [this](const core::ExternalTool& tool) {
@@ -852,17 +842,14 @@ void SettingsDialog::save() {
     return tool;
   };
   QVector<core::ExternalTool> tools;
-  QStringList commands;
   for (int row = 1; row < tools_->rowCount(); ++row) {
-    const core::ExternalTool tool = readRow(row);
-    tools.append(tool);
-    commands << tool.command;
+    tools.append(readRow(row));
   }
   core::ExternalTool diff = readRow(0);
   if (diff.name.isEmpty()) diff.name = QStringLiteral("Diff Tool");
   core::saveDiffTool(diff);
   core::saveExternalTools(tools);
-  settings.setValue(QStringLiteral("tools/commands"), commands);
+  settings.remove(QStringLiteral("tools/commands"));
   settings.setValue(QStringLiteral("decisions/detect-inherited"), detectInherited_->isChecked());
   const bool rawRsync =
       sessionLogging_->isChecked() && rawRsync_->isChecked();
