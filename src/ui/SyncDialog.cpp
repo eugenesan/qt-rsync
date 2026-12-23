@@ -9,6 +9,7 @@
 #include <QFontMetrics>
 #include <QGridLayout>
 #include <QLabel>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -43,7 +44,8 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        const core::ExecutionPlan& plan,
                        const QString& filterFilePath, QWidget* parent,
                        bool verified, bool secondDryRun,
-                       const QString& rsyncProgram, bool fuzzyTree)
+                       const QString& rsyncProgram, bool fuzzyTree,
+                       bool comparisonHidden)
     : QDialog(parent), verified_(verified) {
   applyCloseOnlyHints(*this);
   setWindowTitle(QStringLiteral("Review synchronization"));
@@ -172,6 +174,28 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
       "comparison and overview reflect the new state."));
   options->addWidget(compareAfter_);
   connect(dryRun_, &QCheckBox::toggled, this, [this](bool) { updateButtons(); });
+  // The docked log viewer replaced the comparison panes, so the user
+  // cannot inspect what Verify/Synchronize will act on from here.
+  comparisonHiddenNote_ = new QLabel(
+      QStringLiteral(
+          "The comparison is hidden behind the log viewer. Exit this "
+          "dialog and close the log viewer to inspect the comparison "
+          "view before synchronizing."),
+      this);
+  comparisonHiddenNote_->setObjectName(
+      QStringLiteral("comparison-hidden-note"));
+  comparisonHiddenNote_->setWordWrap(true);
+  const QColor noteBase = palette().color(QPalette::Base);
+  const bool noteDark =
+      (noteBase.red() * 299 + noteBase.green() * 587 + noteBase.blue() * 114) / 255 <
+      128;
+  comparisonHiddenNote_->setStyleSheet(
+      QStringLiteral("color: %1; font-weight: bold;")
+          .arg(noteDark ? QStringLiteral("#FACC15")
+                        : QStringLiteral("#A16207")));
+  reserveWrappedHeight(comparisonHiddenNote_, leftWidth);
+  comparisonHiddenNote_->setVisible(comparisonHidden);
+  options->addWidget(comparisonHiddenNote_);
   leftLayout->addLayout(options);
   leftLayout->addStretch(1);
   body->addWidget(left);

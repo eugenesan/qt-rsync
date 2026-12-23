@@ -845,6 +845,16 @@ void RsyncOutputWindow::finishRun(const QString& status) {
   if (!view_->document()->isEmpty()) {
     appendLine(QStringLiteral("--- %1 ---").arg(status));
   }
+  activateView();
+}
+
+void RsyncOutputWindow::activateView() {
+  if (!embedded_ || !isVisible() || view_ == nullptr) return;
+  // The docked pane replaces the comparison, so it must hold keyboard
+  // focus when a run (or a compare behind it) ends: Esc then closes it
+  // and returns to the comparison instead of reaching a hidden pane.
+  if (window() != nullptr) window()->activateWindow();
+  view_->setFocus(Qt::OtherFocusReason);
 }
 
 QString RsyncOutputWindow::text() const { return view_->toPlainText(); }

@@ -46,6 +46,7 @@ class RsyncOutputWindow : public QDialog {
   // so the anti-freeze caps must not discard early lines.
   void setRetainAllOutput(bool retain);
   [[nodiscard]] bool retainAllOutput() const { return retainAll_; }
+  void activateView();
   [[nodiscard]] QString text() const;
   [[nodiscard]] bool followTail() const;
   [[nodiscard]] bool isEmbedded() const { return embedded_; }

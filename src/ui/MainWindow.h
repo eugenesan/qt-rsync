@@ -126,7 +126,7 @@ class MainWindow : public QMainWindow {
   bool openStartupTemporaryProfile();
   void editProfileSection(const QString& section);
   // Plays the completion sound unless the comparison just played its own.
-  void completeUnchangedItems(bool sound = true);
+  void completeUnchangedItems(bool sound = true, bool showLogAdvice = true);
   void setProfilePath(const QString& path);
   void openSessionLog(const QString& name);
   void closeSessionLog();
@@ -154,6 +154,9 @@ class MainWindow : public QMainWindow {
   void stepSearch(int direction, bool focusResult = false);
   bool logDocked() const;
   bool liveOutputUsesLogViewer() const;
+  void appendJournalLineStyled(const QString& line, bool attention);
+  void appendAttentionJournalLine(const QString& line);
+  void adviseInspectComparisonBehindLog(const QString& action);
   void syncSearchUiFromViewer();
   void rememberSearchOrigin();
   void restoreSearchFocus();

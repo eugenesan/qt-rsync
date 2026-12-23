@@ -2216,6 +2216,14 @@ QString MainWindow::sessionLogTimestamp() {
 }
 
 void MainWindow::appendJournalLine(const QString& rawLine) {
+  appendJournalLineStyled(rawLine, false);
+}
+
+void MainWindow::appendAttentionJournalLine(const QString& line) {
+  appendJournalLineStyled(line, true);
+}
+
+void MainWindow::appendJournalLineStyled(const QString& rawLine, bool attention) {
   // The preview is transient: any real journal entry replaces it.
   clearCommandPreview();
   QElapsedTimer writeClock;
@@ -2235,6 +2243,14 @@ void MainWindow::appendJournalLine(const QString& rawLine) {
       hadStamp ? rawLine.mid(rawLine.indexOf(QLatin1Char(' ')) + 1) : rawLine;
   QTextCharFormat format = logLineFormat(
       content, d_->journal->palette(), d_->actionColours);
+  if (attention) {
+    const QColor base = d_->journal->palette().color(QPalette::Base);
+    const bool dark =
+        (base.red() * 299 + base.green() * 587 + base.blue() * 114) / 255 < 128;
+    format.setForeground(QColor(dark ? QStringLiteral("#FACC15")
+                                     : QStringLiteral("#A16207")));
+    format.setFontWeight(QFont::Bold);
+  }
   QTextDocument* document = d_->journal->document();
   auto* scroll = d_->journal->verticalScrollBar();
   const int scrollValue = scroll != nullptr ? scroll->value() : 0;
@@ -2995,7 +3011,11 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   if (!d_->destinationListingCache.isEmpty()) {
     completeUnchangedItems();
     d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
-    d_->comparison->focusPane(0);
+    if (logDocked()) {
+      if (d_->embeddedLogWindow != nullptr) d_->embeddedLogWindow->activateView();
+    } else {
+      d_->comparison->focusPane(0);
+    }
     d_->overview->rebuildForDecision(d_->comparison->store());
     d_->progress->hide();
     return;
@@ -3021,7 +3041,7 @@ void MainWindow::onInventoryFinished(int, QProcess::ExitStatus) {
   d_->progress->hide();
 }
 
-void MainWindow::completeUnchangedItems(bool sound) {
+void MainWindow::completeUnchangedItems(bool sound, bool showLogAdvice) {
   QElapsedTimer matchClock;
   matchClock.start();
   const int listed = d_->inventoryChanges.size();
@@ -3058,6 +3078,7 @@ void MainWindow::completeUnchangedItems(bool sound) {
                         .arg(matched)
                         .arg(listed)
                         .arg(matchClock.elapsed() / 1000.0, 0, 'f', 2));
+  if (showLogAdvice) adviseInspectComparisonBehindLog(QStringLiteral("Inventory"));
   if (sound) playCompletionSound(QStringLiteral("success"));
 }
 
@@ -3213,8 +3234,13 @@ void MainWindow::finishComparison() {
     setOperationControls(false);
     // Keyboard work starts in the comparison. The Compare button had the
     // focus during the run (disabled), so Qt moved it to the first enabled
-    // toolbar button.
-    d_->comparison->focusPane(0);
+    // toolbar button. Behind the docked log viewer the hidden pane must
+    // not take focus: the viewer keeps it so Esc can close it.
+    if (logDocked()) {
+      if (d_->embeddedLogWindow != nullptr) d_->embeddedLogWindow->activateView();
+    } else {
+      d_->comparison->focusPane(0);
+    }
     d_->progress->hide();
     appendJournalLine(QStringLiteral("STATE comparison-complete changes=%1")
                           .arg(d_->pendingCompareChanges));
@@ -3235,10 +3261,11 @@ void MainWindow::finishComparison() {
       // listing; without one (failed or timed out) it cannot be matched.
       d_->sourceListingReady = false;
       if (!d_->destinationListingCache.isEmpty()) {
-        // Finishes together with the comparison, whose sound just played.
-        completeUnchangedItems(false);
+        // Finishes together with the comparison, whose sound just played;
+        // the comparison advice below covers the log viewer too.
+        completeUnchangedItems(false, false);
         d_->comparison->applyDestinationMetadata(d_->destinationListingCache);
-        d_->comparison->focusPane(0);
+        if (!logDocked()) d_->comparison->focusPane(0);
         d_->overview->rebuildForDecision(d_->comparison->store());
       } else {
         setOperationControls(false);
@@ -3247,6 +3274,7 @@ void MainWindow::finishComparison() {
                (d_->inventoryAfter->isChecked() || d_->filterBar->showUnchanged())) {
       startInventory();
     }
+    adviseInspectComparisonBehindLog(QStringLiteral("Comparison"));
   }
   d_->progress->hide();
 }
@@ -3478,7 +3506,7 @@ void MainWindow::synchronize() {
 
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
                     d_->verified, d_->verifiedByDryRun, d_->rsyncProgram,
-                    useFuzzyTree);
+                    useFuzzyTree, logDocked());
   // Verify lives here. With verification enabled in Settings it is
   // required: Synchronize Now waits for a successful Verify.
   {
@@ -4507,6 +4535,20 @@ bool MainWindow::logDocked() const {
   return d_->logReplacesComparison && d_->comparisonStack != nullptr &&
          d_->embeddedLogWindow != nullptr &&
          d_->comparisonStack->currentWidget() == d_->embeddedLogWindow;
+}
+
+void MainWindow::adviseInspectComparisonBehindLog(const QString& action) {
+  // The comparison was rebuilt while the docked viewer replaced it, so
+  // nothing on screen shows the result. Journal it in bold yellow and
+  // keep keyboard focus on the viewer, whose Esc closes it.
+  if (!logDocked()) return;
+  appendAttentionJournalLine(
+      QStringLiteral("%1 finished behind the log viewer: close the log "
+                     "viewer to inspect the comparison view.")
+          .arg(action));
+  if (d_->embeddedLogWindow != nullptr) {
+    d_->embeddedLogWindow->activateView();
+  }
 }
 
 bool MainWindow::liveOutputUsesLogViewer() const {

@@ -7,6 +7,16 @@ rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
 2026-12-21.
 
+## Unreleased
+
+- When a synchronization finishes in the docked live-output pane, the pane
+  takes keyboard focus so Esc closes it back to the comparison.
+- A compare or inventory finishing behind the docked log viewer journals a
+  bold yellow note to close the viewer and inspect the comparison view.
+- The Sync/Verify review dialog notes under its checkboxes when the
+  comparison is hidden behind the log viewer, advising the user to exit
+  the dialog, close the viewer and inspect the comparison first.
+
 ## 0.4.4 — 2026-12-21
 
 - Search-regex, size-format and overview display-mode preferences now live

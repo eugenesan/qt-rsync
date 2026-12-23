@@ -899,6 +899,25 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   ui::SyncDialog logged(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
                         false, false, QStringLiteral("rsync"), false);
   QVERIFY(findBox(logged, QStringLiteral("Review the rsync log")) == nullptr);
+
+  auto* note = dialog.findChild<QLabel*>(
+      QStringLiteral("comparison-hidden-note"));
+  QVERIFY(note != nullptr && note->isHidden());
+  ui::SyncDialog hidden(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
+                        false, false, QStringLiteral("rsync"), false, true);
+  hidden.show();
+  QTest::qWait(10);
+  auto* hiddenNote = hidden.findChild<QLabel*>(
+      QStringLiteral("comparison-hidden-note"));
+  QVERIFY(hiddenNote != nullptr && hiddenNote->isVisible());
+  QVERIFY(hiddenNote->text().contains(
+      QStringLiteral("hidden behind the log viewer")));
+  QVERIFY(hiddenNote->text().contains(
+      QStringLiteral("Exit this dialog and close the log viewer")));
+  QVERIFY(hiddenNote->styleSheet().contains(QStringLiteral("font-weight: bold")));
+  auto* compareAgainBox = findBox(hidden, QStringLiteral("Compare again"));
+  QVERIFY(compareAgainBox != nullptr);
+  QVERIFY(hiddenNote->y() > compareAgainBox->y());
 }
 
 void UiTest::profileDefaultsResetOnlyTheCurrentTab() {
@@ -1788,6 +1807,104 @@ void UiTest::logViewerCanReplaceComparisonPane() {
   QTest::qWait(20);
   QVERIFY(!comparison->isHidden());
   QVERIFY(!embedded->isVisible());
+
+  // A compare (and then its inventory) finishing behind the docked viewer
+  // advises closing it in bold yellow, and the viewer keeps focus so Esc
+  // still closes it afterwards.
+  {
+    QFile script(dir.path() + QStringLiteral("/rsync"));
+    QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+    script.write("#!/bin/sh\n"
+                 "case \"$*\" in\n"
+                 "  *--list-only*) printf '%s\\n' "
+                 "'-rw-r--r--          7 2026/11/20 10:00:00 same.txt' ;;\n"
+                 "  *--dry-run*) printf '%s\\n' "
+                 "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|new.txt' ;;\n"
+                 "esac\n");
+    script.close();
+    QVERIFY(script.setPermissions(QFileDevice::ReadOwner |
+                                  QFileDevice::WriteOwner |
+                                  QFileDevice::ExeOwner));
+    const QByteArray oldPath = qgetenv("PATH");
+    qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+
+    window.findChild<QLineEdit*>(QStringLiteral("source-edit"))
+        ->setText(gSrc);
+    window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))
+        ->setText(gDst);
+    QPlainTextEdit* journal = nullptr;
+    for (QPlainTextEdit* edit : window.findChildren<QPlainTextEdit*>()) {
+      if (edit->objectName() != QStringLiteral("command-preview-label") &&
+          edit->objectName() != QStringLiteral("rsync-output-view")) {
+        journal = edit;
+      }
+    }
+    QVERIFY(journal != nullptr);
+    journal->clear();
+    QVERIFY(QMetaObject::invokeMethod(
+        &window, "viewLogFile", Q_ARG(QString, logPath),
+        Q_ARG(QString, QStringLiteral("journal log"))));
+    QTest::qWait(20);
+    QVERIFY(embedded->isVisible());
+    QVERIFY(comparison->isHidden());
+    QAbstractButton* compare = buttonWithText(window, QStringLiteral("Compare"));
+    QVERIFY(compare != nullptr);
+    compare->click();
+    auto* status =
+        window.findChild<QLineEdit*>(QStringLiteral("status-label"));
+    QVERIFY(status != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().startsWith(QStringLiteral("Comparison complete")),
+        8000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        journal->toPlainText().contains(
+            QStringLiteral("Comparison finished behind the log viewer")),
+        3000);
+    QVERIFY(journal->toPlainText().contains(
+        QStringLiteral("close the log viewer to inspect the comparison view")));
+    QCOMPARE(QApplication::focusWidget(), view);
+    bool sawBoldYellow = false;
+    for (int row = 0; row < journal->document()->blockCount(); ++row) {
+      const QTextBlock block = journal->document()->findBlockByNumber(row);
+      if (!block.text().contains(QStringLiteral("finished behind the log viewer"))) {
+        continue;
+      }
+      QTextBlock::iterator it = block.begin();
+      while (!it.atEnd()) {
+        const QTextFragment fragment = it.fragment();
+        if (fragment.isValid() &&
+            fragment.text().contains(QStringLiteral("finished behind"))) {
+          const QTextCharFormat format = fragment.charFormat();
+          sawBoldYellow =
+              format.fontWeight() == QFont::Bold &&
+              (format.foreground().color().name().toLower() ==
+                   QStringLiteral("#a16207") ||
+               format.foreground().color().name().toLower() ==
+                   QStringLiteral("#facc15"));
+        }
+        ++it;
+      }
+    }
+    QVERIFY(sawBoldYellow);
+
+    auto* unchanged = window.findChild<QCheckBox*>(
+        QStringLiteral("unchanged-checkbox"));
+    QVERIFY(unchanged != nullptr);
+    unchanged->setChecked(true);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().startsWith(QStringLiteral("Unchanged items: 1")),
+        8000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        journal->toPlainText().contains(
+            QStringLiteral("Inventory finished behind the log viewer")),
+        3000);
+    QCOMPARE(QApplication::focusWidget(), view);
+    QTest::keyClick(view, Qt::Key_Escape);
+    QTest::qWait(20);
+    QVERIFY(!comparison->isHidden());
+    QVERIFY(!embedded->isVisible());
+    qputenv("PATH", oldPath);
+  }
 }
 
 void UiTest::liveOutputFollowsBottomWithoutScrollbarClip() {
@@ -1952,6 +2069,11 @@ void UiTest::liveOutputBlocksLogViewerDuringSync() {
            qPrintable(journalText));
   QVERIFY2(!journalText.contains(QStringLiteral("(new) backup_dir is")),
            qPrintable(journalText));
+  // The finished docked pane holds keyboard focus so Esc can close it.
+  auto* liveView = live->findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(liveView != nullptr);
+  QCOMPARE(QApplication::focusWidget(), liveView);
   qputenv("PATH", oldPath);
   core::capabilities::clearCache();
 }
