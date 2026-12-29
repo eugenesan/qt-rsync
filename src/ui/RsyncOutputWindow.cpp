@@ -463,10 +463,9 @@ void RsyncOutputWindow::keyPressEvent(QKeyEvent* event) {
   // QDialog's default Esc handling calls reject()/hide(), which closes a
   // docked viewer's widget without emitting closeEvent(). Route Esc through
   // close() so the main window can restore the comparison pane.
-  const bool onlyCopy = retainAll_ && mode_ == Mode::Tail &&
-                        !discardConfirmed_ &&
-                        !view_->document()->isEmpty();
-  if ((embedded_ || onlyCopy) && event->key() == Qt::Key_Escape) {
+  // Always route Esc through close(), so both the docked pane and a modeless
+  // window close consistently (and the only-copy confirmation applies).
+  if (event->key() == Qt::Key_Escape) {
     event->accept();
     close();
     return;
@@ -849,10 +848,10 @@ void RsyncOutputWindow::finishRun(const QString& status) {
 }
 
 void RsyncOutputWindow::activateView() {
-  if (!embedded_ || !isVisible() || view_ == nullptr) return;
-  // The docked pane replaces the comparison, so it must hold keyboard
-  // focus when a run (or a compare behind it) ends: Esc then closes it
-  // and returns to the comparison instead of reaching a hidden pane.
+  if (!isVisible() || view_ == nullptr) return;
+  // The docked pane replaces the comparison or the viewer runs as a modeless
+  // window; after a run (or a compare behind it) ends it must hold keyboard
+  // focus so Esc reaches it instead of the main window or a hidden pane.
   if (window() != nullptr) window()->activateWindow();
   view_->setFocus(Qt::OtherFocusReason);
 }

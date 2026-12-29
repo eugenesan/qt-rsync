@@ -2592,8 +2592,16 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   setOperationControls(false);
   if (d_->cancelled) {
     d_->cancelled = false;
+    d_->compareBytes.clear();
+    d_->compareScanned = 0;
     d_->spools[d_->compareProcess].detach();
     endRsyncRun(d_->compareProcess);
+    d_->progress->setRange(0, 100);
+    d_->progress->setValue(0);
+    d_->progress->hide();
+    d_->stateLabel->setText(QStringLiteral("State: Comparison cancelled"));
+    d_->stateLabel->setStyleSheet(QStringLiteral("color: #EA580C;"));
+    setProgressStatus(QStringLiteral("Comparison cancelled"));
     setStatus(QStringLiteral("Comparison cancelled"));
     return;
   }
@@ -5378,8 +5386,7 @@ void MainWindow::refreshDiagnosticsSettings() {
 }
 
 bool MainWindow::fuzzyTreeEnabled() const {
-  if (!d_->profile.transfer.fuzzyTree || d_->fuzzyTreeUnavailable ||
-      d_->profile.transfer.wholeFile) {
+  if (!d_->profile.transfer.fuzzyTree || d_->fuzzyTreeUnavailable) {
     return false;
   }
   // The profile is an explicit request; the local binary must still support

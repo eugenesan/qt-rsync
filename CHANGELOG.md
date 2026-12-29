@@ -9,6 +9,14 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
 
 ## Unreleased
 
+- Local fuzzy-tree now passes `--no-whole-file` and overrides a profile
+  whole-file choice: local rsync implies whole-file by default, which
+  cancels most fuzzy-tree delta/basis gains. The profile editor disables
+  the whole-file checkbox while fuzzy-tree is selected.
+- The log viewer / live output window keeps keyboard focus after a failed
+  as well as a successful run, so Esc closes it consistently in both docked
+  and standalone modes. Compare cancellation clears its progress/state
+  cleanly.
 - When a synchronization finishes in the docked live-output pane, the pane
   takes keyboard focus so Esc closes it back to the comparison.
 - A compare or inventory finishing behind the docked log viewer journals a

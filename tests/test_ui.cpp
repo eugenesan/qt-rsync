@@ -819,6 +819,10 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   auto* hint = dialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
   QVERIFY(hint != nullptr);
   QVERIFY(hint->text().contains(QStringLiteral("twice")));
+  auto* wholeBox = dialog.findChild<QCheckBox*>(
+      QStringLiteral("Use whole-file transfers"));
+  QVERIFY(wholeBox != nullptr);
+  QVERIFY(wholeBox->isEnabled());
 
   core::SyncProfile tree;
   ui::ProfileEditorDialog treeDialog(tree);
@@ -835,6 +839,10 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   auto* treeHint = treeDialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
   QVERIFY(treeHint != nullptr);
   QVERIFY(treeHint->text().contains(QStringLiteral("deferred")));
+  auto* treeWhole = treeDialog.findChild<QCheckBox*>(
+      QStringLiteral("Use whole-file transfers"));
+  QVERIFY(treeWhole != nullptr);
+  QVERIFY(!treeWhole->isEnabled());
 
   core::SyncProfile both;
   ui::ProfileEditorDialog bothDialog(both);
@@ -844,6 +852,12 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   bothCombo->setCurrentIndex(bothCombo->findData(3));
   QVERIFY(bothDialog.profile().transfer.fuzzy);
   QVERIFY(bothDialog.profile().transfer.fuzzyTree);
+  auto* bothWhole = bothDialog.findChild<QCheckBox*>(
+      QStringLiteral("Use whole-file transfers"));
+  QVERIFY(bothWhole != nullptr);
+  QVERIFY(!bothWhole->isEnabled());
+  bothCombo->setCurrentIndex(bothCombo->findData(0));
+  QVERIFY(bothWhole->isEnabled());
 }
 
 void UiTest::syncDialogOffersDryRunAndLogReview() {
@@ -1935,6 +1949,11 @@ void UiTest::liveOutputFollowsBottomWithoutScrollbarClip() {
            qPrintable(QStringLiteral("last line bottom %1, viewport height %2")
                           .arg(cursor.bottom())
                           .arg(view->viewport()->height())));
+  // A standalone viewer after a failed run also takes focus and answers Esc.
+  viewer.finishRun(QStringLiteral("Failed"));
+  QTRY_COMPARE(QApplication::focusWidget(), view);
+  QTest::keyClick(view, Qt::Key_Escape);
+  QTRY_VERIFY(!viewer.isVisible());
 }
 
 void UiTest::liveOutputBlocksLogViewerDuringSync() {
@@ -3312,6 +3331,8 @@ void UiTest::failedSyncExplainsAndMarksStale() {
   const QByteArray oldPath = qgetenv("PATH");
   qputenv("PATH", (dir.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
   ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
   window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
   window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
   QAbstractButton* compare = nullptr;
@@ -3350,6 +3371,31 @@ void UiTest::failedSyncExplainsAndMarksStale() {
   QVERIFY2(status->text().contains(QStringLiteral("Permission denied")),
            qPrintable(status->text()));
   QVERIFY(!sync->isEnabled());
+  // After a failed synchronization the docked live-output viewer must still
+  // take focus and answer Esc by returning to the comparison.
+  ui::RsyncOutputWindow* viewer = nullptr;
+  for (ui::RsyncOutputWindow* candidate :
+       window.findChildren<ui::RsyncOutputWindow*>()) {
+    if (candidate->isEmbedded()) viewer = candidate;
+  }
+  QVERIFY(viewer != nullptr && viewer->isVisible());
+  auto* view = viewer->findChild<QPlainTextEdit*>(
+      QStringLiteral("rsync-output-view"));
+  QVERIFY(view != nullptr);
+  QCOMPARE(QApplication::focusWidget(), view);
+  // Raw logging is off in this fresh config, so closing the only copy asks
+  // for confirmation; Esc must bring that prompt up and close on Yes.
+  QTimer::singleShot(50, []() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* box = qobject_cast<QMessageBox*>(widget);
+      if (box == nullptr) continue;
+      auto* yes = box->button(QMessageBox::Yes);
+      if (yes != nullptr) yes->click();
+      return;
+    }
+  });
+  QTest::keyClick(view, Qt::Key_Escape);
+  QTRY_VERIFY_WITH_TIMEOUT(!viewer->isVisible(), 3000);
   qputenv("PATH", oldPath);
 }
 

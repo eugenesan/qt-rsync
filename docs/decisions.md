@@ -246,8 +246,10 @@ with `--help`/`--version` (cached by resolved path + file identity), and the
 startup journal reports the resolved path, version and capability. A profile
 requesting `--fuzzy-tree` is honoured when the local binary supports it; a
 push to an unpatched remote is retried once without the flag when stderr has
-the `--fuzzy-tree: unknown option` signature. An explicit profile
-`--whole-file` suppresses the flag.
+the `--fuzzy-tree: unknown option` signature. A profile `--whole-file` choice
+does not suppress fuzzy-tree: whenever fuzzy-tree is active the command
+passes `--no-whole-file` so local rsync does not keep its implicit whole-file
+default (which would cancel most of fuzzy-tree's delta/basis gains).
 
 The flag is added to `buildSyncSpec()` and, when the capability flag is set,
 to `buildCompareSpec()` so the compare dry run checks a remote source or
@@ -263,15 +265,15 @@ it would change the contract. The review dialog can instead run an optional
 dry run *instead of* the write-capable sync and journal its advisory basis
 lines; it remains advisory, writes nothing and never enters the plan.
 
-qt-rsync passes neither `--whole-file` nor `--no-whole-file`. The patched
-rsync probes reflink support in the destination and uses delta updates on
-local copies only where a basis can be cloned; without reflinks it keeps the
-local whole-file default, except that a same-size, same-second basis that
-would be linked is verified block by block and linked. The advisory
-`found tree basis: … (verify)` line is provisional: the receiver emits
-`verified tree basis: … (link|copy)` for the final outcome. `MainWindow`
-counts one match once, superseding the provisional line with the final one.
-Smoke tests on tmpfs and Btrfs confirmed the expected difference.
+qt-rsync passes `--no-whole-file` whenever fuzzy-tree is active, including
+local sync runs (where rsync would otherwise imply `--whole-file`). The
+patched rsync probes reflink support in the destination and uses delta
+updates on local copies where a basis can be cloned; a same-size,
+same-second basis that would be linked is verified block by block and linked.
+The advisory `found tree basis: … (verify)` line is provisional: the receiver
+emits `verified tree basis: … (link|copy)` for the final outcome.
+`MainWindow` counts one match once, superseding the provisional line with the
+final one. Smoke tests on tmpfs and Btrfs confirmed the expected difference.
 
 **Why.** `--version` cannot distinguish a patched rsync, and a push to an
 unpatched receiver fails before transferring anything. Keeping the option out

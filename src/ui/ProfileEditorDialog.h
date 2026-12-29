@@ -7,6 +7,7 @@
 
 #include "core/Profile.h"
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 
@@ -33,6 +34,7 @@ class ProfileEditorDialog : public QDialog {
   QComboBox* deleteTiming_ = nullptr;
   QComboBox* fuzzy_ = nullptr;
   QLabel* fuzzyHint_ = nullptr;
+  QCheckBox* wholeFile_ = nullptr;
   QHash<QString, QVariant> widgetDefaults_;
 };
 

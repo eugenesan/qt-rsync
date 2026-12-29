@@ -407,8 +407,9 @@ for each removal are summarised above.
   Off (default), `--fuzzy`, `--fuzzy-tree` or Both. Both flags are sync-only;
   Compare and Verify are unchanged and no pre-sync saving is estimated. The
   startup journal reports the resolved rsync path, version and capability.
-  Neither `--whole-file` nor `--no-whole-file` is passed: the patched rsync
-  chooses delta updates per file where reflinks work (ADR-016).
+  Whenever fuzzy-tree is active the builders pass `--no-whole-file`, because
+  local rsync implies `--whole-file` and would cancel most fuzzy-tree gains;
+  a profile whole-file choice is overridden (ADR-016).
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use

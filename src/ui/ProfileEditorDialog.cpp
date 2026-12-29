@@ -214,6 +214,8 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            QStringLiteral("--delete-before / --delete-during / --delete-delay / "
                           "--delete-after"),
            deleteTip(forced));
+    const bool tree = profile_.transfer.fuzzyTree;
+    if (wholeFile_ != nullptr) wholeFile_->setEnabled(!tree);
     if (fuzzyHint_ != nullptr) {
       if (forced) {
         fuzzyHint_->setText(QStringLiteral(
@@ -221,10 +223,12 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             "same-directory basis stays until the transfer ends, and the "
             "destination can temporarily hold roughly twice its data (plus "
             "backups). Use --fuzzy-tree alone to keep Before/During/Delay."));
-      } else if (profile_.transfer.fuzzyTree) {
+      } else if (tree) {
         fuzzyHint_->setText(QStringLiteral(
             "Basis deletions are deferred; the selected delete timing remains "
-            "in effect."));
+            "in effect. Whole-file transfers are disabled: local rsync "
+            "implies --whole-file, which would cancel the --fuzzy-tree delta "
+            "transfer, so the command uses --no-whole-file."));
       } else {
         fuzzyHint_->setText(QStringLiteral(
             "No fuzzy basis search. --fuzzy-tree can find moved or renamed "
@@ -242,11 +246,16 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   fuzzyHint_->setWordWrap(true);
   behaviours->addWidget(fuzzyHint_);
   syncFuzzyDelete();
-  addCheck(behaviours, QStringLiteral("Use whole-file transfers"),
-           profile.transfer.wholeFile,
-           [this](bool on) { profile_.transfer.wholeFile = on; },
-           QStringLiteral("--whole-file\nCopy whole files instead of using "
-                          "delta transfer."));
+  wholeFile_ = addCheck(behaviours,
+                        QStringLiteral("Use whole-file transfers"),
+                        profile.transfer.wholeFile,
+                        [this](bool on) { profile_.transfer.wholeFile = on; },
+                        QStringLiteral("--whole-file / --no-whole-file\nCopy "
+                                       "whole files instead of using delta "
+                                       "transfer. Local rsync uses whole-file "
+                                       "by default; fuzzy-tree disables it with "
+                                       "--no-whole-file so the delta/basis "
+                                       "search can work."));
   addCheck(behaviours, QStringLiteral("Copy symlinks as copies"),
            profile.transfer.copyLinks,
            [this](bool on) { profile_.transfer.copyLinks = on; },
