@@ -2629,8 +2629,12 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   d_->compareScanned = 0;
   d_->progress->setRange(0, 100);
   d_->progress->hide();
-  const QString stage =
+  QString stage =
       core::capabilities::rejectedFuzzyTreeOption(exitCode, stderr);
+  if (stage.isEmpty() &&
+      core::capabilities::fuzzyTreeBaselineFilterRefused(stderr)) {
+    stage = QStringLiteral("fuzzy-tree-baseline-filter");
+  }
   QString rejectionJournal;
   QString rejectionStatus;
   if (handleFuzzyTreeRejection(stage, true, false, &rejectionJournal,
@@ -2829,6 +2833,9 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
 
 void MainWindow::onCompareError(QProcess::ProcessError error) {
   Q_UNUSED(error)
+  // Killing a cancelled run reports CrashExit through errorOccurred; the
+  // cancelled finished handler owns the UI state.
+  if (d_->cancelled) return;
   d_->compare->setEnabled(true);
   setOperationControls(false);
   d_->progress->setRange(0, 100);
@@ -3742,8 +3749,12 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     if (!stderr.isEmpty()) detail += QLatin1Char(' ') + stderr;
     return detail;
   };
-  const QString rejectedStage =
+  QString rejectedStage =
       core::capabilities::rejectedFuzzyTreeOption(exitCode, stderr);
+  if (rejectedStage.isEmpty() &&
+      core::capabilities::fuzzyTreeBaselineFilterRefused(stderr)) {
+    rejectedStage = QStringLiteral("fuzzy-tree-baseline-filter");
+  }
   const bool dryRun = d_->syncDryRun;
   QString rejectionJournal;
   QString rejectionStatus;
@@ -4055,6 +4066,9 @@ QStringList MainWindow::writeMismatchReports(const core::VerificationLists& list
 
 void MainWindow::onOperationError(QProcess::ProcessError error) {
   Q_UNUSED(error)
+  // Killing a cancelled run reports CrashExit through errorOccurred; the
+  // cancelled finished handler owns the UI state.
+  if (d_->cancelled) return;
   finishLiveOutput(QStringLiteral("Failed"));
   setOperationControls(false);
   setStatus(QStringLiteral("Operation failed: %1")
@@ -5436,8 +5450,15 @@ bool MainWindow::fuzzyTreeStageActive(const QString& stage) const {
 bool MainWindow::handleFuzzyTreeRejection(const QString& stage, bool comparison,
                                           bool dryRun, QString* journalLine,
                                           QString* statusLine) {
-  if (stage.isEmpty() || d_->fuzzyTreeRetriedStages.contains(stage) ||
-      !fuzzyTreeStageActive(stage)) {
+  if (stage.isEmpty() || d_->fuzzyTreeRetriedStages.contains(stage)) {
+    return false;
+  }
+  if (stage == QLatin1String("fuzzy-tree-baseline-filter")) {
+    if (!d_->fuzzyTreeRequested && !d_->fuzzyTreeExtendedRequested &&
+        !d_->fuzzyTreeLinkRequested) {
+      return false;
+    }
+  } else if (!fuzzyTreeStageActive(stage)) {
     return false;
   }
   d_->fuzzyTreeRetriedStages.insert(stage);
@@ -5458,22 +5479,41 @@ bool MainWindow::handleFuzzyTreeRejection(const QString& stage, bool comparison,
                         "%1without inode sharing.")
                         .arg(repeatTarget);
     }
-  } else if (stage == QLatin1String("fuzzy-tree-extended")) {
+  } else if (stage == QLatin1String("fuzzy-tree-baseline-filter")) {
+    d_->fuzzyTreeRequested = false;
     d_->fuzzyTreeExtendedRequested = false;
-    d_->fuzzyTreeExtendedUnavailable = true;
-    if (d_->fuzzyTreeLinkRequested) {
-      d_->fuzzyTreeLinkRequested = false;
-      d_->fuzzyTreeLinkUnavailable = true;
-    }
+    d_->fuzzyTreeLinkRequested = false;
+    d_->fuzzyTreeUnavailable = true;
     if (journalLine != nullptr) {
       *journalLine = QStringLiteral(
-          "Remote rsync lacks --fuzzy-tree-extended; repeating without "
-          "extended behavior.");
+                         "Remote rsync only has baseline --fuzzy-tree, which "
+                         "cannot be combined with filters; repeating %1without "
+                         "tree matching.")
+                         .arg(repeatTarget);
+    }
+    if (statusLine != nullptr) {
+      *statusLine = QStringLiteral(
+                        "Remote rsync only has baseline --fuzzy-tree; repeating "
+                        "%1without tree matching.")
+                        .arg(repeatTarget);
+    }
+  } else if (stage == QLatin1String("fuzzy-tree-extended")) {
+    d_->fuzzyTreeRequested = false;
+    d_->fuzzyTreeExtendedRequested = false;
+    d_->fuzzyTreeLinkRequested = false;
+    d_->fuzzyTreeExtendedUnavailable = true;
+    d_->fuzzyTreeLinkUnavailable = true;
+    d_->fuzzyTreeUnavailable = true;
+    if (journalLine != nullptr) {
+      *journalLine = QStringLiteral(
+                         "Remote rsync lacks --fuzzy-tree-extended; repeating "
+                         "%1without tree matching.")
+                         .arg(repeatTarget);
     }
     if (statusLine != nullptr) {
       *statusLine = QStringLiteral(
                         "Remote rsync has no --fuzzy-tree-extended; repeating "
-                        "%1without extended behavior.")
+                        "%1without tree matching.")
                         .arg(repeatTarget);
     }
   } else {

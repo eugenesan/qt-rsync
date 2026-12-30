@@ -38,5 +38,9 @@ void clearCache();
 // Compatibility wrapper: true only for plain --fuzzy-tree rejections.
 [[nodiscard]] bool isFuzzyTreeUnknownOption(int exitCode,
                                             const QString& stderrText);
+// Upstream rsync 3.5.3 baseline --fuzzy-tree refuses receiver filters; treat
+// that as lacking the extended implementation instead of falling back to a
+// mode that ignores the request or fails around filters.
+[[nodiscard]] bool fuzzyTreeBaselineFilterRefused(const QString& stderrText);
 
 }  // namespace qt_rsync::core::capabilities

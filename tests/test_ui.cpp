@@ -241,6 +241,7 @@ class UiTest : public QObject {
   void syncJournalsTreeBasisMatches();
   void compareRetriesWithoutFuzzyTreeWhenRemoteRejects();
   void fuzzyTreeLinkFallsBackToExtendedWithoutDroppingTree();
+  void fuzzyTreeBaselineFilterRefusalDropsTree();
   void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
   void syncDryRunRetriesWithoutFuzzyTreeWhenRemoteRejects();
   void syncJournalsRemoteFuzzyTreeSupport();
@@ -853,6 +854,16 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   linkBox->setChecked(true);
   QVERIFY(treeDialog.profile().transfer.fuzzyTreeLink);
   QVERIFY(treeHint->text().contains(QStringLiteral("--fuzzy-tree-link")));
+  treeDialog.show();
+  QTest::qWait(10);
+  QVERIFY2(treeHint->geometry().bottom() < treeWhole->geometry().top(),
+           qPrintable(QStringLiteral("hint bottom %1, next top %2")
+                          .arg(treeHint->geometry().bottom())
+                          .arg(treeWhole->geometry().top())));
+  treeCombo->showPopup();
+  QTest::qWait(10);
+  QCOMPARE(treeCombo->view()->currentIndex().row(), 2);
+  treeCombo->hidePopup();
 
   core::SyncProfile both;
   ui::ProfileEditorDialog bothDialog(both);
@@ -2105,6 +2116,10 @@ void UiTest::liveOutputBlocksLogViewerDuringSync() {
            qPrintable(journalText));
   QVERIFY2(!journalText.contains(QStringLiteral("(new) backup_dir is")),
            qPrintable(journalText));
+  QVERIFY2(!journalText.contains(QStringLiteral("Process crashed")),
+           qPrintable(journalText));
+  QVERIFY2(!journalText.contains(QStringLiteral("Operation failed")),
+           qPrintable(journalText));
   // The finished docked pane holds keyboard focus so Esc can close it.
   auto* liveView = live->findChild<QPlainTextEdit*>(
       QStringLiteral("rsync-output-view"));
@@ -2610,6 +2625,76 @@ void UiTest::fuzzyTreeLinkFallsBackToExtendedWithoutDroppingTree() {
   QVERIFY(journal.contains(QStringLiteral("lacks --fuzzy-tree-link")));
   QVERIFY(journal.contains(QStringLiteral("Remote rsync --fuzzy-tree-extended: supported")));
   QVERIFY(!journal.contains(QStringLiteral("Remote rsync --fuzzy-tree-link: supported")));
+  qputenv("PATH", oldPath);
+  core::capabilities::clearCache();
+}
+
+void UiTest::fuzzyTreeBaselineFilterRefusalDropsTree() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("fuzzy-baseline-filter-ui");
+  profile.source = core::parseEndpoint(
+      QStringLiteral("server:/tmp/qt-rsync-fuzzy-baseline-src"));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
+  profile.transfer.fuzzyTree = true;
+  const QString profilePath = core::paths::profilesDirectory() +
+                              QStringLiteral("/fuzzy-baseline-filter-ui.json");
+  core::storage::saveProfile(profilePath, profile);
+  QTemporaryDir bin;
+  const QString counter = bin.path() + QStringLiteral("/baseline-count");
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write(
+      "#!/bin/sh\n"
+      "if [ \"$2\" = '--help' ]; then echo 'Usage: rsync'; exit 0; fi\n"
+      "case \"$1\" in --help) echo 'Usage: rsync'; exit 0;; esac\n"
+      "case \"$*\" in\n"
+      "  *--list-only*) exit 0 ;;\n"
+      "  *--dry-run*--fuzzy-tree-extended*)\n"
+      "    echo baseline-refused >> '" + counter.toUtf8() + "'\n"
+      "    echo 'rsync: on remote machine: --fuzzy-tree cannot be combined with filters, --files-from or directory markers' >&2\n"
+      "    exit 12 ;;\n"
+      "  *--dry-run*)\n"
+      "    echo retry >> '" + counter.toUtf8() + "'\n"
+      "    printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
+      "    exit 0 ;;\n"
+      "esac\n"
+      "exit 1\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  core::capabilities::clearCache();
+
+  ui::MainWindow window;
+  QMetaObject::invokeMethod(&window, "loadProfileFile",
+                            Q_ARG(QString, profilePath));
+  QAbstractButton* compare = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+  }
+  QVERIFY(compare != nullptr);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 8000);
+  QFile countFile(counter);
+  QVERIFY(countFile.open(QIODevice::ReadOnly));
+  const QByteArray runs = countFile.readAll();
+  QVERIFY2(runs.contains("baseline-refused"), qPrintable(QString::fromUtf8(runs)));
+  QVERIFY2(runs.contains("retry"), qPrintable(QString::fromUtf8(runs)));
+  const QString journal = journalText(window);
+  QVERIFY(journal.contains(QStringLiteral("only has baseline --fuzzy-tree")));
+  QVERIFY(journal.contains(QStringLiteral("without tree matching")));
+  QVERIFY(!journal.contains(
+      QStringLiteral("Remote rsync --fuzzy-tree-extended: supported")));
   qputenv("PATH", oldPath);
   core::capabilities::clearCache();
 }

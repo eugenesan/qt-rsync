@@ -153,4 +153,10 @@ bool isFuzzyTreeUnknownOption(int exitCode, const QString& stderrText) {
          QStringLiteral("fuzzy-tree");
 }
 
+bool fuzzyTreeBaselineFilterRefused(const QString& stderrText) {
+  static const QRegularExpression pattern(
+      QStringLiteral("--fuzzy-tree cannot be combined with (?:receiver )?filters"));
+  return pattern.match(stderrText).hasMatch();
+}
+
 }  // namespace qt_rsync::core::capabilities

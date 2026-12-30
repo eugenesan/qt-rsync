@@ -13,9 +13,13 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
   `--fuzzy-tree-link` modes alongside plain `--fuzzy-tree`. Local
   capabilities are probed and reported separately; commands prefer link
   over extended over plain (always with `--info=copy1` and
-  `--no-whole-file`), and remote rejection steps down link -> extended ->
-  plain -> off once per stage. The profile editor gains the opt-in inode
-  sharing checkbox, disabled without tree matching.
+  `--no-whole-file`), and remote rejection steps down link -> extended and
+  then drops tree matching instead of using upstream 3.5.3's limited
+  baseline (including its receiver-filter refusal). The profile editor
+  gains the opt-in inode sharing checkbox, disabled without tree matching;
+  its wrapped fuzzy hint is fully sized and the dropdown popup highlights
+  the current selection. Cancelling a running sync or compare no longer
+  journals a spurious process-crash error.
 - Local fuzzy-tree now passes `--no-whole-file` and overrides a profile
   whole-file choice: local rsync implies whole-file by default, which
   cancels most fuzzy-tree delta/basis gains. The profile editor disables

@@ -1,11 +1,13 @@
 #include "ui/ProfileEditorDialog.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -14,6 +16,8 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QSizePolicy>
 #include <QTabWidget>
 #include <QTextBlock>
 #include <QToolButton>
@@ -30,6 +34,20 @@
 
 namespace qt_rsync::ui {
 namespace {
+
+class FuzzyBasisCombo : public QComboBox {
+ public:
+  using QComboBox::QComboBox;
+
+  void showPopup() override {
+    if (currentIndex() >= 0) {
+      const QModelIndex index = model()->index(currentIndex(), 0);
+      view()->setCurrentIndex(index);
+      view()->scrollTo(index);
+    }
+    QComboBox::showPopup();
+  }
+};
 
 QCheckBox* addCheck(QVBoxLayout* layout, const QString& text, bool checked,
                     const std::function<void(bool)>& changed,
@@ -173,7 +191,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                           "matches are not linked in place."));
   auto* fuzzyRow = new QHBoxLayout();
   fuzzyRow->addWidget(new QLabel(QStringLiteral("Fuzzy basis:"), options));
-  fuzzy_ = new QComboBox(options);
+  fuzzy_ = new FuzzyBasisCombo(options);
   fuzzy_->setObjectName(QStringLiteral("fuzzy-combo"));
   fuzzy_->addItem(QStringLiteral("Off"), 0);
   fuzzy_->addItem(QStringLiteral("--fuzzy (same directory)"), 1);
@@ -183,6 +201,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                                ? (profile.transfer.fuzzy ? 3 : 2)
                                : (profile.transfer.fuzzy ? 1 : 0);
   fuzzy_->setCurrentIndex(fuzzy_->findData(fuzzyCurrent));
+  fuzzy_->setMinimumHeight(fuzzy_->sizeHint().height());
   fuzzy_->setToolTip(QStringLiteral(
       "--fuzzy looks only in the file's own directory. --fuzzy-tree searches "
       "the whole destination tree and needs a patched rsync; the startup "
@@ -250,6 +269,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             "No fuzzy basis search. --fuzzy-tree can find moved or renamed "
             "files and keeps all delete timings."));
       }
+      fitFuzzyHint();
     }
   };
   connect(fuzzy_, qOverload<int>(&QComboBox::currentIndexChanged), this,
@@ -260,6 +280,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   fuzzyHint_ = new QLabel(behavioursGroup);
   fuzzyHint_->setObjectName(QStringLiteral("fuzzy-hint"));
   fuzzyHint_->setWordWrap(true);
+  fuzzyHint_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
   behaviours->addWidget(fuzzyHint_);
   syncFuzzyDelete();
   fuzzyTreeLink_ = addCheck(
@@ -530,6 +551,23 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   } else if (section == QLatin1String("preservation")) {
     tabs->setCurrentWidget(preservation);
   }
+}
+
+void ProfileEditorDialog::fitFuzzyHint() {
+  if (fuzzyHint_ == nullptr) return;
+  const int width = qMax(200, this->width() - 80);
+  const QRect box = QFontMetrics(fuzzyHint_->font()).boundingRect(
+      QRect(0, 0, width, QWIDGETSIZE_MAX), Qt::TextWordWrap | Qt::AlignLeft,
+      fuzzyHint_->text());
+  const int height = box.height() + 2;
+  if (fuzzyHint_->minimumHeight() != height) {
+    fuzzyHint_->setMinimumHeight(height);
+  }
+}
+
+void ProfileEditorDialog::resizeEvent(QResizeEvent* event) {
+  QDialog::resizeEvent(event);
+  fitFuzzyHint();
 }
 
 }  // namespace qt_rsync::ui

@@ -79,6 +79,10 @@ inline QTextCharFormat logLineFormat(const QString& line,
       line.contains(QStringLiteral("does not support tree-basis detection"),
                     Qt::CaseInsensitive) ||
       line.contains(QStringLiteral("lacks --fuzzy-tree"),
+                    Qt::CaseInsensitive) ||
+      line.contains(QStringLiteral("cannot be combined with filters"),
+                    Qt::CaseInsensitive) ||
+      line.contains(QStringLiteral("only has baseline --fuzzy-tree"),
                     Qt::CaseInsensitive)) {
     setColour(QColor(QStringLiteral("#B45309")));
     return format;

@@ -248,8 +248,10 @@ matching). The local rsync is probed with `--OPTION --help`/`--version`
 support, and the startup journal reports each capability separately. A
 profile requesting `--fuzzy-tree` is honoured when the local binary supports
 it; commands prefer link over extended over plain, always add `--info=copy1`
-and `--no-whole-file` for tree modes, and a remote rejection steps down link
-→ extended → plain → off once per stage. A profile `--whole-file` choice does
+and `--no-whole-file` for tree modes, and a remote rejection steps down
+link → extended and then drops tree matching instead of using upstream
+3.5.3's limited baseline (including its receiver-filter refusal), once per
+stage. A profile `--whole-file` choice does
 not suppress fuzzy-tree: whenever fuzzy-tree is active the command passes
 `--no-whole-file` so local rsync does not keep its implicit whole-file
 default (which would cancel most of fuzzy-tree's delta/basis gains).

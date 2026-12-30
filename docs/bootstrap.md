@@ -411,9 +411,11 @@ for each removal are summarised above.
   `--info=copy1` and `--no-whole-file`, because local rsync implies
   `--whole-file` and would cancel most fuzzy-tree gains; a profile
   whole-file choice is overridden. The startup journal reports all three
-  local capabilities, and remote rejection steps down link → extended →
-  plain → off once per stage (ADR-016). Compare and Verify check the
-  remote receiver before sync; no pre-sync saving is estimated.
+  local capabilities, and remote rejection steps down link → extended and
+  then drops tree matching instead of using upstream 3.5.3's limited
+  baseline (including its receiver-filter refusal), once per stage
+  (ADR-016). Compare and Verify check the remote receiver before sync; no
+  pre-sync saving is estimated.
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use

@@ -10,6 +10,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QResizeEvent;
 
 namespace qt_rsync::ui {
 
@@ -24,7 +25,11 @@ class ProfileEditorDialog : public QDialog {
 
   [[nodiscard]] core::SyncProfile profile() const { return profile_; }
 
+ protected:
+  void resizeEvent(QResizeEvent* event) override;
+
  private:
+  void fitFuzzyHint();
   // The snapshot instance is built from a default profile to supply the
   // per-tab Defaults values; it has no Defaults button of its own.
   ProfileEditorDialog(const core::SyncProfile& profile, QWidget* parent,

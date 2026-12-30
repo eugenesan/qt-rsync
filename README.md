@@ -549,9 +549,11 @@ qpy-rsync hybrid phase and is documented in ADR-002
   opt-in `--fuzzy-tree-link` inode-sharing checkbox. Commands prefer link
   over extended over plain tree, with `--info=copy1` and `--no-whole-file`.
   Compare and synchronization send the selected mode so a remote source or
-  destination is checked before the transfer; when a remote rejects a stage,
-  the run steps down link → extended → plain → off once per stage during
-  compare or sync. Verify and inventory keep their plain output contract.
+  destination is checked before the transfer; when a remote rejects link or
+  extended, or refuses baseline fuzzy-tree with filters, the run drops the
+  tree matching rather than using upstream 3.5.3's limited baseline, with
+  link falling back to extended once. Verify and inventory keep their plain
+  output contract.
   The startup journal reports the local rsync path, version and local
   plain/extended/link support, and the journal records remote results and
   fallbacks in colour.
