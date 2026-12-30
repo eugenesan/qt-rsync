@@ -5862,6 +5862,22 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
   }
+  if (d_->liveOutputWindow != nullptr &&
+      d_->liveOutputWindow->holdsOnlyCopy()) {
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("Close live rsync output?"),
+        QStringLiteral(
+            "The live rsync output contains the only copy of this run "
+            "because raw rsync logging is disabled.\n\n"
+            "Close the app and discard the output?"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+      event->ignore();
+      return;
+    }
+    d_->liveOutputWindow->confirmDiscardClose();
+    d_->liveOutputWindow->close();
+  }
   QMainWindow::closeEvent(event);
 }
 

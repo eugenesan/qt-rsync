@@ -452,11 +452,17 @@ void RsyncOutputWindow::showLogFile(const QString& title, const QString& path,
   }
 }
 
-void RsyncOutputWindow::closeEvent(QCloseEvent* event) {
+bool RsyncOutputWindow::holdsOnlyCopy() const {
   // Retain-all mode means this window holds the only copy of the run
-  // output (raw rsync logging is disabled); confirm before discarding.
-  if (retainAll_ && mode_ == Mode::Tail && !discardConfirmed_ &&
-      !view_->document()->isEmpty()) {
+  // output (raw rsync logging is disabled).
+  return retainAll_ && mode_ == Mode::Tail && !discardConfirmed_ &&
+         !view_->document()->isEmpty();
+}
+
+void RsyncOutputWindow::confirmDiscardClose() { discardConfirmed_ = true; }
+
+void RsyncOutputWindow::closeEvent(QCloseEvent* event) {
+  if (holdsOnlyCopy()) {
     const auto answer = QMessageBox::question(
         this, QStringLiteral("Close live rsync output?"),
         QStringLiteral(

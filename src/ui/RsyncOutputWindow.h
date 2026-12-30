@@ -39,6 +39,8 @@ class RsyncOutputWindow : public QDialog {
   void appendLines(const QStringList& lines);
   void finishRun(const QString& status);
   [[nodiscard]] bool isViewerMode() const;
+  [[nodiscard]] bool holdsOnlyCopy() const;
+  void confirmDiscardClose();
   // Colours for create, update_content, update_metadata, delete and
   // destination_only, in that order (see core::storage::actionColourKeys()).
   // An empty entry leaves that operation in the default text colour.

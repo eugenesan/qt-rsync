@@ -236,6 +236,7 @@ class UiTest : public QObject {
   void syncRefusesToOverlapRunningOrPausedOperation();
   void syncLiveOutputHandlesManyLines();
   void liveOutputCloseAsksWhenOnlyCopy();
+  void closingMainWindowWarnsWhenLiveOutputIsOnlyCopy();
   void liveOutputFormatsLargeRetainedBlocksLazily();
   void logViewerShowsJournalAndRsyncLogs();
   void logViewerHandlesLargeLog();
@@ -1612,6 +1613,114 @@ void UiTest::liveOutputCloseAsksWhenOnlyCopy() {
   QCOMPARE(stage, 2);
 }
 
+void UiTest::closingMainWindowWarnsWhenLiveOutputIsOnlyCopy() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  EnvGuard config("XDG_CONFIG_HOME");
+  EnvGuard state("XDG_STATE_HOME");
+  EnvGuard cache("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (root.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (root.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (root.path() + QStringLiteral("/cache")).toUtf8());
+
+  QTemporaryDir bin;
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write("#!/bin/sh\n"
+               "case \"$*\" in\n"
+               "  *--list-only*) exit 0 ;;\n"
+               "  *--dry-run*) printf '%s\\n' "
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'; exit 0 ;;\n"
+               "esac\n"
+               "exit 0\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  EnvGuard pathEnv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+
+  ui::MainWindow window;
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  window.show();
+  QTest::qWait(10);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"),
+                           5000);
+
+  auto* poll = new QTimer(&window);
+  poll->setInterval(50);
+  QObject::connect(poll, &QTimer::timeout, &window, [poll]() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          dialog->windowTitle() != QLatin1String("Review synchronization")) {
+        continue;
+      }
+      QAbstractButton* go = nullptr;
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains(QStringLiteral("Synchronize"))) go = button;
+      }
+      if (go == nullptr) return;
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains(QStringLiteral("Dry run instead"))) {
+          box->setChecked(true);
+        }
+        if (box->text().contains(QStringLiteral("Show live rsync output"))) {
+          box->setChecked(true);
+        }
+      }
+      poll->stop();
+      poll->deleteLater();
+      go->click();
+      return;
+    }
+  });
+  poll->start();
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().contains(QStringLiteral("Dry run complete: no files were written")),
+      8000);
+  auto* live = window.findChild<ui::RsyncOutputWindow*>();
+  QVERIFY(live != nullptr);
+  QVERIFY(live->holdsOnlyCopy());
+
+  const auto answerPrompt = [](const QString& want, int* seen) {
+    QTimer::singleShot(50, [want, seen]() {
+      for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* box = qobject_cast<QMessageBox*>(widget);
+        if (box == nullptr || !box->isVisible()) continue;
+        for (QAbstractButton* button : box->buttons()) {
+          if (button->text().remove(QLatin1Char('&')) == want) {
+            ++*seen;
+            button->click();
+            return;
+          }
+        }
+      }
+    });
+  };
+  int prompts = 0;
+  answerPrompt(QStringLiteral("No"), &prompts);
+  window.close();
+  QVERIFY(window.isVisible());
+  QCOMPARE(prompts, 1);
+  QVERIFY(live->holdsOnlyCopy());
+  answerPrompt(QStringLiteral("Yes"), &prompts);
+  window.close();
+  QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
+  QCOMPARE(prompts, 2);
+}
+
 void UiTest::syncLiveOutputHandlesManyLines() {
   QTemporaryDir dir;
   EnvGuard configEnv("XDG_CONFIG_HOME");
@@ -1822,6 +1931,10 @@ void UiTest::syncRefusesToOverlapRunningOrPausedOperation() {
   QMetaObject::invokeMethod(&window, "cancelOperation");
   QTRY_VERIFY_WITH_TIMEOUT(
       status->text().contains(QStringLiteral("cancelled")), 8000);
+  for (ui::RsyncOutputWindow* viewer :
+       window.findChildren<ui::RsyncOutputWindow*>()) {
+    viewer->confirmDiscardClose();
+  }
   window.close();
 }
 
