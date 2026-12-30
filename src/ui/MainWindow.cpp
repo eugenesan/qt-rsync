@@ -2003,10 +2003,23 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
   applySizeFormat();
   updateConflictUi();
   updateStateIcons();
-  if (!startupOptions.source.isEmpty() || !startupOptions.destination.isEmpty()) {
+  const QString startupProfile = startupOptions.profile.trimmed();
+  const bool hasDirLocations =
+      !startupOptions.source.isEmpty() || !startupOptions.destination.isEmpty();
+  const bool hasProfileOverrides =
+      hasDirLocations || !startupOptions.backup.isEmpty() ||
+      startupOptions.modeSet;
+  if (!startupProfile.isEmpty() && hasProfileOverrides) {
+    // CLI overrides on --profile work on an isolated temporary copy.
+    openStartupTemporaryProfile(startupOptions);
+  } else if (!startupProfile.isEmpty()) {
+    if (!openProfileArgument(startupProfile) && !startupAborted()) {
+      restoreProfile();
+    }
+  } else if (hasDirLocations) {
     // CLI locations must not be written into a recent profile. Start from a
     // "default" profile (or built-in defaults) in an isolated temp copy.
-    openStartupTemporaryProfile();
+    openStartupTemporaryProfile(startupOptions);
   } else {
     restoreProfile();
   }
@@ -2104,7 +2117,10 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
   // backup directory used to be assigned unconditionally, so every launch
   // without --backup cleared the profile's backup directory (and a later
   // Save wrote the empty value back).
-  if (!options.backup.isEmpty()) d_->profile.backup.directory = options.backup;
+  if (!options.backup.trimmed().isEmpty()) {
+    d_->profile.backup.directory = options.backup;
+    d_->profile.backup.enabledFlag = true;
+  }
   // CLI wins over the setting read in the constructor; an empty value means
   // the option was not given.
   if (!options.rsyncPath.isEmpty()) {
@@ -2124,7 +2140,9 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
     }
   }
   syncProfileControls();
-  if (options.compare && !options.source.isEmpty() && !options.destination.isEmpty()) {
+  if (options.compare &&
+      ((!options.source.isEmpty() && !options.destination.isEmpty()) ||
+       !options.profile.isEmpty())) {
     startCompare();
     return;
   }
@@ -4917,6 +4935,9 @@ void MainWindow::applyLoadedProfile(const core::SyncProfile& profile,
   // is journaled once; the profile itself is neither converted nor re-saved.
   if (!diagnostic.isEmpty()) appendJournalLine(diagnostic);
   d_->profile = profile;
+  if (d_->profile.backup.directory.trimmed().isEmpty()) {
+    d_->profile.backup.enabledFlag = false;
+  }
   resetFuzzyTreeState();
   d_->suppressLocationStale = true;
   d_->source->setText(d_->profile.source.rsyncOperand());
@@ -4975,24 +4996,107 @@ bool MainWindow::openTemporaryProfileCopy(const QString& original, QString name)
   return true;
 }
 
-bool MainWindow::openStartupTemporaryProfile() {
-  QString original = core::paths::profilesDirectory() + QStringLiteral("/default.json");
+QString MainWindow::resolveProfileArgument(const QString& value) const {
+  const QString text = value.trimmed();
+  if (text.isEmpty()) return {};
+  QString expanded = text;
+  if (expanded.startsWith(QStringLiteral("~/"))) {
+    expanded = QDir::homePath() + expanded.mid(1);
+  }
+  const QFileInfo direct(expanded);
+  if (direct.isFile()) return direct.absoluteFilePath();
+  QString name = text;
+  if (!name.endsWith(QStringLiteral(".json"))) {
+    name += QStringLiteral(".json");
+  }
+  const QString candidate = core::paths::profilesDirectory() + '/' +
+                            QFileInfo(name).fileName();
+  return QFile::exists(candidate) ? candidate : QString();
+}
+
+bool MainWindow::openProfilePath(const QString& path, bool automatic) {
+  d_->profileLock.reset();
+  auto lock = std::make_unique<core::storage::FileLock>(path, 0);
+  if (lock->acquire()) {
+    d_->profileLock = std::move(lock);
+    loadProfileFile(path, automatic);
+    return true;
+  }
+  const QString suggested = QFileInfo(path).completeBaseName() +
+                            QStringLiteral("~tmp");
+  auto result = promptLockedProfile(this, path, suggested);
+  switch (result.choice) {
+    case LockedChoice::Quit:
+      d_->startupAborted = true;
+      return false;
+    case LockedChoice::UseOriginal:
+      d_->profileLock = std::move(result.lock);
+      loadProfileFile(path, automatic);
+      return true;
+    case LockedChoice::Temporary:
+      openTemporaryProfileCopy(path, result.name);
+      return true;
+  }
+  return false;
+}
+
+bool MainWindow::openProfileArgument(const QString& value, bool automatic) {
+  const QString path = resolveProfileArgument(value);
+  if (path.isEmpty()) {
+    appendJournalLine(QStringLiteral("Profile not found: %1; using defaults.")
+                          .arg(value));
+    return false;
+  }
+  return openProfilePath(path, automatic);
+}
+
+void MainWindow::openDefaultProfile() {
+  if (!confirmProfileSwitch(QStringLiteral("loading the default profile"))) {
+    return;
+  }
+  const QString path =
+      core::paths::profilesDirectory() + QStringLiteral("/default.json");
+  if (!QFile::exists(path)) {
+    core::storage::saveProfile(path, core::SyncProfile());
+  }
+  openProfilePath(path);
+}
+
+bool MainWindow::openStartupTemporaryProfile(const app::StartupOptions& options) {
+  QString original;
+  const QString requested = options.profile.trimmed();
+  if (!requested.isEmpty()) {
+    original = resolveProfileArgument(requested);
+    if (original.isEmpty() &&
+        requested != QLatin1String("default") &&
+        requested != QLatin1String("default.json")) {
+      appendJournalLine(
+          QStringLiteral("Profile not found: %1; using defaults.").arg(requested));
+    }
+  }
+  if (original.isEmpty()) {
+    original =
+        core::paths::profilesDirectory() + QStringLiteral("/default.json");
+  }
   if (!QFile::exists(original)) {
     original = d_->tempRoot + QStringLiteral("/default.json");
     QFileInfo(original).absoluteDir().mkpath(QStringLiteral("."));
     core::storage::saveProfile(original, core::SyncProfile());
   }
-  if (!openTemporaryProfileCopy(original, QStringLiteral("default~tmp"))) {
-    const QString fallback = QStringLiteral("default~tmp%1")
-                                 .arg(QCoreApplication::applicationPid());
+  const QString tempName = QFileInfo(original).completeBaseName() +
+                           QStringLiteral("~tmp");
+  if (!openTemporaryProfileCopy(original, tempName)) {
+    const QString fallback = tempName + QString::number(
+        QCoreApplication::applicationPid());
     if (!openTemporaryProfileCopy(original, fallback)) {
       applyLoadedProfile(core::SyncProfile(), QString());
       return false;
     }
   }
   appendJournalLine(
-      QStringLiteral("Command-line locations use temporary profile %1.")
-          .arg(QFileInfo(d_->profilePath).fileName()));
+      QStringLiteral("Command-line options use temporary profile %1 based on %2.")
+          .arg(QFileInfo(d_->profilePath).fileName(),
+               QFileInfo(original).fileName()));
   return true;
 }
 
@@ -5196,6 +5300,7 @@ void MainWindow::resetProfile() {
   d_->source->clear();
   d_->destination->clear();
   d_->profile = core::SyncProfile{};
+  d_->profile.backup.enabledFlag = false;
   syncProfileControls();
   setStatus(QStringLiteral("Profile reset"));
 }
@@ -6027,18 +6132,32 @@ void MainWindow::updateProfileMenu() {
           &QAction::triggered, d_->filtersButton,
           &QAbstractButton::click);
   menu->addSeparator();
+  const QString defaultPath =
+      core::paths::profilesDirectory() + QStringLiteral("/default.json");
+  QAction* defaultAction = addAction(QStringLiteral("Default profile"),
+                                     Qt::Key_D);
+  defaultAction->setCheckable(true);
+  defaultAction->setChecked(defaultPath == d_->profilePath);
+  defaultAction->setToolTip(defaultPath);
+  connect(defaultAction, &QAction::triggered, this,
+          &MainWindow::openDefaultProfile);
   const QStringList profiles = core::storage::listProfiles();
-  if (profiles.isEmpty()) {
+  QStringList recent;
+  for (const QString& file : profiles) {
+    if (file != QStringLiteral("default.json")) recent.append(file);
+  }
+  if (recent.isEmpty()) {
     auto* note = menu->addAction(QStringLiteral("No recent profiles"));
     note->setEnabled(false);
   } else {
-    for (int index = 0; index < profiles.size(); ++index) {
-      const QString& file = profiles.at(index);
+    int keyIndex = 0;
+    for (const QString& file : recent) {
       const QString path = core::paths::profilesDirectory() + '/' + file;
       QAction* action = nullptr;
-      if (keyed != nullptr && index < 9) {
+      if (keyed != nullptr && keyIndex < 9) {
         action = keyed->addKeyedAction(
-            file, static_cast<Qt::Key>(static_cast<int>(Qt::Key_1) + index));
+            file, static_cast<Qt::Key>(static_cast<int>(Qt::Key_1) + keyIndex));
+        ++keyIndex;
       } else {
         action = menu->addAction(file);
       }

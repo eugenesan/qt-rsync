@@ -133,7 +133,11 @@ class MainWindow : public QMainWindow {
   void applyLoadedProfile(const core::SyncProfile& profile,
                           const QString& diagnostic = QString());
   bool openTemporaryProfileCopy(const QString& original, QString name);
-  bool openStartupTemporaryProfile();
+  bool openStartupTemporaryProfile(const app::StartupOptions& options);
+  QString resolveProfileArgument(const QString& value) const;
+  bool openProfilePath(const QString& path, bool automatic = false);
+  bool openProfileArgument(const QString& value, bool automatic = false);
+  void openDefaultProfile();
   void editProfileSection(const QString& section);
   // Plays the completion sound unless the comparison just played its own.
   void completeUnchangedItems(bool sound = true, bool showLogAdvice = true);

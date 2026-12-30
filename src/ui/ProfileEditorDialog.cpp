@@ -524,7 +524,7 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
       [this](bool on) { profile_.backup.protectNested = on; },
       QStringLiteral("P /.backup/***\nProtect the nested backup folder "
                      "from deletion."));
-  const bool backupEnabled = profile.backup.enabledFlag;
+  const bool backupEnabled = profile.backup.enabled();
   auto* enableBackup = makeCheck(
       QStringLiteral("Enable backups"), backupEnabled,
       [this, backupEdit, browse, protectBackup](bool on) {
@@ -671,6 +671,14 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   } else if (section == QLatin1String("preservation")) {
     tabs->setCurrentWidget(preservation);
   }
+}
+
+core::SyncProfile ProfileEditorDialog::profile() const {
+  core::SyncProfile result = profile_;
+  if (result.backup.directory.trimmed().isEmpty()) {
+    result.backup.enabledFlag = false;
+  }
+  return result;
 }
 
 void ProfileEditorDialog::fitFuzzyHint() {

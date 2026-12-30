@@ -23,7 +23,7 @@ class ProfileEditorDialog : public QDialog {
                                QWidget* parent = nullptr,
                                const QString& section = QStringLiteral("options"));
 
-  [[nodiscard]] core::SyncProfile profile() const { return profile_; }
+  [[nodiscard]] core::SyncProfile profile() const;
 
  protected:
   void resizeEvent(QResizeEvent* event) override;

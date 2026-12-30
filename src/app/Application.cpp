@@ -8,6 +8,7 @@
 
 #include "app/StartupOptions.h"
 #include "model/DataStore.h"
+#include "ui/HelpDialog.h"
 #include "ui/MainWindow.h"
 
 namespace qt_rsync::app {
@@ -62,7 +63,8 @@ int run(int argc, char** argv) {
       QCoreApplication::arguments(), &error);
   if (!error.isEmpty()) return 2;
   if (options.help) {
-    StartupOptions::printHelp();
+    ui::HelpDialog dialog;
+    dialog.exec();
     return 0;
   }
   if (options.version) {

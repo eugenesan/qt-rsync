@@ -10,6 +10,7 @@
 #include <QIcon>
 #include <QKeyEvent>
 #include <functional>
+#include <QTextBrowser>
 #include <QTextEdit>
 #include "ui/ActionFilterBar.h"
 #include <QContextMenuEvent>
@@ -60,6 +61,7 @@
 #include "ui/ComparisonView.h"
 #include "ui/DecisionDelegate.h"
 #include "ui/FilterEditorWidget.h"
+#include "ui/HelpDialog.h"
 #include "ui/NativeDelegate.h"
 #include "ui/OverviewPane.h"
 #include "ui/SettingsDialog.h"
@@ -297,6 +299,9 @@ class UiTest : public QObject {
   void layoutShortcutCyclesModes();
   void startupOptionsParseAllOptions();
   void startupOptionsValidateModeAndComparePair();
+  void helpDialogShowsMarkdownHowTo();
+  void defaultProfileMenuCreatesAndLoadsDefaultProfile();
+  void startupProfileUsesBaseAndOverrides();
   void rsyncProgramSettingAndCliSelectTheLocalRsync();
   void debugFlagEnablesDiagnosticsForLaunch();
   void menusAndShortcutsAreWired();
@@ -1103,6 +1108,25 @@ void UiTest::profileEditorDisablesBackupWithoutClearingPath() {
   QVERIFY(dialog.profile().backup.enabledFlag);
   QVERIFY(backupEdit->isEnabled());
   QVERIFY(protect->isEnabled());
+
+  core::SyncProfile empty;
+  ui::ProfileEditorDialog emptyDialog(empty);
+  QCheckBox* emptyEnable = nullptr;
+  QCheckBox* emptyProtect = nullptr;
+  for (QCheckBox* box : emptyDialog.findChildren<QCheckBox*>()) {
+    if (box->text() == QStringLiteral("Enable backups")) emptyEnable = box;
+    if (box->text() == QStringLiteral("Protect nested backup directory")) {
+      emptyProtect = box;
+    }
+  }
+  auto* emptyEdit = emptyDialog.findChild<QLineEdit*>(
+      QStringLiteral("backup-directory"));
+  QVERIFY(emptyEnable && emptyProtect && emptyEdit);
+  QVERIFY(!emptyEnable->isChecked());
+  QVERIFY(!emptyEdit->isEnabled());
+  QVERIFY(!emptyProtect->isEnabled());
+  QVERIFY(!emptyDialog.profile().backup.enabled());
+  QVERIFY(!emptyDialog.profile().backup.enabledFlag);
 }
 
 void UiTest::profileDefaultsResetOnlyTheCurrentTab() {
@@ -2525,6 +2549,9 @@ void UiTest::dialogsOfferCloseButtonOnly() {
   ui::UseAsLocationDialog useAs(QStringLiteral("sub"), QStringLiteral("/src"),
                                 QStringLiteral("/dst"));
   QVERIFY(closeOnly(useAs));
+
+  ui::HelpDialog help;
+  QVERIFY(closeOnly(help));
 }
 
 void UiTest::logViewerHandlesLargeLog() {
@@ -5607,6 +5634,34 @@ void UiTest::startupOptionsParseAllOptions() {
   QCOMPARE(equalsAlias.source, QStringLiteral("/src/"));
   QCOMPARE(equalsAlias.destination, QStringLiteral("/dst/"));
 
+  for (const char* spelling : {"--profile", "-profile", "-p"}) {
+    error.clear();
+    const auto profileOptions = app::StartupOptions::parse(
+        {QStringLiteral("qt-rsync"), QString::fromLatin1(spelling),
+         QStringLiteral("azsan"), QStringLiteral("--dir-pair"),
+         QStringLiteral("/src/"), QStringLiteral("/dst/")},
+        &error);
+    QVERIFY2(error.isEmpty(), spelling);
+    QCOMPARE(profileOptions.profile, QStringLiteral("azsan"));
+    QCOMPARE(profileOptions.source, QStringLiteral("/src/"));
+    QCOMPARE(profileOptions.destination, QStringLiteral("/dst/"));
+  }
+  for (const char* spelling : {"--help", "-help", "-h"}) {
+    error.clear();
+    const auto helpOptions = app::StartupOptions::parse(
+        {QStringLiteral("qt-rsync"), QString::fromLatin1(spelling)}, &error);
+    QVERIFY2(error.isEmpty(), spelling);
+    QVERIFY2(helpOptions.help, spelling);
+  }
+  error.clear();
+  const auto equalsProfile = app::StartupOptions::parse(
+      {QStringLiteral("qt-rsync"), QStringLiteral("--profile=azsan"),
+       QStringLiteral("--compare")},
+      &error);
+  QVERIFY(error.isEmpty());
+  QCOMPARE(equalsProfile.profile, QStringLiteral("azsan"));
+  QVERIFY(equalsProfile.compare);
+
   const auto disabled = app::StartupOptions::parse(
       {QStringLiteral("qt-rsync"), QStringLiteral("--no-log-file")}, &error);
   QVERIFY(error.isEmpty());
@@ -5618,6 +5673,128 @@ void UiTest::startupOptionsParseAllOptions() {
        QStringLiteral("--rsync-path=/opt/rsync-4")}, &error);
   QVERIFY(error.isEmpty());
   QCOMPARE(equals.rsyncPath, QStringLiteral("/opt/rsync-4"));
+}
+
+void UiTest::helpDialogShowsMarkdownHowTo() {
+  ui::HelpDialog dialog;
+  auto* viewer = dialog.findChild<QTextBrowser*>(QStringLiteral("howto-text"));
+  QVERIFY(viewer != nullptr);
+  const QString text = viewer->toPlainText();
+  const QString html = viewer->toHtml();
+  QVERIFY(html.contains(QStringLiteral("<h1")));
+  QVERIFY(html.contains(QStringLiteral("<h2")));
+  QVERIFY(text.contains(QStringLiteral("Command line")));
+  QVERIFY(text.contains(QStringLiteral("--dir-pair")));
+  QVERIFY(text.contains(QStringLiteral("-dirpair")));
+  QVERIFY(text.contains(QStringLiteral("--profile")));
+  QVERIFY(text.contains(QStringLiteral("-profile")));
+  QVERIFY(text.contains(QStringLiteral("-p")));
+  QVERIFY(text.contains(QStringLiteral("--help")));
+  QVERIFY(text.contains(QStringLiteral("Default profile")));
+  QVERIFY(text.contains(QStringLiteral("F12")));
+  QVERIFY(text.contains(QStringLiteral("Ctrl+Tab")));
+  QVERIFY(text.contains(QStringLiteral("Shift (hold 400 ms)")));
+}
+
+void UiTest::defaultProfileMenuCreatesAndLoadsDefaultProfile() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  EnvGuard config("XDG_CONFIG_HOME");
+  EnvGuard state("XDG_STATE_HOME");
+  EnvGuard cache("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
+  qputenv("XDG_STATE_HOME", root.path().toUtf8());
+  qputenv("XDG_CACHE_HOME", root.path().toUtf8());
+
+  ui::MainWindow window;
+  QVERIFY(QMetaObject::invokeMethod(&window, "updateProfileMenu"));
+  QToolButton* profiles = nullptr;
+  for (QToolButton* button : window.findChildren<QToolButton*>()) {
+    if (button->accessibleName() == QLatin1String("Manage Profiles")) {
+      profiles = button;
+    }
+  }
+  QVERIFY(profiles != nullptr);
+  QAction* defaultAction = nullptr;
+  for (QAction* action : profiles->menu()->actions()) {
+    if (action->text().startsWith(QStringLiteral("Default profile"))) {
+      defaultAction = action;
+    }
+  }
+  QVERIFY(defaultAction != nullptr);
+  defaultAction->trigger();
+  const QString path =
+      core::paths::profilesDirectory() + QStringLiteral("/default.json");
+  QVERIFY(QFile::exists(path));
+  QCOMPARE(core::storage::currentProfilePath(), path);
+  QVERIFY(journalText(window).contains(QStringLiteral("Profile loaded:")));
+}
+
+void UiTest::startupProfileUsesBaseAndOverrides() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  EnvGuard config("XDG_CONFIG_HOME");
+  EnvGuard state("XDG_STATE_HOME");
+  EnvGuard cache("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
+  qputenv("XDG_STATE_HOME", root.path().toUtf8());
+  qputenv("XDG_CACHE_HOME", root.path().toUtf8());
+
+  core::SyncProfile base;
+  base.name = QStringLiteral("azsan");
+  base.source = core::parseEndpoint(QStringLiteral("/base/src/"));
+  base.destination = core::parseEndpoint(QStringLiteral("/base/dst/"));
+  base.transfer.compress = true;
+  base.transfer.mode = core::SyncMode::Mirror;
+  base.backup.directory = QStringLiteral("/base/bak");
+  const QString basePath =
+      core::paths::profilesDirectory() + QStringLiteral("/azsan.json");
+  QFileInfo(basePath).absoluteDir().mkpath(QStringLiteral("."));
+  core::storage::saveProfile(basePath, base);
+
+  core::SyncProfile recent;
+  recent.name = QStringLiteral("recent");
+  recent.source = core::parseEndpoint(QStringLiteral("/recent/src/"));
+  recent.destination = core::parseEndpoint(QStringLiteral("/recent/dst/"));
+  const QString recentPath =
+      core::paths::profilesDirectory() + QStringLiteral("/recent.json");
+  core::storage::saveProfile(recentPath, recent);
+  core::storage::setCurrentProfilePath(recentPath);
+
+  QString error;
+  const auto options = app::StartupOptions::parse(
+      {QStringLiteral("qt-rsync"), QStringLiteral("--profile"),
+       QStringLiteral("azsan"), QStringLiteral("-dirpair"),
+       QStringLiteral("/cli/src"), QStringLiteral("/cli/dst"),
+       QStringLiteral("--backup"), QStringLiteral("/cli/bak"),
+       QStringLiteral("--mode"), QStringLiteral("new-only")},
+      &error);
+  QVERIFY(error.isEmpty());
+
+  const QString tempPath =
+      core::paths::profilesDirectory() + QStringLiteral("/azsan~tmp.json");
+  {
+    ui::MainWindow window(options);
+    window.applyStartupOptions(options);
+    QCOMPARE(window.findChild<QLineEdit*>(QStringLiteral("source-edit"))->text(),
+             QStringLiteral("/cli/src/"));
+    QCOMPARE(window.findChild<QLineEdit*>(QStringLiteral("destination-edit"))->text(),
+             QStringLiteral("/cli/dst/"));
+    QCOMPARE(window.findChild<QComboBox*>()->currentText(),
+             QStringLiteral("New Only"));
+    QVERIFY(window.findChild<QPlainTextEdit*>()->toPlainText().contains(
+        QStringLiteral("temporary profile")));
+    QVERIFY(QFile::exists(tempPath));
+    QVERIFY(!QFile::exists(basePath + QStringLiteral(".lock")));
+    QCOMPARE(core::storage::currentProfilePath(), recentPath);
+    QVERIFY(QMetaObject::invokeMethod(&window, "writeCurrentProfile"));
+    const core::SyncProfile saved = core::storage::loadProfile(tempPath);
+    QCOMPARE(saved.transfer.mode, core::SyncMode::NewOnly);
+    QVERIFY(saved.transfer.compress);
+    QVERIFY(saved.backup.enabled());
+    QCOMPARE(saved.backup.directory, QStringLiteral("/cli/bak"));
+  }
+  QVERIFY(!QFile::exists(tempPath));
 }
 
 void UiTest::startupOptionsValidateModeAndComparePair() {

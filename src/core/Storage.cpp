@@ -298,7 +298,7 @@ QString profileToJson(const SyncProfile& profile) {
   QJsonObject backup;
   backup.insert(QStringLiteral("directory"), profile.backup.directory);
   backup.insert(QStringLiteral("protect_nested"), profile.backup.protectNested);
-  backup.insert(QStringLiteral("enabled"), profile.backup.enabledFlag);
+  backup.insert(QStringLiteral("enabled"), profile.backup.enabled());
   root.insert(QStringLiteral("backup"), backup);
 
   QJsonArray filterLines;
@@ -392,7 +392,8 @@ SyncProfile profileFromJson(const QString& payload, QString* diagnostic) {
   profile.backup.protectNested =
       backup.value(QStringLiteral("protect_nested")).toBool(true);
   profile.backup.enabledFlag =
-      backup.value(QStringLiteral("enabled")).toBool(true);
+      backup.value(QStringLiteral("enabled")).toBool(true) &&
+      !profile.backup.directory.trimmed().isEmpty();
 
   QStringList lines;
   const QJsonArray filterLines = root.value(QStringLiteral("filter_lines")).toArray();

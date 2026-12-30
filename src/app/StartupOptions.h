@@ -24,6 +24,9 @@ struct StartupOptions {
   bool debug = false;
   bool version = false;
   bool help = false;
+  // --profile selects the base profile for this launch (a profile name in the
+  // profiles directory, or a path to a JSON profile).
+  QString profile;
   QStringList qtArguments;
 
   static StartupOptions parse(const QStringList& arguments, QString* error);

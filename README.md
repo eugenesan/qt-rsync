@@ -215,8 +215,11 @@ overview.
   backup it makes. When the backup folder lies inside
   the compared tree, it is protected automatically.
 - **Save Profile** and **Load Profile** (Profiles menu, F3) store the
-  endpoints, the method, the rules and the backup settings. Profile locks
-  prevent two instances from writing the same profile at once.
+  endpoints, the method, the rules and the backup settings. **Default
+  profile** (D) loads or creates `default.json` for editing and as the base
+  profile for command-line launches. A profile with an empty backup path
+  starts and saves with backups disabled. Profile locks prevent two instances
+  from writing the same profile at once.
 
 ### Fuzzy basis and delete timing
 
@@ -435,16 +438,20 @@ switches such as `-style Breeze` work.
 
 | Option | Meaning |
 |---|---|
-| `--dir-pair SOURCE DESTINATION`, `-d` | Populate Source and Destination. Required with `--compare`. |
-| `--backup DIRECTORY` | Populate the backup directory. |
+| `--dir-pair SOURCE DESTINATION`, `-d` | Populate Source and Destination. Also accepted: `-dirpair`, `-dirpar`. Required with `--compare` unless `--profile` is given. |
+| `--profile PROFILE`, `-profile`, `-p` | Use PROFILE (name, JSON path, or `default.json`) as the base profile for this launch. |
+| `--backup DIRECTORY` | Override the backup directory. |
 | `--mode MODE` | `update`, `mirror` or `new-only`; only overrides the profile when given. |
 | `--compare` | Start a comparison once the event loop initializes. |
 | `--no-log-file` | Disable both persistent logs (session journal and raw rsync output) for this launch. |
 | `--rsync-path PATH` | Use PATH as the **local** rsync executable; overrides Settings → Advanced → Rsync program for this launch. |
 | `--debug` | Include diagnostics in the session log for this launch, without changing the setting. |
 | `--version` | Print version and build, then exit. |
-| `--help` | Print usage. |
+| `--help`, `-help`, `-h` | Show the Markdown How-To dialog and exit. |
 
+`--profile` with `--dir-pair`, `--backup`, `--mode` or other launch overrides
+runs in an isolated temporary copy and never modifies the base profile.
+Without `--profile`, `--dir-pair` uses `default.json` (or built-in defaults).
 The log paths are derived from the profile name and cannot be overridden from
 the command line. For example, to fill both locations and start a comparison
 immediately:

@@ -686,6 +686,20 @@ void CoreTest::profileFileKeepsEveryProperty() {
   ok &= same("inventoryAfterCompare", loaded.inventoryAfterCompare, profile.inventoryAfterCompare);
   QVERIFY(ok);
   QCOMPARE(loaded.fingerprint(), profile.fingerprint());
+
+  SyncProfile emptyBackup;
+  emptyBackup.backup.directory.clear();
+  emptyBackup.backup.enabledFlag = true;
+  const QString emptyPath = dir.path() + QStringLiteral("/empty-backup.json");
+  storage::saveProfile(emptyPath, emptyBackup);
+  {
+    QFile file(emptyPath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains("\"enabled\": false"));
+  }
+  const SyncProfile emptyLoaded = storage::loadProfile(emptyPath);
+  QVERIFY(!emptyLoaded.backup.enabledFlag);
+  QVERIFY(!emptyLoaded.backup.enabled());
 }
 
 void CoreTest::legacyWholeFileBooleanMigrates() {

@@ -10,6 +10,9 @@ void StartupOptions::setupParser(QCommandLineParser& p) {
       {{QStringLiteral("dir-pair"), QStringLiteral("d")},
        QStringLiteral("populate Source and Destination"),
        QStringLiteral("SOURCE")},
+      {{QStringLiteral("profile"), QStringLiteral("p")},
+       QStringLiteral("use PROFILE as the base profile for this launch"),
+       QStringLiteral("PROFILE")},
       {QStringLiteral("backup"), QStringLiteral("populate the backup directory"),
        QStringLiteral("DIRECTORY")},
       {QStringLiteral("mode"),
@@ -59,6 +62,16 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
         if (!value.isEmpty()) normalizedArguments.append(value);
         continue;
       }
+      if (option == QLatin1String("-profile")) {
+        normalizedArguments.append(QStringLiteral("--profile"));
+        if (!value.isEmpty()) normalizedArguments.append(value);
+        continue;
+      }
+      if (option == QLatin1String("-help")) {
+        normalizedArguments.append(QStringLiteral("--help"));
+        if (!value.isEmpty()) normalizedArguments.append(value);
+        continue;
+      }
     }
     normalizedArguments.append(arg);
   }
@@ -66,6 +79,7 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   // not application options, so separate them before QCommandLineParser sees
   // them (it rejects unknown switches).
   const QStringList known{QStringLiteral("--dir-pair"), QStringLiteral("-d"),
+                          QStringLiteral("--profile"), QStringLiteral("-p"),
                           QStringLiteral("--backup"), QStringLiteral("--mode"),
                           QStringLiteral("--compare"),
                           QStringLiteral("--no-log-file"), QStringLiteral("--rsync-path"),
@@ -80,10 +94,11 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
     const QString arg = normalizedArguments.at(index);
     // QCommandLineParser also accepts --option=value; keep those forms here
     // instead of forwarding them to Qt as unknown switches.
-    if (arg.startsWith('-') && !known.contains(arg) &&
-        !arg.startsWith(QStringLiteral("--rsync-path="))) {
+    const int equals = arg.indexOf(QLatin1Char('='));
+    const QString optionName = equals > 0 ? arg.left(equals) : arg;
+    if (arg.startsWith('-') && !known.contains(optionName)) {
       qtArgs.append(arg);
-      if (index + 1 < normalizedArguments.size() &&
+      if (equals < 0 && index + 1 < normalizedArguments.size() &&
           !normalizedArguments.at(index + 1).startsWith('-')) {
         qtArgs.append(normalizedArguments.at(++index));
       }
@@ -106,6 +121,7 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
     }
   }
   result.qtArguments = positional + qtArgs;
+  result.profile = p.value(QStringLiteral("profile"));
   result.backup = p.value(QStringLiteral("backup"));
   result.mode = p.value(QStringLiteral("mode"));
   result.modeSet = p.isSet(QStringLiteral("mode"));
@@ -124,10 +140,11 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
     result.mode = QStringLiteral("update");
     return result;
   }
-  if (result.compare &&
+  if (result.compare && result.profile.isEmpty() &&
       (result.source.isEmpty() || result.destination.isEmpty())) {
     if (error != nullptr) {
-      *error = QStringLiteral("--compare requires --dir-pair SOURCE DESTINATION");
+      *error = QStringLiteral(
+          "--compare requires --dir-pair SOURCE DESTINATION or --profile PROFILE");
     }
     result.compare = false;
   }
