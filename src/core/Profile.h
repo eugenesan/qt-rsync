@@ -54,7 +54,10 @@ struct TransferOptions {
 struct BackupOptions {
   QString directory;
   bool protectNested = true;
-  [[nodiscard]] bool enabled() const { return !directory.trimmed().isEmpty(); }
+  bool enabledFlag = true;
+  [[nodiscard]] bool enabled() const {
+    return enabledFlag && !directory.trimmed().isEmpty();
+  }
 };
 
 struct SyncProfile {

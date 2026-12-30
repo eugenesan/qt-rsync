@@ -504,7 +504,14 @@ void CoreTest::planFreshnessDetectsChanges() {
   const auto plan = buildExecutionPlan(profile, changes, decisions);
   QVERIFY(checkPlanFreshness(plan, profile, changes).fresh);
 
+  // Backup and transfer-strategy options keep the comparison/plan fresh.
   profile.backup.directory = QStringLiteral("/recovery");
+  profile.backup.enabledFlag = false;
+  profile.transfer.fuzzy = true;
+  profile.transfer.wholeFileMode = WholeFileMode::Whole;
+  QVERIFY(checkPlanFreshness(plan, profile, changes).fresh);
+
+  profile.transfer.copyLinks = true;
   const auto staleProfile = checkPlanFreshness(plan, profile, changes);
   QVERIFY(!staleProfile.fresh);
   QVERIFY(staleProfile.reasons.contains("profile options changed"));
@@ -623,6 +630,7 @@ void CoreTest::profileFileKeepsEveryProperty() {
   profile.transfer.ignoreTimes = true;
   profile.backup.directory = QStringLiteral("/backup/old");
   profile.backup.protectNested = false;
+  profile.backup.enabledFlag = false;
   profile.conflict = ConflictPolicy::Unselect;
   profile.filterText = QStringLiteral("- *.tmp\n+ keep/\n");
   profile.filters = filterTextToRules(profile.filterText);
@@ -670,6 +678,8 @@ void CoreTest::profileFileKeepsEveryProperty() {
   ok &= same("transfer.ignoreTimes", loaded.transfer.ignoreTimes, profile.transfer.ignoreTimes);
   ok &= same("backup.directory", loaded.backup.directory, profile.backup.directory);
   ok &= same("backup.protectNested", loaded.backup.protectNested, profile.backup.protectNested);
+  ok &= same("backup.enabledFlag", loaded.backup.enabledFlag,
+             profile.backup.enabledFlag);
   ok &= same("conflict", loaded.conflict, profile.conflict);
   ok &= same("filterText", loaded.filterText, profile.filterText);
   ok &= same("filters", loaded.filters.size(), profile.filters.size());
@@ -710,8 +720,14 @@ void CoreTest::profileFingerprintIgnoresIdentity() {
   SyncProfile second = testProfile();
   second.id = QStringLiteral("second");
   QCOMPARE(first.fingerprint(), second.fingerprint());
-  second.transfer.fuzzy = true;
+  second.transfer.copyLinks = true;
   QVERIFY(first.fingerprint() != second.fingerprint());
+  second.transfer.copyLinks = false;
+  second.backup.directory = QStringLiteral("/recovery");
+  second.backup.enabledFlag = false;
+  second.transfer.fuzzy = true;
+  second.transfer.wholeFileMode = WholeFileMode::Whole;
+  QCOMPARE(first.fingerprint(), second.fingerprint());
 }
 
 void CoreTest::selectedDestinationOnlyBecomesDelete() {
@@ -1015,6 +1031,14 @@ void CoreTest::nestedBackupAddsProtectionRules() {
   QVERIFY(args.contains(QStringLiteral("--backup-dir=/src/.backup")));
   QVERIFY(args.contains(QStringLiteral("P /.backup/***")));
   QVERIFY(args.contains(QStringLiteral("- /.backup/***")));
+  profile.backup.enabledFlag = false;
+  const QStringList disabled = buildSyncSpec(profile).arguments;
+  QVERIFY(!disabled.contains(QStringLiteral("--backup")));
+  QVERIFY(!disabled.contains(QStringLiteral("--info=backup1")));
+  QVERIFY(!disabled.contains(QStringLiteral("--backup-dir=/src/.backup")));
+  QVERIFY(!disabled.contains(QStringLiteral("P /.backup/***")));
+  QVERIFY(!disabled.contains(QStringLiteral("- /.backup/***")));
+  QCOMPARE(profile.backup.directory, QStringLiteral("/src/.backup"));
 }
 
 void CoreTest::sshEndpointsUseSetsidAndRemoteShell() {
@@ -1817,6 +1841,9 @@ void CoreTest::profileValidationMessages() {
   profile.backup.directory = QStringLiteral("/");
   QVERIFY(validateProfile(profile).join('\n').contains(
       QStringLiteral("backup.directory.root")));
+  profile.backup.enabledFlag = false;
+  QVERIFY(validateProfile(profile).isEmpty());
+  profile.backup.enabledFlag = true;
 
   profile.backup.directory = QStringLiteral("nas:/backup");
   QVERIFY(validateProfile(profile).join('\n').contains(

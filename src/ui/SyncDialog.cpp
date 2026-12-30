@@ -93,8 +93,9 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                 QStringLiteral("endpoint-destination"),
                 profile.destination.rsyncOperand());
   endpointValue(2, QStringLiteral("Backup"), QStringLiteral("endpoint-backup"),
-                profile.backup.directory.isEmpty() ? QStringLiteral("Disabled")
-                                                   : profile.backup.directory);
+                profile.backup.enabled()
+                    ? profile.backup.directory
+                    : QStringLiteral("Disabled"));
   layout->addLayout(endpoints);
   layout->addSpacing(8);
 

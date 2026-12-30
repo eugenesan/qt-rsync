@@ -3317,8 +3317,8 @@ void MainWindow::onLocationChanged() {
 }
 
 QString MainWindow::comparisonKey() const {
-  // The Compare command as it would run now, without the backup options
-  // (a backup change keeps a comparison fresh, as in qpy).
+  // Only compare-affecting profile options are part of the comparison key;
+  // backup, transfer-strategy and UI-only settings keep the comparison fresh.
   core::SyncProfile profile = d_->profile;
   const auto endpoint = [](QLineEdit* field, const core::Endpoint& current,
                            bool* ok) {
@@ -3339,13 +3339,7 @@ QString MainWindow::comparisonKey() const {
     return QStringLiteral("invalid\x1f") + d_->source->text() + QChar('\x1f') +
            d_->destination->text();
   }
-  profile.backup = core::BackupOptions();
-  // Update and Mirror run the same preview command (deletions are always
-  // listed) but read its deletions differently, so the method is part of it.
-  return QString::number(static_cast<int>(profile.transfer.mode)) + QChar('\x1f') +
-         core::buildCompareSpec(profile, {}, d_->rsyncProgram)
-             .argv()
-             .join(QChar('\x1f'));
+  return profile.fingerprint();
 }
 
 void MainWindow::refreshStaleness(const QString& reason, const QString& restoredMessage) {
@@ -5724,7 +5718,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (d_->profile.transfer.mode != d_->baselineProfile.transfer.mode) {
       changed << QStringLiteral("Transfer mode");
     }
-    if (d_->profile.backup.directory != d_->baselineProfile.backup.directory) {
+    if (d_->profile.backup.directory != d_->baselineProfile.backup.directory ||
+        d_->profile.backup.enabledFlag !=
+            d_->baselineProfile.backup.enabledFlag) {
       changed << QStringLiteral("Backup");
     }
     const QString reason = changed.isEmpty()

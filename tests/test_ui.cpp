@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QGroupBox>
 #include <QHeaderView>
 #include <QIcon>
 #include <QKeyEvent>
@@ -224,6 +225,7 @@ class UiTest : public QObject {
   void settingsDefaultsResetOnlyCurrentTab();
   void rsyncLogRequiresSessionLogging();
   void profileEditorSelectsFuzzyOption();
+  void profileEditorDisablesBackupWithoutClearingPath();
   void profileDefaultsResetOnlyTheCurrentTab();
   void logMenuCanClearRsyncLogSeparately();
   void syncDialogOffersDryRunAndLogReview();
@@ -810,6 +812,79 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   QCOMPARE(combo->count(), 4);
   QCOMPARE(combo->currentData().toInt(), 0);
   QVERIFY(combo->toolTip().contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(combo->toolTip().contains(QStringLiteral("Delete timing to After")));
+  QVERIFY(combo->toolTip().contains(
+      QStringLiteral("whole-file selector is independent")));
+  QVERIFY(combo->itemData(0, Qt::ToolTipRole).toString().contains(
+      QStringLiteral("no fuzzy basis search")));
+  QVERIFY(combo->itemData(1, Qt::ToolTipRole).toString().contains(
+      QStringLiteral("same directory")));
+  QVERIFY(combo->itemData(2, Qt::ToolTipRole).toString().contains(
+      QStringLiteral("whole destination tree")));
+  QVERIFY(combo->itemData(2, Qt::ToolTipRole).toString().contains(
+      QStringLiteral("extended/link support")));
+  QVERIFY(combo->itemData(3, Qt::ToolTipRole).toString().contains(
+      QStringLiteral("Rarely needed")));
+  for (QLabel* label : dialog.findChildren<QLabel*>()) {
+    if (label->text() == QLatin1String("Fuzzy basis:")) {
+      QVERIFY(label->toolTip().contains(QStringLiteral("Choose how rsync")));
+    }
+  }
+
+  // The first group is Sync; transfer checkboxes sit at the top of the
+  // Transfer options tab in two columns, and Copy symlinks lives on the
+  // Preservation tab.
+  QStringList groupTitles;
+  for (QGroupBox* group : dialog.findChildren<QGroupBox*>()) {
+    groupTitles << group->title();
+  }
+  QVERIFY(groupTitles.contains(QStringLiteral("Sync")));
+  QVERIFY(groupTitles.contains(QStringLiteral("Transfer options")));
+  QVERIFY(!groupTitles.contains(QStringLiteral("Transfer")));
+  auto* tabs = dialog.findChild<QTabWidget*>();
+  QVERIFY(tabs != nullptr);
+  QCheckBox* copyLinks = nullptr;
+  for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+    if (box->text() == QLatin1String("Copy symlinks as copies")) copyLinks = box;
+  }
+  QVERIFY(copyLinks != nullptr);
+  QVERIFY(tabs->widget(1)->isAncestorOf(copyLinks));
+  QVERIFY(!tabs->widget(0)->isAncestorOf(copyLinks));
+  dialog.show();
+  QTest::qWait(10);
+  const auto findCheck = [&dialog](const QString& text) {
+    for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+      if (box->text() == text) return box;
+    }
+    return static_cast<QCheckBox*>(nullptr);
+  };
+  auto* compressBox = findCheck(QStringLiteral("Compress data during transfer"));
+  auto* checksumBox = findCheck(QStringLiteral("Compare files by checksum"));
+  auto* partialBox =
+      findCheck(QStringLiteral("Keep partial files in .rsync-partial"));
+  auto* inplaceBox = findCheck(QStringLiteral("Update files in place"));
+  auto* oneFsBox =
+      findCheck(QStringLiteral("Do not cross file-system boundaries"));
+  auto* ignoreBox = findCheck(QStringLiteral("Ignore modification times"));
+  auto* sparseBox =
+      findCheck(QStringLiteral("Transfer sparse files efficiently"));
+  QVERIFY(compressBox && checksumBox && partialBox && inplaceBox &&
+          oneFsBox && ignoreBox && sparseBox);
+  const auto posOf = [&dialog](QWidget* widget) {
+    return widget->mapTo(&dialog, QPoint(0, 0));
+  };
+  QCOMPARE(posOf(compressBox).y(), posOf(checksumBox).y());
+  QVERIFY(posOf(compressBox).x() < posOf(checksumBox).x());
+  QCOMPARE(posOf(partialBox).y(), posOf(inplaceBox).y());
+  QVERIFY(posOf(partialBox).x() < posOf(inplaceBox).x());
+  QCOMPARE(posOf(oneFsBox).y(), posOf(ignoreBox).y());
+  QVERIFY(posOf(oneFsBox).x() < posOf(ignoreBox).x());
+  QVERIFY(posOf(sparseBox).y() > posOf(oneFsBox).y());
+  for (QCheckBox* box :
+       {compressBox, checksumBox, partialBox, inplaceBox, oneFsBox, ignoreBox,
+        sparseBox}) {
+    QVERIFY(posOf(box).y() < posOf(combo).y());
+  }
 
   combo->setCurrentIndex(combo->findData(1));
   QVERIFY(dialog.profile().transfer.fuzzy);
@@ -821,7 +896,7 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   QVERIFY(!timing->isEnabled());
   auto* hint = dialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
   QVERIFY(hint != nullptr);
-  QVERIFY(hint->text().contains(QStringLiteral("twice")));
+  QVERIFY(hint->text().contains(QStringLiteral("Searches the same directory")));
   auto* wholeMode =
       dialog.findChild<QComboBox*>(QStringLiteral("whole-file-mode"));
   QVERIFY(wholeMode != nullptr);
@@ -829,7 +904,6 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   QCOMPARE(wholeMode->currentData().toInt(),
            static_cast<int>(core::WholeFileMode::Auto));
   QVERIFY(wholeMode->isEnabled());
-  QVERIFY(hint->text().contains(QStringLiteral("No whole-file flag")));
 
   core::SyncProfile tree;
   ui::ProfileEditorDialog treeDialog(tree);
@@ -845,37 +919,38 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   QVERIFY(treeTiming->isEnabled());
   auto* treeHint = treeDialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
   QVERIFY(treeHint != nullptr);
-  QVERIFY(treeHint->text().contains(QStringLiteral("deferred")));
+  QVERIFY(treeHint->text().contains(
+      QStringLiteral("Searches the whole destination tree")));
   auto* treeWhole = treeDialog.findChild<QComboBox*>(
       QStringLiteral("whole-file-mode"));
   QVERIFY(treeWhole != nullptr);
   QVERIFY(treeWhole->isEnabled());
-  QVERIFY(treeHint->text().contains(QStringLiteral("No whole-file flag")));
   treeWhole->setCurrentIndex(
       treeWhole->findData(static_cast<int>(core::WholeFileMode::Whole)));
   QCOMPARE(treeDialog.profile().transfer.wholeFileMode,
            core::WholeFileMode::Whole);
-  QVERIFY(treeHint->text().contains(QStringLiteral("--whole-file")));
-  QVERIFY(!treeHint->text().contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(treeHint->text().contains(
+      QStringLiteral("Searches the whole destination tree")));
+  QVERIFY(!treeHint->text().contains(QStringLiteral("--whole-file")));
   treeWhole->setCurrentIndex(
       treeWhole->findData(static_cast<int>(core::WholeFileMode::Delta)));
   QCOMPARE(treeDialog.profile().transfer.wholeFileMode,
            core::WholeFileMode::Delta);
-  QVERIFY(treeHint->text().contains(QStringLiteral("--no-whole-file")));
   treeWhole->setCurrentIndex(
       treeWhole->findData(static_cast<int>(core::WholeFileMode::Auto)));
   QCOMPARE(treeDialog.profile().transfer.wholeFileMode,
            core::WholeFileMode::Auto);
-  QVERIFY(treeHint->text().contains(QStringLiteral("No whole-file flag")));
   auto* linkBox = treeDialog.findChild<QCheckBox*>(
       QStringLiteral("Share inodes for tree matches (--fuzzy-tree-link)"));
   QVERIFY(linkBox != nullptr);
   QVERIFY(linkBox->isEnabled());
   QVERIFY(!linkBox->isChecked());
   QVERIFY(!treeDialog.profile().transfer.fuzzyTreeLink);
+  QVERIFY(linkBox->toolTip().contains(QStringLiteral("--fuzzy-tree-link")));
   linkBox->setChecked(true);
   QVERIFY(treeDialog.profile().transfer.fuzzyTreeLink);
-  QVERIFY(treeHint->text().contains(QStringLiteral("--fuzzy-tree-link")));
+  QVERIFY(treeHint->text().contains(
+      QStringLiteral("Searches the whole destination tree")));
   treeDialog.show();
   QTest::qWait(10);
   QVERIFY2(treeHint->geometry().bottom() < treeWhole->geometry().top(),
@@ -895,6 +970,10 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   bothCombo->setCurrentIndex(bothCombo->findData(3));
   QVERIFY(bothDialog.profile().transfer.fuzzy);
   QVERIFY(bothDialog.profile().transfer.fuzzyTree);
+  auto* bothHint = bothDialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
+  QVERIFY(bothHint != nullptr);
+  QVERIFY(bothHint->text().contains(
+      QStringLiteral("Tries the destination tree first")));
   auto* bothWhole = bothDialog.findChild<QComboBox*>(
       QStringLiteral("whole-file-mode"));
   QVERIFY(bothWhole != nullptr);
@@ -907,6 +986,7 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   QVERIFY(!bothLink->isEnabled());
   QVERIFY(!bothLink->isChecked());
   QVERIFY(!bothDialog.profile().transfer.fuzzyTreeLink);
+  QCOMPARE(bothHint->text(), QStringLiteral("No fuzzy basis search."));
 }
 
 void UiTest::syncDialogOffersDryRunAndLogReview() {
@@ -982,6 +1062,29 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
   auto* compareAgainBox = findBox(hidden, QStringLiteral("Compare again"));
   QVERIFY(compareAgainBox != nullptr);
   QVERIFY(hiddenNote->y() > compareAgainBox->y());
+}
+
+void UiTest::profileEditorDisablesBackupWithoutClearingPath() {
+  core::SyncProfile profile;
+  profile.backup.directory = QStringLiteral("/tmp/keep-this-backup");
+  ui::ProfileEditorDialog dialog(profile);
+  auto* tabs = dialog.findChild<QTabWidget*>();
+  QVERIFY(tabs != nullptr);
+  QCheckBox* disable = nullptr;
+  for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+    if (box->text().startsWith(QStringLiteral("Disable backups"))) disable = box;
+  }
+  QVERIFY(disable != nullptr);
+  QVERIFY(tabs->widget(2)->isAncestorOf(disable));
+  QVERIFY(!disable->isChecked());
+  disable->setChecked(true);
+  QVERIFY(!dialog.profile().backup.enabled());
+  QVERIFY(!dialog.profile().backup.enabledFlag);
+  QCOMPARE(dialog.profile().backup.directory,
+           QStringLiteral("/tmp/keep-this-backup"));
+  disable->setChecked(false);
+  QVERIFY(dialog.profile().backup.enabled());
+  QVERIFY(dialog.profile().backup.enabledFlag);
 }
 
 void UiTest::profileDefaultsResetOnlyTheCurrentTab() {

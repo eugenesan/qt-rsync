@@ -9,6 +9,7 @@
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -49,14 +50,21 @@ class FuzzyBasisCombo : public QComboBox {
   }
 };
 
-QCheckBox* addCheck(QVBoxLayout* layout, const QString& text, bool checked,
-                    const std::function<void(bool)>& changed,
-                    const QString& tip = {}) {
+QCheckBox* makeCheck(const QString& text, bool checked,
+                     const std::function<void(bool)>& changed,
+                     const QString& tip = {}) {
   auto* box = new QCheckBox(text);
   box->setObjectName(text);
   box->setChecked(checked);
   if (!tip.isEmpty()) box->setToolTip(tip);
   QObject::connect(box, &QCheckBox::toggled, box, changed);
+  return box;
+}
+
+QCheckBox* addCheck(QVBoxLayout* layout, const QString& text, bool checked,
+                    const std::function<void(bool)>& changed,
+                    const QString& tip = {}) {
+  auto* box = makeCheck(text, checked, changed, tip);
   layout->addWidget(box);
   return box;
 }
@@ -102,8 +110,8 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   auto* options = new QWidget(tabs);
   auto* optionsLayout = new QVBoxLayout(options);
 
-  // Transfer: sync mode and delete timing.
-  auto* transferGroup = new QGroupBox(QStringLiteral("Transfer"), options);
+  // Sync: sync mode and delete timing.
+  auto* transferGroup = new QGroupBox(QStringLiteral("Sync"), options);
   auto* transferForm = new QFormLayout(transferGroup);
   auto* mode = addCombo(
       transferForm, QStringLiteral("Sync mode"),
@@ -158,69 +166,147 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
           });
   optionsLayout->addWidget(transferGroup);
 
-  // Transfer options: the per-run rsync switches.
+  // Transfer options: all checkboxes first in two columns, then fuzzy and
+  // delta refinement controls.
   auto* behavioursGroup = new QGroupBox(QStringLiteral("Transfer options"),
                                         options);
   auto* behaviours = new QVBoxLayout(behavioursGroup);
-  addCheck(behaviours, QStringLiteral("Compress data during transfer"),
-           profile.transfer.compress,
-           [this](bool on) { profile_.transfer.compress = on; },
-           QStringLiteral("--compress / --no-compress\nCompress transfer data."));
-  addCheck(behaviours, QStringLiteral("Compare files by checksum"),
-           profile.transfer.checksum,
-           [this](bool on) { profile_.transfer.checksum = on; },
-           QStringLiteral("--checksum\nCompare whole-file checksums instead "
-                          "of size and time. With --fuzzy-tree this lets files "
-                          "with whole-second timestamps be adopted without "
-                          "transfer after a full checksum check."));
-  addCheck(behaviours,
-           QStringLiteral("Keep partial files in .rsync-partial"),
-           !profile.transfer.partialDir.isEmpty(),
-           [this](bool on) {
-             profile_.transfer.partialDir =
-                 on ? QStringLiteral(".rsync-partial") : QString();
-           },
-           QStringLiteral(
-               "--partial-dir=.rsync-partial and --partial\nKeep interrupted "
-               "transfers in a side folder so they can resume."));
-  addCheck(behaviours, QStringLiteral("Update files in place"),
-           profile.transfer.inplace,
-           [this](bool on) { profile_.transfer.inplace = on; },
-           QStringLiteral("--inplace\nWrite updated files directly instead "
-                          "of replacing them. With --fuzzy-tree-link, exact "
-                          "matches are not linked in place."));
+  auto* transferGrid = new QGridLayout();
+  transferGrid->setColumnStretch(0, 1);
+  transferGrid->setColumnStretch(1, 1);
+  transferGrid->addWidget(
+      makeCheck(QStringLiteral("Compress data during transfer"),
+                profile.transfer.compress,
+                [this](bool on) { profile_.transfer.compress = on; },
+                QStringLiteral(
+                    "--compress / --no-compress\nCompress transfer data.")),
+      0, 0);
+  transferGrid->addWidget(
+      makeCheck(QStringLiteral("Compare files by checksum"),
+                profile.transfer.checksum,
+                [this](bool on) { profile_.transfer.checksum = on; },
+                QStringLiteral(
+                    "--checksum\nCompare whole-file checksums instead of size "
+                    "and time. With --fuzzy-tree this lets files with "
+                    "whole-second timestamps be adopted without transfer "
+                    "after a full checksum check.")),
+      0, 1);
+  transferGrid->addWidget(
+      makeCheck(QStringLiteral("Keep partial files in .rsync-partial"),
+                !profile.transfer.partialDir.isEmpty(),
+                [this](bool on) {
+                  profile_.transfer.partialDir =
+                      on ? QStringLiteral(".rsync-partial") : QString();
+                },
+                QStringLiteral(
+                    "--partial-dir=.rsync-partial and --partial\nKeep "
+                    "interrupted transfers in a side folder so they can "
+                    "resume.")),
+      1, 0);
+  transferGrid->addWidget(
+      makeCheck(QStringLiteral("Update files in place"),
+                profile.transfer.inplace,
+                [this](bool on) { profile_.transfer.inplace = on; },
+                QStringLiteral(
+                    "--inplace\nWrite updated files directly instead of "
+                    "replacing them. With --fuzzy-tree-link, exact matches "
+                    "are not linked in place.")),
+      1, 1);
+  transferGrid->addWidget(
+      makeCheck(QStringLiteral("Do not cross file-system boundaries"),
+                profile.transfer.oneFileSystem,
+                [this](bool on) { profile_.transfer.oneFileSystem = on; },
+                QStringLiteral(
+                    "--one-file-system\nDo not cross mounted file-system "
+                    "boundaries.")),
+      2, 0);
+  transferGrid->addWidget(
+      makeCheck(QStringLiteral("Ignore modification times"),
+                profile.transfer.ignoreTimes,
+                [this](bool on) { profile_.transfer.ignoreTimes = on; },
+                QStringLiteral(
+                    "--ignore-times\nTransfer files even when size and time "
+                    "match.")),
+      2, 1);
+  transferGrid->addWidget(
+      makeCheck(QStringLiteral("Transfer sparse files efficiently"),
+                profile.transfer.sparse,
+                [this](bool on) { profile_.transfer.sparse = on; },
+                QStringLiteral(
+                    "--sparse\nStore sequences of zeroes efficiently. With "
+                    "--fuzzy-tree-link this skips reflink cloning and "
+                    "verify-then-link, so only network transfer is saved.")),
+      3, 0);
+  behaviours->addLayout(transferGrid);
+
+  const QString fuzzyGeneralTip = QStringLiteral(
+      "Choose how rsync finds a similar basis file before transfer. --fuzzy "
+      "looks only in the file's own directory. --fuzzy-tree searches the "
+      "whole destination tree and needs a patched rsync; the startup journal "
+      "reports whether the selected binary supports it and its extended/link "
+      "variants. Both tries the tree first and falls back to --fuzzy; it is "
+      "rarely needed because the tree search also covers the same directory, "
+      "except when a same-directory basis is more than 4x smaller or larger "
+      "(for example a rotating log) or alternate basis trees are configured. "
+      "Selecting --fuzzy or Both forces Delete timing to After so a "
+      "same-directory basis survives until the end; the destination can "
+      "temporarily hold about twice its data (plus backups). --fuzzy-tree "
+      "alone keeps the selected delete timing and defers only deletion of "
+      "bases it uses. The separate --fuzzy-tree-link checkbox opts into "
+      "inode sharing. The whole-file selector is independent. Hover each "
+      "option for its details.");
   auto* fuzzyRow = new QHBoxLayout();
-  fuzzyRow->addWidget(new QLabel(QStringLiteral("Fuzzy basis:"), options));
+  auto* fuzzyLabel = new QLabel(QStringLiteral("Fuzzy basis:"), options);
+  addTip(fuzzyLabel, QStringLiteral("Fuzzy basis"), fuzzyGeneralTip);
+  fuzzyRow->addWidget(fuzzyLabel);
   fuzzy_ = new FuzzyBasisCombo(options);
   fuzzy_->setObjectName(QStringLiteral("fuzzy-combo"));
   fuzzy_->addItem(QStringLiteral("Off"), 0);
   fuzzy_->addItem(QStringLiteral("--fuzzy (same directory)"), 1);
   fuzzy_->addItem(QStringLiteral("--fuzzy-tree (whole destination)"), 2);
   fuzzy_->addItem(QStringLiteral("Both (tree first, fuzzy fallback)"), 3);
+  fuzzy_->setItemData(
+      0,
+      QStringLiteral("Off: no fuzzy basis search; no --fuzzy or --fuzzy-tree "
+                     "option is passed."),
+      Qt::ToolTipRole);
+  fuzzy_->setItemData(
+      1,
+      QStringLiteral(
+          "--fuzzy: look for a basis file only in the same directory. Forces "
+          "Delete timing to After so the basis survives until the end; the "
+          "destination can temporarily hold about twice its data (plus "
+          "backups). Does not need a patched rsync."),
+      Qt::ToolTipRole);
+  fuzzy_->setItemData(
+      2,
+      QStringLiteral(
+          "--fuzzy-tree: search the whole destination tree for a basis and "
+          "detect moved or renamed files. Needs a patched rsync; the startup "
+          "journal reports extended/link support. Keeps the selected Delete "
+          "timing and defers only deletion of bases it uses. The "
+          "--fuzzy-tree-link checkbox can opt into inode sharing."),
+      Qt::ToolTipRole);
+  fuzzy_->setItemData(
+      3,
+      QStringLiteral(
+          "Both: try the whole-tree --fuzzy-tree search first and fall back "
+          "to same-directory --fuzzy. Rarely needed because the tree search "
+          "also covers the same directory, except when a same-directory basis "
+          "is more than 4x smaller or larger (for example a rotating log) or "
+          "alternate basis trees are configured. Forces Delete timing to "
+          "After and can temporarily hold about twice the data (plus "
+          "backups)."),
+      Qt::ToolTipRole);
   const int fuzzyCurrent = profile.transfer.fuzzyTree
                                ? (profile.transfer.fuzzy ? 3 : 2)
                                : (profile.transfer.fuzzy ? 1 : 0);
   fuzzy_->setCurrentIndex(fuzzy_->findData(fuzzyCurrent));
   fuzzy_->setMinimumHeight(fuzzy_->sizeHint().height());
-  fuzzy_->setToolTip(QStringLiteral(
-      "--fuzzy looks only in the file's own directory. --fuzzy-tree searches "
-      "the whole destination tree and needs a patched rsync; the startup "
-      "journal reports whether the selected binary supports it (and its "
-      "extended/link variants). Both tries the tree first and falls back to "
-      "--fuzzy. Both is rarely needed: the tree search also covers the same "
-      "directory, except when a same-directory basis is more than 4x smaller "
-      "or larger (for example a rotating log that grew a lot), or when "
-      "alternate basis trees are configured with --compare-dest/--copy-dest/"
-      "--link-dest and -yy (qt-rsync does not set those).\n\n"
-      "Selecting --fuzzy or Both forces Delete timing to After, so a "
-      "same-directory basis is not removed before use. The destination can "
-      "temporarily hold both old and new data, up to about twice its size "
-      "(plus backups), until the final delete. --fuzzy-tree alone keeps the "
-      "selected delete timing and defers only the deletion of bases it uses.\n\n"
-      "The separate --fuzzy-tree-link checkbox opts in to inode sharing: "
-      "exact extraneous tree matches may be hard-linked with --delete when "
-      "attributes match (not with --inplace), and same-size/same-second "
-      "delta bases may be verified and linked."));
+  addTip(fuzzy_,
+         QStringLiteral(
+             "--fuzzy / --fuzzy-tree / --fuzzy-tree-extended / --fuzzy-tree-link"),
+         fuzzyGeneralTip);
   const auto syncFuzzyDelete = [this, deleteTip]() {
     const int choice = fuzzy_->currentData().toInt();
     profile_.transfer.fuzzy = (choice == 1 || choice == 3);
@@ -243,50 +329,23 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
         fuzzyTreeLink_->setChecked(false);
       }
     }
-    const core::WholeFileMode wholeMode =
-        wholeFileMode_ != nullptr
-            ? static_cast<core::WholeFileMode>(
-                  wholeFileMode_->currentData().toInt())
-            : core::WholeFileMode::Auto;
-    const QString wholeNote =
-        wholeMode == core::WholeFileMode::Whole
-            ? QStringLiteral(
-                  " --whole-file is selected: files are copied whole instead "
-                  "of using delta transfer.")
-            : wholeMode == core::WholeFileMode::Delta
-                  ? QStringLiteral(
-                        " --no-whole-file is selected: delta transfer is "
-                        "forced even for local copies.")
-                  : QStringLiteral(
-                        " No whole-file flag is added; rsync's defaults (and "
-                        "the selected fuzzy-tree mode) apply.");
     if (fuzzyHint_ != nullptr) {
-      if (forced) {
-        fuzzyHint_->setText(
-            QStringLiteral(
-                "Delete timing is forced to After while --fuzzy is enabled: a "
-                "same-directory basis stays until the transfer ends, and the "
-                "destination can temporarily hold roughly twice its data (plus "
-                "backups). Use --fuzzy-tree alone to keep Before/During/Delay.") +
-            wholeNote);
-      } else if (tree) {
-        fuzzyHint_->setText(
-            QStringLiteral("Basis deletions are deferred; the selected "
-                           "delete timing remains in effect.") +
-            wholeNote +
-            (profile_.transfer.fuzzyTreeLink
-                 ? QStringLiteral(
-                       " --fuzzy-tree-link is enabled: exact extraneous matches "
-                       "can be hard-linked with --delete, and same-size/"
-                       "same-second bases may be verified and linked.")
-                 : QString()));
+      QString hint;
+      if (choice == 1) {
+        hint = QStringLiteral(
+            "Searches the same directory for a basis; delete timing is forced "
+            "to After.");
+      } else if (choice == 2) {
+        hint = QStringLiteral(
+            "Searches the whole destination tree for a basis; needs patched "
+            "rsync.");
+      } else if (choice == 3) {
+        hint = QStringLiteral(
+            "Tries the destination tree first, then the same directory.");
       } else {
-        fuzzyHint_->setText(
-            QStringLiteral(
-                "No fuzzy basis search. --fuzzy-tree can find moved or "
-                "renamed files and keeps all delete timings.") +
-            wholeNote);
+        hint = QStringLiteral("No fuzzy basis search.");
       }
+      fuzzyHint_->setText(hint);
       fitFuzzyHint();
     }
   };
@@ -351,29 +410,6 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             syncFuzzyDelete();
           });
   syncFuzzyDelete();
-  addCheck(behaviours, QStringLiteral("Copy symlinks as copies"),
-           profile.transfer.copyLinks,
-           [this](bool on) { profile_.transfer.copyLinks = on; },
-           QStringLiteral("--copy-links\nCopy symlink targets as files or "
-                          "folders."));
-  addCheck(behaviours,
-           QStringLiteral("Do not cross file-system boundaries"),
-           profile.transfer.oneFileSystem,
-           [this](bool on) { profile_.transfer.oneFileSystem = on; },
-           QStringLiteral("--one-file-system\nDo not cross mounted "
-                          "file-system boundaries."));
-  addCheck(behaviours, QStringLiteral("Ignore modification times"),
-           profile.transfer.ignoreTimes,
-           [this](bool on) { profile_.transfer.ignoreTimes = on; },
-           QStringLiteral("--ignore-times\nTransfer files even when size and "
-                          "time match."));
-  addCheck(behaviours, QStringLiteral("Transfer sparse files efficiently"),
-           profile.transfer.sparse,
-           [this](bool on) { profile_.transfer.sparse = on; },
-           QStringLiteral("--sparse\nStore sequences of zeroes efficiently. "
-                          "With --fuzzy-tree-link this skips reflink cloning "
-                          "and verify-then-link, so only network transfer is "
-                          "saved."));
   optionsLayout->addWidget(behavioursGroup);
 
   // Conflict policy.
@@ -428,6 +464,11 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            profile.preservation.hardLinks,
            [this](bool on) { profile_.preservation.hardLinks = on; },
            QStringLiteral("--hard-links\nPreserve hard links between files."));
+  addCheck(preservationLayout, QStringLiteral("Copy symlinks as copies"),
+           profile.transfer.copyLinks,
+           [this](bool on) { profile_.transfer.copyLinks = on; },
+           QStringLiteral("--copy-links\nCopy symlink targets as files or "
+                          "folders."));
   addCheck(preservationLayout, QStringLiteral("Preserve ACLs"),
            profile.preservation.acls,
            [this](bool on) { profile_.preservation.acls = on; },
@@ -446,6 +487,14 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   // Backup tab.
   auto* backup = new QWidget(tabs);
   auto* backupLayout = new QVBoxLayout(backup);
+  auto* disableBackup = makeCheck(
+      QStringLiteral("Disable backups (keep backup directory)"),
+      !profile.backup.enabledFlag,
+      [this](bool on) { profile_.backup.enabledFlag = !on; },
+      QStringLiteral(
+          "--backup and --backup-dir=DIRECTORY\nKeep the backup directory path "
+          "but disable backups by not passing --backup or --backup-dir."));
+  backupLayout->addWidget(disableBackup);
   auto* backupRow = new QHBoxLayout();
   auto* backupEdit = new QLineEdit(profile.backup.directory, backup);
   backupEdit->setObjectName(QStringLiteral("backup-directory"));
@@ -472,8 +521,9 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                           "from deletion."));
   auto* backupHint = new QLabel(
       QStringLiteral(
-          "An empty directory disables backups. The same directory is used by "
-          "the backup toolbar button and by the profile."),
+          "Keep the backup directory path while backups are disabled, or "
+          "clear the directory. The same directory is used by the backup "
+          "toolbar button and by the profile."),
       backup);
   backupHint->setWordWrap(true);
   backupLayout->addWidget(backupHint);

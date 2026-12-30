@@ -418,6 +418,11 @@ for each removal are summarised above.
   baseline (including its receiver-filter refusal), once per stage
   (ADR-016). Compare and Verify check the remote receiver before sync; no
   pre-sync saving is estimated.
+- Profile editor Options layout: the first group is Sync; transfer
+  checkboxes are arranged in a two-column grid at the top; Copy symlinks is
+  on the Preservation tab; the fuzzy hint is a short summary with detailed
+  dropdown and per-option tooltips. Backups can be disabled while keeping
+  the backup directory path via the enabled flag.
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use

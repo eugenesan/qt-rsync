@@ -94,8 +94,8 @@ QStringList validateProfile(const SyncProfile& profile) {
     messages << QStringLiteral(
         "endpoints.two_remote: at most one endpoint may be remote");
   }
-  const QString backup = profile.backup.directory.trimmed();
-  if (!backup.isEmpty()) {
+  if (profile.backup.enabled()) {
+    const QString backup = profile.backup.directory.trimmed();
     if (backup == QLatin1String("/")) {
       messages << QStringLiteral(
           "backup.directory.root: backup directory cannot be the filesystem root");
@@ -213,33 +213,22 @@ QStringList backupProtectionArguments(const SyncProfile& profile) {
 }
 
 QString SyncProfile::fingerprint() const {
-  // Identity fields (id, name, description, schema_version) are excluded:
-  // ad-hoc profiles get a new UUID on every reconstruction.
+  // Fingerprint the options that affect the compared/planned result. Backup,
+  // transfer-strategy and UI-only settings change how synchronization runs,
+  // not its items, so editing them must not make the comparison/plan stale.
   QStringList parts;
   parts << source.rsyncOperand() << destination.rsyncOperand();
   parts << QString::number(static_cast<int>(transfer.mode));
-  parts << QString::number(static_cast<int>(transfer.deleteTiming));
-  parts << QString::number(transfer.fuzzy ? 1 : 0);
-  parts << QString::number(transfer.fuzzyTree ? 1 : 0);
-  parts << QString::number(transfer.fuzzyTreeLink ? 1 : 0);
   parts << QString::number(transfer.copyLinks ? 1 : 0);
-  parts << QString::number(static_cast<int>(transfer.wholeFileMode));
   parts << QString::number(transfer.relative ? 1 : 0);
-  parts << QString::number(transfer.compress ? 1 : 0);
   parts << QString::number(transfer.checksum ? 1 : 0);
-  parts << transfer.partialDir;
-  parts << QString::number(transfer.inplace ? 1 : 0);
   parts << QString::number(transfer.oneFileSystem ? 1 : 0);
-  parts << QString::number(transfer.sparse ? 1 : 0);
   parts << QString::number(transfer.ignoreTimes ? 1 : 0);
   parts << QString::number(preservation.archive ? 1 : 0);
   parts << QString::number(preservation.hardLinks ? 1 : 0);
   parts << QString::number(preservation.acls ? 1 : 0);
   parts << QString::number(preservation.xattrs ? 1 : 0);
   parts << QString::number(preservation.numericIds ? 1 : 0);
-  parts << destinationBackupDirectory(*this);
-  parts << QString::number(backup.protectNested ? 1 : 0);
-  parts << QString::number(static_cast<int>(conflict));
   parts << filterText;
   const QByteArray payload = parts.join(QChar('\x1f')).toUtf8();
   return QString::fromLatin1(

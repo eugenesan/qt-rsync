@@ -309,7 +309,7 @@ ExecutionPlan buildExecutionPlan(const SyncProfile& profile,
   }
 
   plan.summary.modified = decisions.modifiedCount(changes);
-  plan.summary.backupEnabled = !profile.backup.directory.isEmpty();
+  plan.summary.backupEnabled = profile.backup.enabled();
 
   // Signatures let verify/sync detect stale plans.
   if (computeSignatures) {
@@ -374,7 +374,7 @@ PlanSummary buildPlanSummary(const SyncProfile& profile,
     }
   }
   summary.modified = decisions.modifiedCount(changes);
-  summary.backupEnabled = !profile.backup.directory.isEmpty();
+  summary.backupEnabled = profile.backup.enabled();
   return summary;
 }
 
