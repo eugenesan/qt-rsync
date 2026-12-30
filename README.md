@@ -152,15 +152,18 @@ settings. The Log menu groups
 clearing dialog shows the journal and rsync-log sizes so either or both can be
 cleared. Clearing stays available after raw logging is disabled, and clearing
 the journal writes a fresh session header with the profile and rsync program
-details. Raw runs are stored with one `[qt-rsync:<run>] <timestamp>` header
-and blank lines around each block, not a prefix on every line. The journal
+details. Raw runs are framed by `[qt-rsync:<run>:start] <timestamp>` and
+`[qt-rsync:<run>:finish] <timestamp> [finished in X.XXs]` marker lines, with
+blank lines around each block and no prefix on the rsync lines themselves.
+The journal
 header has buttons to jump to the beginning, the previous operation, the next
 operation or the end; each operation starts at a yellow `$ ` command line.
 Journal timestamps are rounded to seconds and slightly faded; the session log
 keeps the full date and millisecond timestamps. Check **Show live rsync
 output** in the same dialog to open a modeless tail window during the run
 (dry or real): itemized lines are shown readably, progress updates collapse
-onto one line, and the window stays open with a finished marker afterwards.
+onto one line, and the window stays open with start/finish marker lines
+afterwards.
 When backups are enabled the command also passes `--info=backup1`, so each
 `backed up X to Y` reaches the raw log and this window. Lines are coloured
 by operation — create/update/metadata/delete use the decision colours,

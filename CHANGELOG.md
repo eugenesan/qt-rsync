@@ -9,6 +9,10 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
 
 ## Unreleased
 
+- Raw rsync logs now frame each run with `[qt-rsync:<run>:start] <timestamp>`
+  and `[qt-rsync:<run>:finish] <timestamp> [finished in X.XXs]` markers. The
+  live log viewer shows the same start and finish lines in place of the old
+  `--- Complete ---` line, and log viewers keep entry navigation on run starts.
 - Fuzzy-tree supports the fork's `--fuzzy-tree-extended` and opt-in
   `--fuzzy-tree-link` modes alongside plain `--fuzzy-tree`. Local
   capabilities are probed and reported separately; commands prefer link

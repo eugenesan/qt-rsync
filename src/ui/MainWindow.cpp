@@ -4783,7 +4783,7 @@ void MainWindow::recordRsyncOutput(QProcess* process, const QByteArray& bytes) {
     }
     out += QByteArrayLiteral("[qt-rsync:");
     out += rsyncRunToken(found->label);
-    out += QByteArrayLiteral("] ");
+    out += QByteArrayLiteral(":start] ");
     out += QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toUtf8();
     out += '\n';
     found->headerWritten = true;
@@ -4812,7 +4812,12 @@ void MainWindow::endRsyncRun(QProcess* process) {
   if (found == d_->rsyncRuns.end()) return;
   if (!found->partial.isEmpty()) recordRsyncOutput(process, QByteArrayLiteral("\n"));
   if (found->headerWritten && d_->rsyncLogFile != nullptr) {
-    d_->rsyncLogFile->write("\n");
+    const QString finish =
+        QStringLiteral("[qt-rsync:%1:finish] %2 [finished in %3s]\n\n")
+            .arg(QString::fromUtf8(rsyncRunToken(found->label)),
+                 QDateTime::currentDateTime().toString(Qt::ISODateWithMs),
+                 QString::number(found->clock.elapsed() / 1000.0, 'f', 2));
+    d_->rsyncLogFile->write(finish.toUtf8());
   }
   if (d_->rsyncLogFile != nullptr) d_->rsyncLogFile->flush();
   appendJournalLine(QStringLiteral("rsync %1 finished in %2 s.")

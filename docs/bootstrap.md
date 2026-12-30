@@ -147,7 +147,8 @@ without agent/askpass".
   `queueSetting()`/`flushSettings()`. Session/rsync logs are
   `<profile>-journal.log` / `<profile>-rsync.log` in the XDG cache; the raw
   log needs `logging/enabled` and its own `logging/rsync_output` checkbox,
-  uses one `[qt-rsync:<run>] <timestamp>` block header per run; temporary
+  frames each run with `[qt-rsync:<run>:start] <timestamp>` and
+  `[qt-rsync:<run>:finish] <timestamp> [finished in X.XXs]` lines; temporary
   rules, spools, diff staging and reports live in one `qt-rsync.<PID>`
   directory under the system temp path and are removed at window destruction
   (ADR-015). No old filenames or keys are read.

@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -87,8 +88,17 @@ QString viewerDisplayLine(const QString& rawLine) {
 
 bool isEntryStart(const QString& line) {
   return line.startsWith(QLatin1String("$ ")) ||
-         line.startsWith(QLatin1String("[qt-rsync:")) ||
+         (line.startsWith(QLatin1String("[qt-rsync:")) &&
+          !line.contains(QLatin1String(":finish]"))) ||
          line.startsWith(QLatin1String("====="));
+}
+
+QString runMarkerToken(QString label) {
+  label = label.toLower();
+  label.replace(QLatin1Char(' '), QLatin1Char('-'));
+  label.remove(QLatin1Char('('));
+  label.remove(QLatin1Char(')'));
+  return label;
 }
 }  // namespace
 
@@ -379,6 +389,11 @@ void RsyncOutputWindow::beginRun(const QString& title,
   if (!commandLine.isEmpty()) {
     appendLine(QStringLiteral("$ ") + commandLine);
   }
+  runToken_ = runMarkerToken(title.isEmpty() ? QStringLiteral("rsync") : title);
+  runClock_.start();
+  appendLine(QStringLiteral("[qt-rsync:%1:start] %2")
+                 .arg(runToken_,
+                      QDateTime::currentDateTime().toString(Qt::ISODateWithMs)));
   // Same reused-window state handling as showLogFile(): clear a stale
   // maximized/minimized flag without showing (showNormal() on a hidden
   // widget would map it at the maximized geometry), restoring the
@@ -841,9 +856,18 @@ QTextCharFormat RsyncOutputWindow::formatForLine(const QString& line) const {
 void RsyncOutputWindow::finishRun(const QString& status) {
   status_->setText(status);
   setWindowTitle(QStringLiteral("rsync output — %1 (finished)").arg(baseTitle_));
-  if (!view_->document()->isEmpty()) {
-    appendLine(QStringLiteral("--- %1 ---").arg(status));
-  }
+  const QString token =
+      runToken_.isEmpty() ? runMarkerToken(baseTitle_.isEmpty()
+                                               ? QStringLiteral("rsync")
+                                               : baseTitle_)
+                          : runToken_;
+  const double elapsed = runClock_.isValid()
+                             ? static_cast<double>(runClock_.elapsed()) / 1000.0
+                             : 0.0;
+  appendLine(QStringLiteral("[qt-rsync:%1:finish] %2 [finished in %3s]")
+                 .arg(token,
+                      QDateTime::currentDateTime().toString(Qt::ISODateWithMs),
+                      QString::number(elapsed, 'f', 2)));
   activateView();
 }
 

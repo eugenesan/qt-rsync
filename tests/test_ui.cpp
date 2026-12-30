@@ -1447,7 +1447,12 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
   QVERIFY(!text.contains(QStringLiteral(">f+++++++++|qt-rsync|")));
   QCOMPARE(text.count(QStringLiteral("to-chk=")), 1);
   QVERIFY(text.contains(QStringLiteral("100%")));
-  QVERIFY(text.contains(QStringLiteral("--- Complete ---")));
+  QVERIFY(text.contains(
+      QStringLiteral("[qt-rsync:synchronization-dry-run:start]")));
+  QVERIFY(text.contains(
+      QStringLiteral("[qt-rsync:synchronization-dry-run:finish]")));
+  QVERIFY(text.contains(QStringLiteral("[finished in ")));
+  QVERIFY(!text.contains(QStringLiteral("--- Complete ---")));
   QCOMPARE(colourOfLine(QStringLiteral("$ rsync")), QStringLiteral("#d97706"));
   QCOMPARE(colourOfLine(QStringLiteral(">f+++++++++ a.txt")),
            QStringLiteral("#208020"));
@@ -1472,7 +1477,7 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
       QStringLiteral("$ rsync")));
   navEnd->click();
   QVERIFY(liveView->textCursor().block().text().contains(
-      QStringLiteral("Complete")));
+      QStringLiteral("[qt-rsync:synchronization-dry-run:finish]")));
 
   runDialog(false);
   QTRY_VERIFY_WITH_TIMEOUT(
@@ -1480,7 +1485,9 @@ void UiTest::syncLiveOutputWindowTailsRuns() {
   text = live->text();
   QVERIFY2(text.contains(QStringLiteral(">f+++++++++ b.txt")), qPrintable(text));
   QVERIFY(!text.contains(QStringLiteral("a.txt")));
-  QVERIFY(text.contains(QStringLiteral("--- Complete ---")));
+  QVERIFY(text.contains(QStringLiteral("[qt-rsync:synchronization:start]")));
+  QVERIFY(text.contains(QStringLiteral("[qt-rsync:synchronization:finish]")));
+  QVERIFY(text.contains(QStringLiteral("[finished in ")));
   QCOMPARE(colourOfLine(QStringLiteral("found tree basis:")),
            QStringLiteral("#2563eb"));
   QCOMPARE(colourOfLine(QStringLiteral("backed up b.txt")),
@@ -1662,7 +1669,8 @@ void UiTest::syncLiveOutputHandlesManyLines() {
   // record and must retain the whole run, not just the newest lines.
   QVERIFY2(live->retainAllOutput(), "live output should retain all lines");
   QVERIFY(live->text().contains(QStringLiteral("f0.txt")));
-  QVERIFY(live->text().contains(QStringLiteral("--- Complete ---")));
+  QVERIFY(live->text().contains(
+      QStringLiteral("[qt-rsync:synchronization-dry-run:finish]")));
 }
 
 void UiTest::syncRefusesToOverlapRunningOrPausedOperation() {
@@ -1825,11 +1833,13 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
   {
     QFile file(rsyncPath);
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
-    file.write("[qt-rsync:synchronization] 2026-12-06T13:00:03.000-07:00\n"
+    file.write("[qt-rsync:synchronization:start] 2026-12-06T13:00:03.000-07:00\n"
                ">f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|b.txt\n"
                "backed up b.txt to b.txt~\n"
+               "[qt-rsync:synchronization:finish] 2026-12-06T13:00:14.040-07:00 "
+               "[finished in 11.04s]\n"
                "\n"
-               "[qt-rsync:dry-run] 2026-12-06T13:01:00.000-07:00\n"
+               "[qt-rsync:dry-run:start] 2026-12-06T13:01:00.000-07:00\n"
                "*deleting  |qt-rsync|0|qt-rsync|1969/12/31-17:00:00|qt-rsync|old.txt\n");
   }
 
@@ -1967,18 +1977,19 @@ void UiTest::logViewerShowsJournalAndRsyncLogs() {
   text = viewer->text();
   QVERIFY2(text.contains(QStringLiteral(">f+++++++++ b.txt")), qPrintable(text));
   QVERIFY(!text.contains(QStringLiteral(">f+++++++++|qt-rsync|")));
-  QVERIFY(text.contains(QStringLiteral("[qt-rsync:synchronization]")));
+  QVERIFY(text.contains(QStringLiteral("[qt-rsync:synchronization:start]")));
+  QVERIFY(text.contains(QStringLiteral("[finished in 11.04s]")));
   startBtn->click();
   nextBtn->click();
   QVERIFY(view->textCursor().block().text().contains(
-      QStringLiteral("[qt-rsync:dry-run]")));
+      QStringLiteral("[qt-rsync:dry-run:start]")));
 
   // Lines appended while the viewer is open arrive on their own; a partial
   // last line waits until its newline lands.
   {
     QFile file(rsyncPath);
     QVERIFY(file.open(QIODevice::Append | QIODevice::Text));
-    file.write("[qt-rsync:watch] 2026-12-06T13:02:00.000-07:00\n"
+    file.write("[qt-rsync:watch:start] 2026-12-06T13:02:00.000-07:00\n"
                "watch-marker-line\n");
   }
   QTRY_VERIFY_WITH_TIMEOUT(viewer->text().contains(
@@ -4117,15 +4128,30 @@ void UiTest::journalKeepsCommandsTimingsAndSummaries() {
   const QByteArray rawText = raw.readAll();
   QVERIFY(rawText.contains("build/error.log"));
   QVERIFY(rawText.contains("build/old.txt"));
-  // One block header per run; the records themselves are unprefixed.
-  QVERIFY(rawText.contains("[qt-rsync:dry-run]"));
-  QVERIFY(rawText.contains("[qt-rsync:verification]"));
-  QVERIFY(rawText.contains("[qt-rsync:destination-metadata]"));
+  // One start/finish marker pair per run; the records themselves are
+  // unprefixed.
+  for (const char* token :
+       {"dry-run", "verification", "destination-metadata"}) {
+    QVERIFY2(rawText.contains(QByteArrayLiteral("[qt-rsync:") + token +
+                              ":start]"),
+             token);
+    QVERIFY2(rawText.contains(QByteArrayLiteral("[qt-rsync:") + token +
+                              ":finish]"),
+             token);
+  }
   QVERIFY(!rawText.contains(" [dry run] "));
-  QVERIFY(QRegularExpression(QStringLiteral("\\[qt-rsync:dry-run\\] \\d{4}-"))
+  QVERIFY(QRegularExpression(
+              QStringLiteral("\\[qt-rsync:dry-run:start\\] \\d{4}-"))
               .match(QString::fromUtf8(rawText))
               .hasMatch());
-  QVERIFY(rawText.contains("\n\n[qt-rsync:verification]"));
+  QVERIFY(QRegularExpression(
+              QStringLiteral("\\[qt-rsync:dry-run:finish\\] \\d{4}-"
+                             "\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}"
+                             "(?:Z|[+-]\\d{2}:?\\d{2})? "
+                             "\\[finished in \\d+\\.\\d{2}s\\]"))
+              .match(QString::fromUtf8(rawText))
+              .hasMatch());
+  QVERIFY(rawText.contains("\n\n[qt-rsync:verification:start]"));
   // Raw rsync logging requires the session journal to be enabled too.
   QVERIFY(QFile::exists(dir.path() +
                         QStringLiteral("/cache/qt-rsync/bench-journal.log")));

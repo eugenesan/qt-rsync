@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QVector>
 #include <QString>
 #include <QStringList>
@@ -118,6 +119,8 @@ class RsyncOutputWindow : public QDialog {
   QToolButton* navEnd_ = nullptr;
   QTimer* tailTimer_ = nullptr;
   QString baseTitle_;
+  QString runToken_;
+  QElapsedTimer runClock_;
   QString logPath_;
   qint64 logOffset_ = 0;
   QVector<QString> actionColours_;

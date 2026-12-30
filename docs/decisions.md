@@ -215,9 +215,12 @@ only takes effect while session logging is on. Its sub-options select Compare,
 destination metadata, Synchronization and Verification. The review dialog can
 enable raw rsync logging temporarily for one run without changing settings;
 that temporary mode logs its dry run regardless of the run selection. Raw
-each run starts with one `[qt-rsync:<run>] <timestamp>` block header and a
-blank-line separation; the rsync lines themselves are unprefixed. The size
-warning triggers on the combined size while naming each file's size.
+each run is framed by a `[qt-rsync:<run>:start] <timestamp>` line and a
+`[qt-rsync:<run>:finish] <timestamp> [finished in X.XXs]` line, with a
+blank-line separation; the rsync lines themselves are unprefixed. The live
+tail window prints the same start/finish markers instead of a `--- Complete ---`
+line. The size warning triggers on the combined size while naming each file's
+size.
 
 Every other transient file lives in one flat directory,
 `<QDir::tempPath()>/qt-rsync.<PID>/`, created in the `MainWindow` constructor
