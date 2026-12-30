@@ -73,13 +73,19 @@ void addTip(QWidget* widget, const QString& option, const QString& text) {
   widget->setToolTip(option + QLatin1Char('\n') + text);
 }
 
-QComboBox* addCombo(QFormLayout* form, const QString& label,
-                    const QVector<QPair<QString, int>>& values, int current) {
+QComboBox* makeCombo(const QString& objectName,
+                     const QVector<QPair<QString, int>>& values, int current) {
   auto* combo = new QComboBox;
-  combo->setObjectName(label);
+  combo->setObjectName(objectName);
   for (const auto& value : values) combo->addItem(value.first, value.second);
   const int index = combo->findData(current);
   if (index >= 0) combo->setCurrentIndex(index);
+  return combo;
+}
+
+QComboBox* addCombo(QFormLayout* form, const QString& label,
+                    const QVector<QPair<QString, int>>& values, int current) {
+  auto* combo = makeCombo(label, values, current);
   form->addRow(label, combo);
   return combo;
 }
@@ -110,15 +116,29 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   auto* options = new QWidget(tabs);
   auto* optionsLayout = new QVBoxLayout(options);
 
-  // Sync: sync mode and delete timing.
+  // Sync: sync mode and delete timing side by side in one row.
   auto* transferGroup = new QGroupBox(QStringLiteral("Sync"), options);
-  auto* transferForm = new QFormLayout(transferGroup);
-  auto* mode = addCombo(
-      transferForm, QStringLiteral("Sync mode"),
+  auto* transferRow = new QHBoxLayout(transferGroup);
+  transferRow->addWidget(new QLabel(QStringLiteral("Sync mode"), transferGroup));
+  auto* mode = makeCombo(
+      QStringLiteral("Sync mode"),
       {{QStringLiteral("Update"), static_cast<int>(core::SyncMode::Update)},
        {QStringLiteral("Mirror"), static_cast<int>(core::SyncMode::Mirror)},
        {QStringLiteral("New only"), static_cast<int>(core::SyncMode::NewOnly)}},
       static_cast<int>(profile.transfer.mode));
+  transferRow->addWidget(mode);
+  transferRow->addSpacing(12);
+  transferRow->addWidget(
+      new QLabel(QStringLiteral("Delete timing"), transferGroup));
+  deleteTiming_ = makeCombo(
+      QStringLiteral("Delete timing"),
+      {{QStringLiteral("Before"), static_cast<int>(core::DeleteTiming::Before)},
+       {QStringLiteral("During"), static_cast<int>(core::DeleteTiming::During)},
+       {QStringLiteral("Delay"), static_cast<int>(core::DeleteTiming::Delay)},
+       {QStringLiteral("After"), static_cast<int>(core::DeleteTiming::After)}},
+      static_cast<int>(profile.transfer.deleteTiming));
+  transferRow->addWidget(deleteTiming_);
+  transferRow->addStretch(1);
   addTip(mode, QStringLiteral("--delete-* / --ignore-existing"),
          QStringLiteral(
              "Update transfers changes, Mirror also deletes destination-only "
@@ -128,13 +148,6 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             profile_.transfer.mode =
                 static_cast<core::SyncMode>(mode->itemData(index).toInt());
           });
-  deleteTiming_ = addCombo(
-      transferForm, QStringLiteral("Delete timing"),
-      {{QStringLiteral("Before"), static_cast<int>(core::DeleteTiming::Before)},
-       {QStringLiteral("During"), static_cast<int>(core::DeleteTiming::During)},
-       {QStringLiteral("Delay"), static_cast<int>(core::DeleteTiming::Delay)},
-       {QStringLiteral("After"), static_cast<int>(core::DeleteTiming::After)}},
-      static_cast<int>(profile.transfer.deleteTiming));
   const auto deleteTip = [](bool forced) {
     return QStringLiteral(
                "When rsync removes destination-only items during a Mirror "
@@ -487,14 +500,6 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   // Backup tab.
   auto* backup = new QWidget(tabs);
   auto* backupLayout = new QVBoxLayout(backup);
-  auto* disableBackup = makeCheck(
-      QStringLiteral("Disable backups (keep backup directory)"),
-      !profile.backup.enabledFlag,
-      [this](bool on) { profile_.backup.enabledFlag = !on; },
-      QStringLiteral(
-          "--backup and --backup-dir=DIRECTORY\nKeep the backup directory path "
-          "but disable backups by not passing --backup or --backup-dir."));
-  backupLayout->addWidget(disableBackup);
   auto* backupRow = new QHBoxLayout();
   auto* backupEdit = new QLineEdit(profile.backup.directory, backup);
   backupEdit->setObjectName(QStringLiteral("backup-directory"));
@@ -513,17 +518,41 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   open->setAccessibleName(QStringLiteral("Open backup directory"));
   backupRow->addWidget(browse);
   backupRow->addWidget(open);
+  auto* protectBackup = makeCheck(
+      QStringLiteral("Protect nested backup directory"),
+      profile.backup.protectNested,
+      [this](bool on) { profile_.backup.protectNested = on; },
+      QStringLiteral("P /.backup/***\nProtect the nested backup folder "
+                     "from deletion."));
+  const bool backupEnabled = profile.backup.enabledFlag;
+  auto* enableBackup = makeCheck(
+      QStringLiteral("Enable backups"), backupEnabled,
+      [this, backupEdit, browse, protectBackup](bool on) {
+        profile_.backup.enabledFlag = on;
+        backupEdit->setEnabled(on);
+        browse->setEnabled(on);
+        protectBackup->setEnabled(on);
+      },
+      QStringLiteral(
+          "--backup and --backup-dir=DIRECTORY\nEnable backups using the "
+          "backup directory; unchecking keeps the path but omits --backup "
+          "and --backup-dir."));
+  backupEdit->setEnabled(backupEnabled);
+  browse->setEnabled(backupEnabled);
+  protectBackup->setEnabled(backupEnabled);
+  if (!backupEnabled) {
+    protectBackup->setToolTip(
+        QStringLiteral("Enable backups to configure nested backup protection."));
+  }
+  backupLayout->addWidget(enableBackup);
   backupLayout->addLayout(backupRow);
-  addCheck(backupLayout, QStringLiteral("Protect nested backup directory"),
-           profile.backup.protectNested,
-           [this](bool on) { profile_.backup.protectNested = on; },
-           QStringLiteral("P /.backup/***\nProtect the nested backup folder "
-                          "from deletion."));
+  backupLayout->addWidget(protectBackup);
   auto* backupHint = new QLabel(
       QStringLiteral(
-          "Keep the backup directory path while backups are disabled, or "
-          "clear the directory. The same directory is used by the backup "
-          "toolbar button and by the profile."),
+          "Uncheck Enable backups to disable backups without clearing the "
+          "directory. An empty directory also disables backups. The same "
+          "directory is used by the backup toolbar button and by the "
+          "profile."),
       backup);
   backupHint->setWordWrap(true);
   backupLayout->addWidget(backupHint);

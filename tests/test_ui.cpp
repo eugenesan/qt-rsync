@@ -852,6 +852,15 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   QVERIFY(!tabs->widget(0)->isAncestorOf(copyLinks));
   dialog.show();
   QTest::qWait(10);
+  auto* syncMode = dialog.findChild<QComboBox*>(QStringLiteral("Sync mode"));
+  QVERIFY(syncMode != nullptr);
+  auto* timing = dialog.findChild<QComboBox*>(QStringLiteral("Delete timing"));
+  QVERIFY(timing != nullptr);
+  const auto posOf = [&dialog](QWidget* widget) {
+    return widget->mapTo(&dialog, QPoint(0, 0));
+  };
+  QCOMPARE(posOf(syncMode).y(), posOf(timing).y());
+  QVERIFY(posOf(syncMode).x() < posOf(timing).x());
   const auto findCheck = [&dialog](const QString& text) {
     for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
       if (box->text() == text) return box;
@@ -870,9 +879,6 @@ void UiTest::profileEditorSelectsFuzzyOption() {
       findCheck(QStringLiteral("Transfer sparse files efficiently"));
   QVERIFY(compressBox && checksumBox && partialBox && inplaceBox &&
           oneFsBox && ignoreBox && sparseBox);
-  const auto posOf = [&dialog](QWidget* widget) {
-    return widget->mapTo(&dialog, QPoint(0, 0));
-  };
   QCOMPARE(posOf(compressBox).y(), posOf(checksumBox).y());
   QVERIFY(posOf(compressBox).x() < posOf(checksumBox).x());
   QCOMPARE(posOf(partialBox).y(), posOf(inplaceBox).y());
@@ -889,8 +895,6 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   combo->setCurrentIndex(combo->findData(1));
   QVERIFY(dialog.profile().transfer.fuzzy);
   QVERIFY(!dialog.profile().transfer.fuzzyTree);
-  auto* timing = dialog.findChild<QComboBox*>(QStringLiteral("Delete timing"));
-  QVERIFY(timing != nullptr);
   QCOMPARE(timing->currentData().toInt(),
            static_cast<int>(core::DeleteTiming::After));
   QVERIFY(!timing->isEnabled());
@@ -1070,21 +1074,34 @@ void UiTest::profileEditorDisablesBackupWithoutClearingPath() {
   ui::ProfileEditorDialog dialog(profile);
   auto* tabs = dialog.findChild<QTabWidget*>();
   QVERIFY(tabs != nullptr);
-  QCheckBox* disable = nullptr;
+  QCheckBox* enable = nullptr;
+  QCheckBox* protect = nullptr;
   for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
-    if (box->text().startsWith(QStringLiteral("Disable backups"))) disable = box;
+    if (box->text() == QStringLiteral("Enable backups")) enable = box;
+    if (box->text() == QStringLiteral("Protect nested backup directory")) {
+      protect = box;
+    }
   }
-  QVERIFY(disable != nullptr);
-  QVERIFY(tabs->widget(2)->isAncestorOf(disable));
-  QVERIFY(!disable->isChecked());
-  disable->setChecked(true);
+  QVERIFY(enable != nullptr && protect != nullptr);
+  auto* backupEdit =
+      dialog.findChild<QLineEdit*>(QStringLiteral("backup-directory"));
+  QVERIFY(backupEdit != nullptr);
+  QVERIFY(tabs->widget(2)->isAncestorOf(enable));
+  QVERIFY(enable->isChecked());
+  QVERIFY(backupEdit->isEnabled());
+  QVERIFY(protect->isEnabled());
+  enable->setChecked(false);
   QVERIFY(!dialog.profile().backup.enabled());
   QVERIFY(!dialog.profile().backup.enabledFlag);
   QCOMPARE(dialog.profile().backup.directory,
            QStringLiteral("/tmp/keep-this-backup"));
-  disable->setChecked(false);
+  QVERIFY(!backupEdit->isEnabled());
+  QVERIFY(!protect->isEnabled());
+  enable->setChecked(true);
   QVERIFY(dialog.profile().backup.enabled());
   QVERIFY(dialog.profile().backup.enabledFlag);
+  QVERIFY(backupEdit->isEnabled());
+  QVERIFY(protect->isEnabled());
 }
 
 void UiTest::profileDefaultsResetOnlyTheCurrentTab() {

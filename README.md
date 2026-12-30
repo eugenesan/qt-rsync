@@ -206,8 +206,9 @@ overview.
   tree, with include rules first for any nested item that was explicitly kept;
   a large excluded folder no longer creates a rule per descendant.
 - The **backup directory** turns on rsync's `--backup` for everything that is
-  changed or removed on the destination, unless **Disable backups** is
-  checked (the path is kept); syncs pass `--info=backup1` so rsync names each
+  changed or removed on the destination, unless **Enable backups** is
+  unchecked (the path is kept and the path/protection controls are disabled);
+  syncs pass `--info=backup1` so rsync names each
   backup it makes. When the backup folder lies inside
   the compared tree, it is protected automatically.
 - **Save Profile** and **Load Profile** (Profiles menu, F3) store the

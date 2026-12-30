@@ -28,9 +28,9 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
 - Profile editor Options tab: the first group is named Sync; transfer
   checkboxes are grouped at the top in two columns, Copy symlinks moved to
   Preservation, and the fuzzy hint is a short summary with detailed
-  dropdown/per-option tooltips. The Backup tab adds Disable backups (keep
-  backup directory), so backups can be turned off without clearing the
-  saved path. Compare staleness and plan freshness now follow only
+  dropdown/per-option tooltips. The Backup tab adds an Enable backups
+  checkbox (unchecked to disable while keeping the directory path; path and
+  protection controls gray out). Compare staleness and plan freshness now follow only
   compare-affecting options; backup, whole-file, fuzzy and other
   transfer-strategy changes keep the comparison and plan current.
 - The log viewer / live output window keeps keyboard focus after a failed
