@@ -4934,13 +4934,19 @@ void MainWindow::applyLoadedProfile(const core::SyncProfile& profile,
   }
 }
 
-void MainWindow::loadProfileFile(const QString& path) {
+void MainWindow::loadProfileFile(const QString& path, bool automatic) {
   if (d_->tempProfile) discardTempProfile();
   QString diagnostic;
   const core::SyncProfile profile = core::storage::loadProfile(path, &diagnostic);
   applyLoadedProfile(profile, diagnostic);
   setProfilePath(path);
-  setStatus(QStringLiteral("Profile loaded: %1").arg(QFileInfo(path).fileName()));
+  if (automatic) {
+    setStatus(QStringLiteral("Profile loaded automatically: %1")
+                  .arg(QFileInfo(path).completeBaseName()));
+  } else {
+    setStatus(
+        QStringLiteral("Profile loaded: %1").arg(QFileInfo(path).fileName()));
+  }
 }
 
 bool MainWindow::openTemporaryProfileCopy(const QString& original, QString name) {
@@ -5045,10 +5051,7 @@ void MainWindow::restoreProfile() {
   auto lock = std::make_unique<core::storage::FileLock>(current, 0);
   if (lock->acquire()) {
     d_->profileLock = std::move(lock);
-    loadProfileFile(current);
-    appendJournalLine(
-        QStringLiteral("Profile loaded automatically: %1")
-            .arg(QFileInfo(current).completeBaseName()));
+    loadProfileFile(current, true);
     return;
   }
   const QString suggested = QFileInfo(current).completeBaseName() +

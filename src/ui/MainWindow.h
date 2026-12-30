@@ -143,7 +143,7 @@ class MainWindow : public QMainWindow {
   void promoteTempProfile(const QString& newName);
   void discardTempProfile();
   void restoreProfile();
-  void loadProfileFile(const QString& path);
+  void loadProfileFile(const QString& path, bool automatic = false);
   // Offers to save unsaved profile changes before switching away. Returns
   // false when the user cancels or cancels Save As.
   bool confirmProfileSwitch(const QString& action);

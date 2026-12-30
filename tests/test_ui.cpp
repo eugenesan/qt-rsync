@@ -345,6 +345,7 @@ class UiTest : public QObject {
   void unchangedInventoryKeepsFocusAndRows();
   void zeroChangeComparisonGathersUnchangedOnToggle();
   void dirPairStartupUsesTemporaryDefaultProfile();
+  void startupRecentProfileIsLoggedOnce();
   void invertedUnchangedShowsOnlyUnchangedRows();
   void settingsUsePlainTextFormats();
   void startupControlsAndDialogDefaults();
@@ -5585,6 +5586,27 @@ void UiTest::startupOptionsParseAllOptions() {
   const QStringList expectedQt{QStringLiteral("-style"), QStringLiteral("Fusion")};
   QCOMPARE(options.qtArguments, expectedQt);
 
+  for (const char* spelling :
+       {"--dir-pair", "-d", "-dirpair", "--dirpair", "-dir-pair",
+        "-dir-par", "--dir-par", "-dirpar"}) {
+    error.clear();
+    const auto alias = app::StartupOptions::parse(
+        {QStringLiteral("qt-rsync"), QString::fromLatin1(spelling),
+         QStringLiteral("/src/"), QStringLiteral("/dst/")},
+        &error);
+    QVERIFY2(error.isEmpty(), spelling);
+    QVERIFY2(alias.source == QStringLiteral("/src/"), spelling);
+    QVERIFY2(alias.destination == QStringLiteral("/dst/"), spelling);
+  }
+  error.clear();
+  const auto equalsAlias = app::StartupOptions::parse(
+      {QStringLiteral("qt-rsync"), QStringLiteral("-dirpair=/src/"),
+       QStringLiteral("/dst/")},
+      &error);
+  QVERIFY(error.isEmpty());
+  QCOMPARE(equalsAlias.source, QStringLiteral("/src/"));
+  QCOMPARE(equalsAlias.destination, QStringLiteral("/dst/"));
+
   const auto disabled = app::StartupOptions::parse(
       {QStringLiteral("qt-rsync"), QStringLiteral("--no-log-file")}, &error);
   QVERIFY(error.isEmpty());
@@ -10659,6 +10681,35 @@ void UiTest::zeroChangeComparisonGathersUnchangedOnToggle() {
     paths << QString::fromStdString(comparison->store().paths[id]);
   }
   QVERIFY(paths.contains(QStringLiteral("same.txt")));
+}
+
+void UiTest::startupRecentProfileIsLoggedOnce() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  EnvGuard config("XDG_CONFIG_HOME");
+  EnvGuard state("XDG_STATE_HOME");
+  EnvGuard cache("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
+  qputenv("XDG_STATE_HOME", root.path().toUtf8());
+  qputenv("XDG_CACHE_HOME", root.path().toUtf8());
+
+  core::SyncProfile recent;
+  recent.name = QStringLiteral("azsan");
+  recent.source.path = QStringLiteral("/real/src");
+  recent.destination.path = QStringLiteral("/real/dst");
+  const QString path =
+      core::paths::profilesDirectory() + QStringLiteral("/azsan.json");
+  QFileInfo(path).absoluteDir().mkpath(QStringLiteral("."));
+  core::storage::saveProfile(path, recent);
+  core::storage::setCurrentProfilePath(path);
+
+  ui::MainWindow window;
+  auto* journal = window.findChild<QPlainTextEdit*>();
+  QVERIFY(journal != nullptr);
+  const QString text = journal->toPlainText();
+  QVERIFY2(text.contains(QStringLiteral("Profile loaded automatically: azsan")),
+           qPrintable(text));
+  QCOMPARE(text.count(QStringLiteral("Profile loaded")), 1);
 }
 
 void UiTest::dirPairStartupUsesTemporaryDefaultProfile() {

@@ -33,6 +33,35 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   StartupOptions result;
   QCommandLineParser p;
   setupParser(p);
+  // Accept common spellings of the directory-pair option in addition to the
+  // documented --dir-pair / -d. A single-dash or punctuation-free variant
+  // such as -dirpair would otherwise be treated as an unknown Qt switch and
+  // silently ignored, restoring the recent profile instead.
+  QStringList normalizedArguments;
+  normalizedArguments.reserve(arguments.size());
+  for (int index = 0; index < arguments.size(); ++index) {
+    const QString arg = arguments.at(index);
+    if (index == 0) {
+      normalizedArguments.append(arg);
+      continue;
+    }
+    const int equals = arg.indexOf(QLatin1Char('='));
+    const QString option = equals >= 0 ? arg.left(equals) : arg;
+    const QString value = equals >= 0 ? arg.mid(equals + 1) : QString();
+    if (option.startsWith(QLatin1Char('-'))) {
+      QString name = option.mid(option.startsWith(QStringLiteral("--")) ? 2 : 1);
+      name.remove(QLatin1Char('-'));
+      name.remove(QLatin1Char('_'));
+      name = name.toLower();
+      if (name == QLatin1String("dirpair") ||
+          name == QLatin1String("dirpar") || option == QLatin1String("-d")) {
+        normalizedArguments.append(QStringLiteral("--dir-pair"));
+        if (!value.isEmpty()) normalizedArguments.append(value);
+        continue;
+      }
+    }
+    normalizedArguments.append(arg);
+  }
   // Qt's own platform/style switches are forwarded to QApplication. They are
   // not application options, so separate them before QCommandLineParser sees
   // them (it rejects unknown switches).
@@ -47,16 +76,16 @@ StartupOptions StartupOptions::parse(const QStringList& arguments, QString* erro
   QStringList qtArgs;
   // QCommandLineParser::parse() expects the program name as argument zero,
   // exactly as QCoreApplication::arguments() provides it.
-  for (int index = 0; index < arguments.size(); ++index) {
-    const QString arg = arguments.at(index);
+  for (int index = 0; index < normalizedArguments.size(); ++index) {
+    const QString arg = normalizedArguments.at(index);
     // QCommandLineParser also accepts --option=value; keep those forms here
     // instead of forwarding them to Qt as unknown switches.
     if (arg.startsWith('-') && !known.contains(arg) &&
         !arg.startsWith(QStringLiteral("--rsync-path="))) {
       qtArgs.append(arg);
-      if (index + 1 < arguments.size() &&
-          !arguments.at(index + 1).startsWith('-')) {
-        qtArgs.append(arguments.at(++index));
+      if (index + 1 < normalizedArguments.size() &&
+          !normalizedArguments.at(index + 1).startsWith('-')) {
+        qtArgs.append(normalizedArguments.at(++index));
       }
       continue;
     }
