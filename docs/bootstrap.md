@@ -16,13 +16,17 @@ and /tmp cleanup.
 - Single source of truth: one C++ core decision store / comparison dataset;
   the Qt item models only project it. No Python runtime, no QML, no `.ui`
   files, no second internal state, no Python↔C++ bridge.
-- Version: `0.4.4`, released `2026-12-21` (`CMakeLists.txt`,
-  `debian/changelog`, `CHANGELOG.md`; git tag pending). That release fixes
-  --fuzzy-tree hard-link record parsing, filters rsync backup notices out of
-  the journal, blocks log viewing while docked live output is active, keeps
-  live output complete without raw logging with a close confirmation, and
-  makes large retained live output fast via batched, lazily coloured plain
-  insertion. qpy-rsync `0.4.4` is the behavioural oracle.
+- Version: `0.4.5`, released `2026-12-30` (`CMakeLists.txt`,
+  `debian/changelog`, `CHANGELOG.md`; git tag pending). That release adds
+  --fuzzy-tree-extended and opt-in --fuzzy-tree-link with staged remote
+  fallback, a three-way whole-file selector, the redesigned profile editor
+  with an Enable backups switch, overlapping-operation guards, compare
+  cancellation through listing phases, raw-log and live-viewer start/finish
+  markers, and docked live-output focus/prompt fixes. It also adds the
+  scrollable Markdown How-To (F1 and `-h`/`-help`/`--help`), `--profile`
+  base-profile selection and the Default profile menu entry, plus disabled
+  empty backups and Save-to-profile-log for live output. qpy-rsync `0.4.5` is
+  the behavioural oracle.
 - **Never push** unless the user explicitly approves — keep all work local.
 - **Do not repack `.deb` files on every iteration** — package rebuilds only at
   release milestones, when the user asks.
@@ -34,7 +38,7 @@ and /tmp cleanup.
 - **Pre-1.x releases are unstable: no settings/profile migration or legacy
   compatibility is provided. Legacy keys/formats are ignored; do not add shims
   for them.**
-- State at hand-off: `master` is the `0.4.4` release (tag pending);
+- State at hand-off: `master` is the `0.4.5` release (tag pending);
   nothing has been pushed.
   Exact revisions, branch names and ahead/behind counts are a snapshot
   in the appendix; re-check them with `git` before relying on them. Debian
@@ -394,8 +398,12 @@ for each removal are summarised above.
   import/migration and no legacy shims. An unsupported `schema_version` or
   unparseable JSON only journals a line in `MainWindow::applyLoadedProfile`;
   no field is converted, auto-saved or otherwise changed. `--dir-pair`,
-  `--backup`, `--mode`, `--compare`, `--no-log-file`, `--rsync-path`,
-  `--debug`, `--version`, `--help` are the CLI. `--log-file` and
+  `--profile`, `--backup`, `--mode`, `--compare`, `--no-log-file`,
+  `--rsync-path`, `--debug`, `--version`, `--help` are the CLI (`--help`,
+  `-help` and `-h` show the scrollable Markdown How-To dialog);
+  `--profile`/`-profile`/`-p` selects the base profile and launch overrides
+  apply to an isolated temporary copy. Profiles → Default profile loads or
+  creates `default.json`. `--log-file` and
   `logging/file` are gone; `--no-log-file` disables both persistent logs for
   one launch. `--debug`
   enables the one diagnostics setting for one launch without writing settings; the retired second checkbox and its
@@ -423,7 +431,8 @@ for each removal are summarised above.
   checkboxes are arranged in a two-column grid at the top; Copy symlinks is
   on the Preservation tab; the fuzzy hint is a short summary with detailed
   dropdown and per-option tooltips. Backups can be disabled while keeping
-  the backup directory path via the enabled flag.
+  the backup directory path via the enabled flag; an empty backup path loads
+  and saves with the flag off, including new and reset profiles.
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use
@@ -501,7 +510,7 @@ Snapshot only; re-check with `git status -sb`, `git log --oneline -5` and
 qt-rsync:
   path:      /home/user/Develop/src/qt-rsync
   branch:    master
-  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.4 pending)
+  HEAD:      (snapshot; re-check with git log --oneline -1; release tag: 0.4.5 pending)
   describe:  (snapshot; re-check with git describe --tags --always)
   upstream:  origin/master [ahead, nothing pushed]
   branches:  master-b4-cc, master-b4-split, master-cc, master-cc-orig
@@ -511,6 +520,6 @@ qpy-rsync (behavioural oracle):
   path:    /home/user/Develop/src/qpy-rsync
   branch:  main
   HEAD:    85a1ac3
-  version: 0.4.1
+  version: 0.4.5
   docs:    docs/qt-backport-queue.md added in two doc-only commits after a77134f
 ```

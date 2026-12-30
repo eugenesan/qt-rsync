@@ -4,11 +4,31 @@ All notable changes to qt-rsync. Versions group a few related milestones
 rather than every commit; the port started at 0.0.1 and reached 0.2.0 on
 2026-11-24, with the 0.2.1 maintenance release on 2026-11-27, 0.3.0 on
 2026-11-28, 0.3.1 and 0.3.2 on 2026-11-29, 0.4.0 on 2026-12-03, 0.4.1
-on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
-2026-12-21.
+on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, 0.4.4 on
+2026-12-21, and 0.4.5 on 2026-12-30.
 
-## Unreleased
+## 0.4.5 — 2026-12-30
 
+- Live rsync output gains a **Save** button with a tooltip naming the target;
+  it appends the output to the profile's raw rsync log file. Closing the live
+  window or the main app while it holds the only copy offers **Save**,
+  **Discard** and **Cancel**.
+- Closing the main application while live rsync output is shown now warns
+  that the viewer holds the only copy of the run when raw rsync logging is
+  disabled, and cancelling the prompt keeps the app open.
+- Help -> How-To (F1) and `-h` / `-help` / `--help` now show a scrollable
+  Markdown How-To dialog with basic headers, command-line usage at the top,
+  updated workflow/button coverage and the full shortcut reference.
+  `--profile` / `-profile` / `-p` selects a base profile for launch whose
+  values can be overridden by `--dir-pair`, `--backup`, `--mode` and other
+  options in an isolated temporary copy; Profiles -> Default profile loads or
+  creates `default.json`. Empty backup paths now load and save with backups
+  disabled, and new/reset profiles keep backups disabled until enabled.
+- Startup command lines accept `--dir-pair` and common spellings such as
+  `-d`, `-dirpair`, `-dirpar` and `--dir-pair=SOURCE DESTINATION`, instead of
+  forwarding them to Qt and silently restoring the recent profile. The
+  automatic recent-profile restore is journaled once instead of reporting
+  both "Profile loaded" and "Profile loaded automatically".
 - Raw rsync logs now frame each run with `[qt-rsync:<run>:start] <timestamp>`
   and `[qt-rsync:<run>:finish] <timestamp> [finished in X.XXs]` markers. The
   live log viewer shows the same start and finish lines in place of the old
@@ -29,14 +49,15 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
   no longer journals a spurious process-crash error, and a new
   Compare/Verify/Synchronize is refused while another operation is running
   or paused.
-- Profile editor Options tab: the first group is named Sync; transfer
-  checkboxes are grouped at the top in two columns, Copy symlinks moved to
-  Preservation, and the fuzzy hint is a short summary with detailed
-  dropdown/per-option tooltips. The Backup tab adds an Enable backups
-  checkbox (unchecked to disable while keeping the directory path; path and
-  protection controls gray out). Compare staleness and plan freshness now follow only
-  compare-affecting options; backup, whole-file, fuzzy and other
-  transfer-strategy changes keep the comparison and plan current.
+- Profile editor Options tab: the first group is named Sync with Sync mode
+  and Delete timing side by side; transfer checkboxes are grouped at the top
+  in two columns, Copy symlinks moved to Preservation, and the fuzzy hint is
+  a short summary with detailed dropdown/per-option tooltips. The Backup tab
+  adds an Enable backups checkbox (unchecked to disable while keeping the
+  directory path; path and protection controls gray out). Compare staleness
+  and plan freshness now follow only compare-affecting options; backup,
+  whole-file, fuzzy and other transfer-strategy changes keep the comparison
+  and plan current.
 - The log viewer / live output window keeps keyboard focus after a failed
   as well as a successful run, so Esc closes it consistently in both docked
   and standalone modes. Compare cancellation clears its progress/state
@@ -48,6 +69,7 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
 - The Sync/Verify review dialog notes under its checkboxes when the
   comparison is hidden behind the log viewer, advising the user to exit
   the dialog, close the viewer and inspect the comparison first.
+- Test counts: 81 core and 204 UI QtTest cases (285).
 
 ## 0.4.4 — 2026-12-21
 

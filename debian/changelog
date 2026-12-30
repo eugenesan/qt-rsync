@@ -1,3 +1,38 @@
+qt-rsync (0.4.5-0) resolute; urgency=medium
+
+  * 0.4.5: fuzzy-tree, profile editor and logging release.
+  * Fuzzy-tree supports --fuzzy-tree-extended and opt-in --fuzzy-tree-link
+    with staged remote fallback; whole-file is a three-way selector
+    (Auto/Whole file/Force delta) with legacy boolean migration. Compare,
+    Verify and Synchronize refuse to overlap a running or paused operation,
+    and compare cancellation covers the metadata and inventory phases.
+  * Redesigned profile editor Options tab: Sync mode and Delete timing sit
+    side by side in the Sync group, transfer checkboxes use two columns, Copy
+    symlinks moved to Preservation, and fuzzy help uses a short hint with
+    detailed dropdown/per-option tooltips. The Backup tab gains an Enable
+    backups checkbox that keeps the directory path while disabling the path
+    and protection controls, and compare/plan freshness ignores non-compare
+    options. Docked live output focuses and accepts Esc after failed runs,
+    and the comparison prompt/focus fixes are included.
+  * Raw rsync logs frame each run with start/finish markers and elapsed time;
+    the live log viewer shows the same start and finish lines in place of the
+    old Complete line. Directory-pair parsing accepts -d and tolerant
+    -dirpair/-dirpar spellings instead of silently restoring the recent
+    profile, and automatic profile loading is journaled once.
+  * Live rsync output gains Save (with a target-naming tooltip) to append the
+    output to the profile's raw rsync log; the only-copy close dialogs offer
+    Save, Discard and Cancel.
+  * Closing the application while the live rsync output is shown warns before
+    discarding the only copy when raw rsync logging is disabled.
+  * -h/-help/--help opens a scrollable Markdown How-To with headers,
+    command-line usage and all shortcuts. --profile/-profile/-p selects a
+    base profile overridden by launch options in a temporary copy, Profiles
+    -> Default profile loads/edits default.json, and empty backup paths load
+    and save disabled with new/reset profiles keeping backups disabled.
+  * 81 core and 204 UI QtTest cases pass.
+
+ -- Eugene San (eugenesan) <eugenesan@gmail.com>  Wed, 30 Dec 2026 12:00:00 -0700
+
 qt-rsync (0.4.4-0) resolute; urgency=medium
 
   * 0.4.4: live-output correctness and performance release.
