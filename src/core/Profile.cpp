@@ -223,7 +223,7 @@ QString SyncProfile::fingerprint() const {
   parts << QString::number(transfer.fuzzyTree ? 1 : 0);
   parts << QString::number(transfer.fuzzyTreeLink ? 1 : 0);
   parts << QString::number(transfer.copyLinks ? 1 : 0);
-  parts << QString::number(transfer.wholeFile ? 1 : 0);
+  parts << QString::number(static_cast<int>(transfer.wholeFileMode));
   parts << QString::number(transfer.relative ? 1 : 0);
   parts << QString::number(transfer.compress ? 1 : 0);
   parts << QString::number(transfer.checksum ? 1 : 0);

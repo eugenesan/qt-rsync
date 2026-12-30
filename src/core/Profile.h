@@ -10,6 +10,7 @@ namespace qt_rsync::core {
 enum class EndpointKind { Local, Ssh };
 enum class SyncMode { Update, Mirror, NewOnly };
 enum class DeleteTiming { Before, During, Delay, After };
+enum class WholeFileMode { Auto, Whole, Delta };
 enum class ConflictPolicy { Override, Skip, Unselect };
 
 struct Endpoint {
@@ -36,7 +37,7 @@ struct TransferOptions {
   bool fuzzyTree = false;
   bool fuzzyTreeLink = false;
   bool copyLinks = false;
-  bool wholeFile = false;
+  WholeFileMode wholeFileMode = WholeFileMode::Auto;
   bool relative = false;
   bool compress = false;
   bool checksum = false;

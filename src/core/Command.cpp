@@ -16,8 +16,7 @@ bool hasRemoteEndpoint(const SyncProfile& profile) {
          profile.destination.kind == EndpointKind::Ssh;
 }
 
-QStringList commonArguments(const SyncProfile& profile, const QString& filterFile,
-                            bool fuzzyTreeEffective) {
+QStringList commonArguments(const SyncProfile& profile, const QString& filterFile) {
   QStringList args;
   const PreservationOptions& preserve = profile.preservation;
   const TransferOptions& transfer = profile.transfer;
@@ -29,16 +28,12 @@ QStringList commonArguments(const SyncProfile& profile, const QString& filterFil
   if (preserve.numericIds) args << QStringLiteral("--numeric-ids");
 
   if (transfer.copyLinks) args << QStringLiteral("--copy-links");
-  if (transfer.wholeFile) {
-    // An explicit whole-file choice wins over fuzzy-tree's default
-    // --no-whole-file (slow disks may prefer whole-file transfers).
+  if (transfer.wholeFileMode == WholeFileMode::Whole) {
     args << QStringLiteral("--whole-file");
-  } else if (fuzzyTreeEffective) {
-    // Local rsync implies --whole-file, which disables delta transfer and
-    // most fuzzy-tree gains. Say so explicitly so delta/basis search can
-    // work when whole-file was not requested.
+  } else if (transfer.wholeFileMode == WholeFileMode::Delta) {
     args << QStringLiteral("--no-whole-file");
   }
+  // Auto adds neither flag, leaving rsync and fuzzy-tree defaults intact.
   if (transfer.relative) args << QStringLiteral("--relative");
   args << (transfer.compress ? QStringLiteral("--compress")
                              : QStringLiteral("--no-compress"));
@@ -166,7 +161,7 @@ QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
   // Ask rsync to name each backup it makes ("backed up X to Y"). The lines
   // reach the raw log and the live-output window; they are not journaled.
   if (profile.backup.enabled()) args << QStringLiteral("--info=backup1");
-  args << commonArguments(profile, filterFile, fuzzyTreeEffective);
+  args << commonArguments(profile, filterFile);
   args << QStringLiteral("--") << profile.source.rsyncOperand()
        << profile.destination.rsyncOperand();
   return args;
@@ -266,7 +261,7 @@ ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFi
   if (fuzzyTreeEffective) {
     args << treeOption << QStringLiteral("--info=copy1");
   }
-  args << commonArguments(profile, filterFile, fuzzyTreeEffective);
+  args << commonArguments(profile, filterFile);
   // A one-way preview inventories destination-only objects even when the
   // execution profile keeps them. Dry-run makes this safe.
   if (!profile.transfer.mirrorEnabled()) args << QStringLiteral("--delete-during");

@@ -60,6 +60,20 @@ DeleteTiming timingFrom(const QString& value) {
   return DeleteTiming::During;
 }
 
+QString wholeFileModeName(WholeFileMode mode) {
+  switch (mode) {
+    case WholeFileMode::Whole: return QStringLiteral("whole");
+    case WholeFileMode::Delta: return QStringLiteral("delta");
+    default: return QStringLiteral("auto");
+  }
+}
+
+WholeFileMode wholeFileModeFrom(const QString& value) {
+  if (value == QLatin1String("whole")) return WholeFileMode::Whole;
+  if (value == QLatin1String("delta")) return WholeFileMode::Delta;
+  return WholeFileMode::Auto;
+}
+
 QString conflictName(ConflictPolicy policy) {
   switch (policy) {
     case ConflictPolicy::Skip: return QStringLiteral("skip");
@@ -266,7 +280,11 @@ QString profileToJson(const SyncProfile& profile) {
   transfer.insert(QStringLiteral("fuzzy_tree_link"),
                   profile.transfer.fuzzyTreeLink);
   transfer.insert(QStringLiteral("copy_links"), profile.transfer.copyLinks);
-  transfer.insert(QStringLiteral("whole_file"), profile.transfer.wholeFile);
+  transfer.insert(QStringLiteral("whole_file_mode"),
+                  wholeFileModeName(profile.transfer.wholeFileMode));
+  // Keep the old Boolean for older builds; the new mode is authoritative.
+  transfer.insert(QStringLiteral("whole_file"),
+                  profile.transfer.wholeFileMode == WholeFileMode::Whole);
   transfer.insert(QStringLiteral("relative"), profile.transfer.relative);
   transfer.insert(QStringLiteral("compress"), profile.transfer.compress);
   transfer.insert(QStringLiteral("checksum"), profile.transfer.checksum);
@@ -348,7 +366,14 @@ SyncProfile profileFromJson(const QString& payload, QString* diagnostic) {
   profile.transfer.fuzzyTreeLink =
       transfer.value(QStringLiteral("fuzzy_tree_link")).toBool();
   profile.transfer.copyLinks = transfer.value(QStringLiteral("copy_links")).toBool();
-  profile.transfer.wholeFile = transfer.value(QStringLiteral("whole_file")).toBool();
+  const QString wholeFileMode =
+      transfer.value(QStringLiteral("whole_file_mode")).toString();
+  profile.transfer.wholeFileMode =
+      wholeFileMode.isEmpty()
+          ? (transfer.value(QStringLiteral("whole_file")).toBool()
+                 ? WholeFileMode::Whole
+                 : WholeFileMode::Auto)
+          : wholeFileModeFrom(wholeFileMode);
   profile.transfer.relative = transfer.value(QStringLiteral("relative")).toBool();
   profile.transfer.compress = transfer.value(QStringLiteral("compress")).toBool();
   profile.transfer.checksum = transfer.value(QStringLiteral("checksum")).toBool();

@@ -822,10 +822,14 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   auto* hint = dialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
   QVERIFY(hint != nullptr);
   QVERIFY(hint->text().contains(QStringLiteral("twice")));
-  auto* wholeBox = dialog.findChild<QCheckBox*>(
-      QStringLiteral("Use whole-file transfers"));
-  QVERIFY(wholeBox != nullptr);
-  QVERIFY(wholeBox->isEnabled());
+  auto* wholeMode =
+      dialog.findChild<QComboBox*>(QStringLiteral("whole-file-mode"));
+  QVERIFY(wholeMode != nullptr);
+  QCOMPARE(wholeMode->count(), 3);
+  QCOMPARE(wholeMode->currentData().toInt(),
+           static_cast<int>(core::WholeFileMode::Auto));
+  QVERIFY(wholeMode->isEnabled());
+  QVERIFY(hint->text().contains(QStringLiteral("No whole-file flag")));
 
   core::SyncProfile tree;
   ui::ProfileEditorDialog treeDialog(tree);
@@ -842,16 +846,27 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   auto* treeHint = treeDialog.findChild<QLabel*>(QStringLiteral("fuzzy-hint"));
   QVERIFY(treeHint != nullptr);
   QVERIFY(treeHint->text().contains(QStringLiteral("deferred")));
-  auto* treeWhole = treeDialog.findChild<QCheckBox*>(
-      QStringLiteral("Use whole-file transfers"));
+  auto* treeWhole = treeDialog.findChild<QComboBox*>(
+      QStringLiteral("whole-file-mode"));
   QVERIFY(treeWhole != nullptr);
   QVERIFY(treeWhole->isEnabled());
-  QVERIFY(treeHint->text().contains(QStringLiteral("--no-whole-file")));
-  treeWhole->setChecked(true);
-  QVERIFY(treeDialog.profile().transfer.wholeFile);
+  QVERIFY(treeHint->text().contains(QStringLiteral("No whole-file flag")));
+  treeWhole->setCurrentIndex(
+      treeWhole->findData(static_cast<int>(core::WholeFileMode::Whole)));
+  QCOMPARE(treeDialog.profile().transfer.wholeFileMode,
+           core::WholeFileMode::Whole);
   QVERIFY(treeHint->text().contains(QStringLiteral("--whole-file")));
   QVERIFY(!treeHint->text().contains(QStringLiteral("--no-whole-file")));
-  treeWhole->setChecked(false);
+  treeWhole->setCurrentIndex(
+      treeWhole->findData(static_cast<int>(core::WholeFileMode::Delta)));
+  QCOMPARE(treeDialog.profile().transfer.wholeFileMode,
+           core::WholeFileMode::Delta);
+  QVERIFY(treeHint->text().contains(QStringLiteral("--no-whole-file")));
+  treeWhole->setCurrentIndex(
+      treeWhole->findData(static_cast<int>(core::WholeFileMode::Auto)));
+  QCOMPARE(treeDialog.profile().transfer.wholeFileMode,
+           core::WholeFileMode::Auto);
+  QVERIFY(treeHint->text().contains(QStringLiteral("No whole-file flag")));
   auto* linkBox = treeDialog.findChild<QCheckBox*>(
       QStringLiteral("Share inodes for tree matches (--fuzzy-tree-link)"));
   QVERIFY(linkBox != nullptr);
@@ -880,8 +895,8 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   bothCombo->setCurrentIndex(bothCombo->findData(3));
   QVERIFY(bothDialog.profile().transfer.fuzzy);
   QVERIFY(bothDialog.profile().transfer.fuzzyTree);
-  auto* bothWhole = bothDialog.findChild<QCheckBox*>(
-      QStringLiteral("Use whole-file transfers"));
+  auto* bothWhole = bothDialog.findChild<QComboBox*>(
+      QStringLiteral("whole-file-mode"));
   QVERIFY(bothWhole != nullptr);
   QVERIFY(bothWhole->isEnabled());
   auto* bothLink = bothDialog.findChild<QCheckBox*>(

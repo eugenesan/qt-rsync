@@ -243,24 +243,33 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
         fuzzyTreeLink_->setChecked(false);
       }
     }
+    const core::WholeFileMode wholeMode =
+        wholeFileMode_ != nullptr
+            ? static_cast<core::WholeFileMode>(
+                  wholeFileMode_->currentData().toInt())
+            : core::WholeFileMode::Auto;
+    const QString wholeNote =
+        wholeMode == core::WholeFileMode::Whole
+            ? QStringLiteral(
+                  " --whole-file is selected: files are copied whole instead "
+                  "of using delta transfer.")
+            : wholeMode == core::WholeFileMode::Delta
+                  ? QStringLiteral(
+                        " --no-whole-file is selected: delta transfer is "
+                        "forced even for local copies.")
+                  : QStringLiteral(
+                        " No whole-file flag is added; rsync's defaults (and "
+                        "the selected fuzzy-tree mode) apply.");
     if (fuzzyHint_ != nullptr) {
       if (forced) {
-        fuzzyHint_->setText(QStringLiteral(
-            "Delete timing is forced to After while --fuzzy is enabled: a "
-            "same-directory basis stays until the transfer ends, and the "
-            "destination can temporarily hold roughly twice its data (plus "
-            "backups). Use --fuzzy-tree alone to keep Before/During/Delay."));
+        fuzzyHint_->setText(
+            QStringLiteral(
+                "Delete timing is forced to After while --fuzzy is enabled: a "
+                "same-directory basis stays until the transfer ends, and the "
+                "destination can temporarily hold roughly twice its data (plus "
+                "backups). Use --fuzzy-tree alone to keep Before/During/Delay.") +
+            wholeNote);
       } else if (tree) {
-        const QString wholeNote =
-            wholeFile_ != nullptr && wholeFile_->isChecked()
-                ? QStringLiteral(
-                      " --whole-file is enabled: files are copied whole "
-                      "instead of using delta transfer, while tree matching "
-                      "still finds moved or renamed files.")
-                : QStringLiteral(
-                      " --no-whole-file keeps delta transfer available on "
-                      "local copies; enable whole-file to pass --whole-file "
-                      "instead.");
         fuzzyHint_->setText(
             QStringLiteral("Basis deletions are deferred; the selected "
                            "delete timing remains in effect.") +
@@ -272,9 +281,11 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                        "same-second bases may be verified and linked.")
                  : QString()));
       } else {
-        fuzzyHint_->setText(QStringLiteral(
-            "No fuzzy basis search. --fuzzy-tree can find moved or renamed "
-            "files and keeps all delete timings."));
+        fuzzyHint_->setText(
+            QStringLiteral(
+                "No fuzzy basis search. --fuzzy-tree can find moved or "
+                "renamed files and keeps all delete timings.") +
+            wholeNote);
       }
       fitFuzzyHint();
     }
@@ -307,20 +318,38 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
           "to --inplace exact matches. Disabled when there is no tree-basis "
           "search."));
   syncFuzzyDelete();
-  wholeFile_ = addCheck(behaviours,
-                        QStringLiteral("Use whole-file transfers"),
-                        profile.transfer.wholeFile,
-                        [this](bool on) { profile_.transfer.wholeFile = on; },
-                        QStringLiteral("--whole-file / --no-whole-file\nCopy "
-                                       "whole files instead of using delta "
-                                       "transfer. Local rsync uses whole-file "
-                                       "by default; fuzzy-tree passes "
-                                       "--no-whole-file so the delta/basis "
-                                       "search can work, but an explicit "
-                                       "whole-file choice wins and passes "
-                                       "--whole-file."));
-  connect(wholeFile_, &QCheckBox::toggled, this,
-          [syncFuzzyDelete](bool) { syncFuzzyDelete(); });
+  auto* wholeRow = new QHBoxLayout();
+  wholeRow->addWidget(new QLabel(QStringLiteral("Whole-file:"), options));
+  wholeFileMode_ = new QComboBox(options);
+  wholeFileMode_->setObjectName(QStringLiteral("whole-file-mode"));
+  wholeFileMode_->addItem(
+      QStringLiteral("Auto (rsync default, no flag)"),
+      static_cast<int>(core::WholeFileMode::Auto));
+  wholeFileMode_->addItem(
+      QStringLiteral("Whole file (--whole-file)"),
+      static_cast<int>(core::WholeFileMode::Whole));
+  wholeFileMode_->addItem(
+      QStringLiteral("Force delta (--no-whole-file)"),
+      static_cast<int>(core::WholeFileMode::Delta));
+  wholeFileMode_->setCurrentIndex(wholeFileMode_->findData(
+      static_cast<int>(profile.transfer.wholeFileMode)));
+  wholeFileMode_->setMinimumHeight(wholeFileMode_->sizeHint().height());
+  addTip(wholeFileMode_, QStringLiteral("--whole-file / --no-whole-file"),
+         QStringLiteral(
+             "Choose Auto to pass neither flag and leave rsync and fuzzy-tree "
+             "defaults intact; Whole file passes --whole-file (useful for "
+             "spinning disks); Force delta passes --no-whole-file (useful "
+             "for local fuzzy-tree delta transfers)."));
+  wholeRow->addWidget(wholeFileMode_);
+  wholeRow->addStretch(1);
+  behaviours->addLayout(wholeRow);
+  connect(wholeFileMode_, qOverload<int>(&QComboBox::currentIndexChanged),
+          this, [this, syncFuzzyDelete](int index) {
+            profile_.transfer.wholeFileMode =
+                static_cast<core::WholeFileMode>(
+                    wholeFileMode_->itemData(index).toInt());
+            syncFuzzyDelete();
+          });
   syncFuzzyDelete();
   addCheck(behaviours, QStringLiteral("Copy symlinks as copies"),
            profile.transfer.copyLinks,
@@ -572,8 +601,13 @@ void ProfileEditorDialog::fitFuzzyHint() {
       QRect(0, 0, width, QWIDGETSIZE_MAX), Qt::TextWordWrap | Qt::AlignLeft,
       fuzzyHint_->text());
   const int height = box.height() + 2;
-  if (fuzzyHint_->minimumHeight() != height) {
-    fuzzyHint_->setMinimumHeight(height);
+  if (fuzzyHint_->minimumHeight() != height ||
+      fuzzyHint_->maximumHeight() != height) {
+    fuzzyHint_->setFixedHeight(height);
+    QWidget* parent = fuzzyHint_->parentWidget();
+    if (parent != nullptr && parent->layout() != nullptr) {
+      parent->layout()->invalidate();
+    }
   }
 }
 

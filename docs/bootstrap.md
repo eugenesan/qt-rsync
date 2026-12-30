@@ -408,11 +408,11 @@ for each removal are summarised above.
   `--fuzzy-tree-link` checkbox (inode sharing, disabled without tree
   matching). Tree matching prefers `--fuzzy-tree-link` over
   `--fuzzy-tree-extended` over plain `--fuzzy-tree`, always adds
-  `--info=copy1` and `--no-whole-file` unless the profile selects
-  `--whole-file`, in which case `--whole-file` wins (local rsync implies
-  `--whole-file` and would cancel most fuzzy-tree gains). Starting Compare,
-  Verify or Synchronize is refused while another operation is running or
-  paused. The startup journal reports all three
+  `--info=copy1`. Whole-file is a separate three-way choice: Auto adds
+  neither flag, Whole file adds `--whole-file`, and Force delta adds
+  `--no-whole-file`; legacy `whole_file` booleans migrate (true → Whole
+  file, false → Auto). Starting Compare, Verify or Synchronize is refused
+  while another operation is running or paused. The startup journal reports all three
   local capabilities, and remote rejection steps down link → extended and
   then drops tree matching instead of using upstream 3.5.3's limited
   baseline (including its receiver-filter refusal), once per stage

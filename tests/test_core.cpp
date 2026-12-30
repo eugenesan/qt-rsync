@@ -94,6 +94,7 @@ class CoreTest : public QObject {
   void listingLinesFollowTheListingFormat();
   void profileFingerprintIgnoresIdentity();
   void profileFileKeepsEveryProperty();
+  void legacyWholeFileBooleanMigrates();
   void selectedDestinationOnlyBecomesDelete();
   void includedSizeCountsOnlyTransferredData();
   void deletedSizeUsesMetadataWithoutDoubleCounting();
@@ -611,7 +612,7 @@ void CoreTest::profileFileKeepsEveryProperty() {
   profile.transfer.fuzzyTree = true;
   profile.transfer.fuzzyTreeLink = true;
   profile.transfer.copyLinks = true;
-  profile.transfer.wholeFile = true;
+  profile.transfer.wholeFileMode = WholeFileMode::Delta;
   profile.transfer.relative = true;
   profile.transfer.compress = true;
   profile.transfer.checksum = true;
@@ -657,7 +658,8 @@ void CoreTest::profileFileKeepsEveryProperty() {
   ok &= same("transfer.fuzzyTreeLink", loaded.transfer.fuzzyTreeLink,
              profile.transfer.fuzzyTreeLink);
   ok &= same("transfer.copyLinks", loaded.transfer.copyLinks, profile.transfer.copyLinks);
-  ok &= same("transfer.wholeFile", loaded.transfer.wholeFile, profile.transfer.wholeFile);
+  ok &= same("transfer.wholeFileMode", loaded.transfer.wholeFileMode,
+             profile.transfer.wholeFileMode);
   ok &= same("transfer.relative", loaded.transfer.relative, profile.transfer.relative);
   ok &= same("transfer.compress", loaded.transfer.compress, profile.transfer.compress);
   ok &= same("transfer.checksum", loaded.transfer.checksum, profile.transfer.checksum);
@@ -674,6 +676,32 @@ void CoreTest::profileFileKeepsEveryProperty() {
   ok &= same("inventoryAfterCompare", loaded.inventoryAfterCompare, profile.inventoryAfterCompare);
   QVERIFY(ok);
   QCOMPARE(loaded.fingerprint(), profile.fingerprint());
+}
+
+void CoreTest::legacyWholeFileBooleanMigrates() {
+  QTemporaryDir dir;
+  const QString truePath = dir.path() + QStringLiteral("/whole.json");
+  {
+    QFile file(truePath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write(
+        "{\"source\":{\"kind\":\"local\",\"path\":\"/a\"},"
+        "\"destination\":{\"kind\":\"local\",\"path\":\"/b\"},"
+        "\"transfer\":{\"whole_file\":true}}");
+  }
+  QCOMPARE(storage::loadProfile(truePath).transfer.wholeFileMode,
+           WholeFileMode::Whole);
+  const QString falsePath = dir.path() + QStringLiteral("/auto.json");
+  {
+    QFile file(falsePath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write(
+        "{\"source\":{\"kind\":\"local\",\"path\":\"/a\"},"
+        "\"destination\":{\"kind\":\"local\",\"path\":\"/b\"},"
+        "\"transfer\":{\"whole_file\":false}}");
+  }
+  QCOMPARE(storage::loadProfile(falsePath).transfer.wholeFileMode,
+           WholeFileMode::Auto);
 }
 
 void CoreTest::profileFingerprintIgnoresIdentity() {
@@ -1097,17 +1125,17 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
   const auto sync = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
   QVERIFY(sync.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(sync.arguments.contains(QStringLiteral("--info=copy1")));
-  // Local rsync implies whole-file; fuzzy-tree must explicitly turn it off.
-  QVERIFY(sync.arguments.contains(QStringLiteral("--no-whole-file")));
+  // Auto adds neither whole-file flag, even with fuzzy-tree active.
+  QVERIFY(!sync.arguments.contains(QStringLiteral("--no-whole-file")));
   QVERIFY(!sync.arguments.contains(QStringLiteral("--whole-file")));
   QVERIFY(!buildSyncSpec(profile, {}, QStringLiteral("rsync"), false)
                .arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(buildSyncArgv(profile, {}, QStringLiteral("rsync"), true)
               .contains(QStringLiteral("--fuzzy-tree")));
 
-  // An explicit profile --whole-file wins over fuzzy-tree's default
-  // --no-whole-file; without fuzzy-tree it is also honoured.
-  profile.transfer.wholeFile = true;
+  // Whole file mode passes --whole-file with or without fuzzy-tree; Force
+  // delta passes --no-whole-file; Auto passes neither.
+  profile.transfer.wholeFileMode = WholeFileMode::Whole;
   const auto whole = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
   QVERIFY(whole.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(whole.arguments.contains(QStringLiteral("--whole-file")));
@@ -1116,9 +1144,17 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
       buildSyncSpec(profile, {}, QStringLiteral("rsync"), false);
   QVERIFY(plainWhole.arguments.contains(QStringLiteral("--whole-file")));
   QVERIFY(!plainWhole.arguments.contains(QStringLiteral("--no-whole-file")));
+  profile.transfer.wholeFileMode = WholeFileMode::Delta;
+  const auto delta = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
+  QVERIFY(delta.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(delta.arguments.contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(!delta.arguments.contains(QStringLiteral("--whole-file")));
+  profile.transfer.wholeFileMode = WholeFileMode::Auto;
+  const auto autoMode = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
+  QVERIFY(!autoMode.arguments.contains(QStringLiteral("--whole-file")));
+  QVERIFY(!autoMode.arguments.contains(QStringLiteral("--no-whole-file")));
 
   // Fuzzy-tree precedence: link > extended > plain.
-  profile.transfer.wholeFile = false;
   profile.transfer.fuzzyTreeLink = true;
   const auto linked = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true,
                                     false, true, true);
@@ -1126,7 +1162,8 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
   QVERIFY(!linked.arguments.contains(QStringLiteral("--fuzzy-tree-extended")));
   QVERIFY(!linked.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(linked.arguments.contains(QStringLiteral("--info=copy1")));
-  QVERIFY(linked.arguments.contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(!linked.arguments.contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(!linked.arguments.contains(QStringLiteral("--whole-file")));
   const auto extended = buildSyncSpec(profile, {}, QStringLiteral("rsync"),
                                       true, false, true, false);
   QVERIFY(extended.arguments.contains(QStringLiteral("--fuzzy-tree-extended")));
@@ -1144,7 +1181,7 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
       buildCompareSpec(profile, {}, QStringLiteral("rsync"), true);
   QVERIFY(compareFuzzy.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(compareFuzzy.arguments.contains(QStringLiteral("--info=copy1")));
-  QVERIFY(compareFuzzy.arguments.contains(QStringLiteral("--no-whole-file")));
+  QVERIFY(!compareFuzzy.arguments.contains(QStringLiteral("--no-whole-file")));
   QVERIFY(!compareFuzzy.arguments.contains(QStringLiteral("--whole-file")));
   const auto compareExtended =
       buildCompareSpec(profile, {}, QStringLiteral("rsync"), true, true, false);
@@ -1158,14 +1195,14 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
       QStringLiteral("--fuzzy-tree")));
   // Either remote endpoint gets the same compare capability flag.
   SyncProfile remoteSource = profile;
-  remoteSource.transfer.wholeFile = false;
+  remoteSource.transfer.wholeFileMode = WholeFileMode::Auto;
   remoteSource.source.kind = EndpointKind::Ssh;
   remoteSource.source.host = QStringLiteral("example");
   remoteSource.source.path = QStringLiteral("/home/user/src");
   QVERIFY(buildCompareSpec(remoteSource, {}, QStringLiteral("rsync"), true)
               .arguments.contains(QStringLiteral("--fuzzy-tree")));
   SyncProfile remoteDestination = profile;
-  remoteDestination.transfer.wholeFile = false;
+  remoteDestination.transfer.wholeFileMode = WholeFileMode::Auto;
   remoteDestination.destination.kind = EndpointKind::Ssh;
   remoteDestination.destination.host = QStringLiteral("example");
   remoteDestination.destination.path = QStringLiteral("/home/user/dst");

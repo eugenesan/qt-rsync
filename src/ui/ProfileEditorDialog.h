@@ -39,7 +39,7 @@ class ProfileEditorDialog : public QDialog {
   QComboBox* deleteTiming_ = nullptr;
   QComboBox* fuzzy_ = nullptr;
   QLabel* fuzzyHint_ = nullptr;
-  QCheckBox* wholeFile_ = nullptr;
+  QComboBox* wholeFileMode_ = nullptr;
   QCheckBox* fuzzyTreeLink_ = nullptr;
   QHash<QString, QVariant> widgetDefaults_;
 };

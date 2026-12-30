@@ -247,13 +247,14 @@ matching). The local rsync is probed with `--OPTION --help`/`--version`
 (cached by resolved path + file identity) for plain, extended and link
 support, and the startup journal reports each capability separately. A
 profile requesting `--fuzzy-tree` is honoured when the local binary supports
-it; commands prefer link over extended over plain, always add `--info=copy1`
-and add `--no-whole-file` for tree modes unless the profile explicitly
-selects `--whole-file`, which wins so slow disks can avoid delta overhead.
-A profile `--whole-file` choice does not suppress fuzzy-tree; both options
-may be passed together. A remote rejection steps down link → extended and
-then drops tree matching instead of using upstream 3.5.3's limited baseline
-(including its receiver-filter refusal), once per stage.
+it; commands prefer link over extended over plain and always add
+`--info=copy1`. Whole-file is an independent per-profile three-way choice:
+Auto (default) adds neither flag, Whole file adds `--whole-file`, and Force
+delta adds `--no-whole-file`; legacy `whole_file` booleans migrate (`true`
+to Whole file, `false` to Auto). Fuzzy-tree does not override the choice,
+so both options may be passed together. A remote rejection steps down link
+→ extended and then drops tree matching instead of using upstream 3.5.3's
+limited baseline (including its receiver-filter refusal), once per stage.
 
 The flag is added to `buildSyncSpec()` and, when the capability flag is set,
 to `buildCompareSpec()` so the compare dry run checks a remote source or
@@ -269,12 +270,13 @@ it would change the contract. The review dialog can instead run an optional
 dry run *instead of* the write-capable sync and journal its advisory basis
 lines; it remains advisory, writes nothing and never enters the plan.
 
-qt-rsync passes `--no-whole-file` whenever fuzzy-tree is active unless the
-profile explicitly selects `--whole-file`; an explicit whole-file choice
-wins (including on local sync runs, where rsync would otherwise imply
-`--whole-file`), so slow disks can avoid delta overhead while tree matching
-still applies where the fork supports it. Concurrent Compare, Verify and
-Synchronize starts are refused while an operation is running or paused. The
+Whole-file is an independent three-way selector: **Auto** adds neither
+`--whole-file` nor `--no-whole-file`, **Whole file** adds `--whole-file`
+(for example for slow spinning disks), and **Force delta** adds
+`--no-whole-file` (including on local copies, where rsync would otherwise
+imply whole-file and cancel most of the delta/basis gain). Concurrent
+Compare, Verify and Synchronize starts are refused while an operation is
+running or paused. The
 patched rsync probes reflink support in the destination and uses delta
 updates on local copies where a basis can be cloned; a same-size,
 same-second basis that would be linked is verified block by block and linked.

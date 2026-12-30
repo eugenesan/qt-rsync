@@ -5972,7 +5972,7 @@ void MainWindow::editProfileSection(const QString& section) {
   const bool fuzzyTreeOptionChanged =
       d_->profile.transfer.fuzzyTree != updated.transfer.fuzzyTree ||
       d_->profile.transfer.fuzzyTreeLink != updated.transfer.fuzzyTreeLink ||
-      d_->profile.transfer.wholeFile != updated.transfer.wholeFile;
+      d_->profile.transfer.wholeFileMode != updated.transfer.wholeFileMode;
   if (fuzzyTreeOptionChanged) {
     resetFuzzyTreeState();
   }
