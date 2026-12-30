@@ -609,6 +609,7 @@ void CoreTest::profileFileKeepsEveryProperty() {
   profile.transfer.deleteTiming = DeleteTiming::Delay;
   profile.transfer.fuzzy = true;
   profile.transfer.fuzzyTree = true;
+  profile.transfer.fuzzyTreeLink = true;
   profile.transfer.copyLinks = true;
   profile.transfer.wholeFile = true;
   profile.transfer.relative = true;
@@ -653,6 +654,8 @@ void CoreTest::profileFileKeepsEveryProperty() {
   ok &= same("transfer.fuzzy", loaded.transfer.fuzzy, profile.transfer.fuzzy);
   ok &= same("transfer.fuzzyTree", loaded.transfer.fuzzyTree,
              profile.transfer.fuzzyTree);
+  ok &= same("transfer.fuzzyTreeLink", loaded.transfer.fuzzyTreeLink,
+             profile.transfer.fuzzyTreeLink);
   ok &= same("transfer.copyLinks", loaded.transfer.copyLinks, profile.transfer.copyLinks);
   ok &= same("transfer.wholeFile", loaded.transfer.wholeFile, profile.transfer.wholeFile);
   ok &= same("transfer.relative", loaded.transfer.relative, profile.transfer.relative);
@@ -1114,6 +1117,27 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
   QVERIFY(plainWhole.arguments.contains(QStringLiteral("--whole-file")));
   QVERIFY(!plainWhole.arguments.contains(QStringLiteral("--no-whole-file")));
 
+  // Fuzzy-tree precedence: link > extended > plain.
+  profile.transfer.wholeFile = false;
+  profile.transfer.fuzzyTreeLink = true;
+  const auto linked = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true,
+                                    false, true, true);
+  QVERIFY(linked.arguments.contains(QStringLiteral("--fuzzy-tree-link")));
+  QVERIFY(!linked.arguments.contains(QStringLiteral("--fuzzy-tree-extended")));
+  QVERIFY(!linked.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(linked.arguments.contains(QStringLiteral("--info=copy1")));
+  QVERIFY(linked.arguments.contains(QStringLiteral("--no-whole-file")));
+  const auto extended = buildSyncSpec(profile, {}, QStringLiteral("rsync"),
+                                      true, false, true, false);
+  QVERIFY(extended.arguments.contains(QStringLiteral("--fuzzy-tree-extended")));
+  QVERIFY(!extended.arguments.contains(QStringLiteral("--fuzzy-tree-link")));
+  QVERIFY(!extended.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  const auto plainTree = buildSyncSpec(profile, {}, QStringLiteral("rsync"),
+                                       true, false, false, false);
+  QVERIFY(plainTree.arguments.contains(QStringLiteral("--fuzzy-tree")));
+  QVERIFY(!plainTree.arguments.contains(QStringLiteral("--fuzzy-tree-link")));
+  QVERIFY(!plainTree.arguments.contains(QStringLiteral("--fuzzy-tree-extended")));
+
   // Compare accepts the fuzzy-tree capability flag; verify, listing and
   // diff fetch keep their output contract.
   const auto compareFuzzy =
@@ -1122,6 +1146,14 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
   QVERIFY(compareFuzzy.arguments.contains(QStringLiteral("--info=copy1")));
   QVERIFY(compareFuzzy.arguments.contains(QStringLiteral("--no-whole-file")));
   QVERIFY(!compareFuzzy.arguments.contains(QStringLiteral("--whole-file")));
+  const auto compareExtended =
+      buildCompareSpec(profile, {}, QStringLiteral("rsync"), true, true, false);
+  QVERIFY(compareExtended.arguments.contains(
+      QStringLiteral("--fuzzy-tree-extended")));
+  const auto compareLinked =
+      buildCompareSpec(profile, {}, QStringLiteral("rsync"), true, true, true);
+  QVERIFY(compareLinked.arguments.contains(QStringLiteral("--fuzzy-tree-link")));
+  QVERIFY(!compareLinked.arguments.contains(QStringLiteral("--fuzzy-tree")));
   QVERIFY(!buildCompareSpec(profile).arguments.contains(
       QStringLiteral("--fuzzy-tree")));
   // Either remote endpoint gets the same compare capability flag.
@@ -1216,6 +1248,10 @@ void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
                         QFileDevice::ExeOwner);
   clearCache();
   QVERIFY(supportsFuzzyTree(hiddenHelp));
+  const auto hiddenCaps = fuzzyTreeCapabilities(hiddenHelp);
+  QVERIFY(hiddenCaps.tree);
+  QVERIFY(!hiddenCaps.extended);
+  QVERIFY(!hiddenCaps.link);
 
   // An unpatched binary rejects --fuzzy-tree before showing help.
   QFile unpatched(hiddenHelp);
@@ -1239,6 +1275,50 @@ void CoreTest::fuzzyTreeCapabilityAndFallbackSignature() {
   QVERIFY(!isFuzzyTreeUnknownOption(1, unknown));
   QVERIFY(!isFuzzyTreeUnknownOption(12, QStringLiteral("connection refused")));
   QVERIFY(!isFuzzyTreeUnknownOption(4, QStringLiteral("rsync: --append cannot be used with --fuzzy-tree")));
+  QCOMPARE(rejectedFuzzyTreeOption(
+               12, QStringLiteral("rsync: --fuzzy-tree-link: unknown option")),
+           QStringLiteral("fuzzy-tree-link"));
+  QCOMPARE(rejectedFuzzyTreeOption(
+               12, QStringLiteral("rsync: --fuzzy-tree-extended: unknown option")),
+           QStringLiteral("fuzzy-tree-extended"));
+  QVERIFY(!isFuzzyTreeUnknownOption(
+      12, QStringLiteral("rsync: --fuzzy-tree-link: unknown option")));
+
+  // A fork advertising all three flags is detected separately.
+  const QString forkProgram = dir.path() + QStringLiteral("/fork-rsync");
+  QFile fork(forkProgram);
+  QVERIFY(fork.open(QIODevice::WriteOnly | QIODevice::Text));
+  fork.write("#!/bin/sh\n"
+             "case \"$1\" in\n"
+             "  --fuzzy-tree|--fuzzy-tree-extended|--fuzzy-tree-link)\n"
+             "    echo 'Usage: rsync [OPTION]... SRC DEST'; exit 0 ;;\n"
+             "esac\n");
+  fork.close();
+  fork.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                      QFileDevice::ExeOwner);
+  clearCache();
+  const auto forkCaps = fuzzyTreeCapabilities(forkProgram);
+  QVERIFY(forkCaps.tree);
+  QVERIFY(forkCaps.extended);
+  QVERIFY(forkCaps.link);
+
+  // Long help tokens must not satisfy the exact plain token check.
+  const QString exactProgram = dir.path() + QStringLiteral("/exact-rsync");
+  QFile exact(exactProgram);
+  QVERIFY(exact.open(QIODevice::WriteOnly | QIODevice::Text));
+  exact.write("#!/bin/sh\n"
+              "case \"$1\" in\n"
+              "  --fuzzy-tree|--fuzzy-tree-extended|--fuzzy-tree-link) exit 1 ;;\n"
+              "  --help) echo 'Usage: rsync'; echo '  --fuzzy-tree-link  share inodes' ;;\n"
+              "esac\n");
+  exact.close();
+  exact.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                       QFileDevice::ExeOwner);
+  clearCache();
+  const auto exactCaps = fuzzyTreeCapabilities(exactProgram);
+  QVERIFY(!exactCaps.tree);
+  QVERIFY(!exactCaps.extended);
+  QVERIFY(exactCaps.link);
   clearCache();
 }
 

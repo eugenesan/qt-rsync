@@ -34,6 +34,7 @@ struct TransferOptions {
   DeleteTiming deleteTiming = DeleteTiming::During;
   bool fuzzy = false;
   bool fuzzyTree = false;
+  bool fuzzyTreeLink = false;
   bool copyLinks = false;
   bool wholeFile = false;
   bool relative = false;

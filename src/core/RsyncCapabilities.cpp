@@ -4,13 +4,14 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 namespace qt_rsync::core::capabilities {
 namespace {
 
-QHash<QString, bool>& cache() {
-  static QHash<QString, bool> values;
+QHash<QString, FuzzyTreeCapabilities>& cache() {
+  static QHash<QString, FuzzyTreeCapabilities> values;
   return values;
 }
 
@@ -51,47 +52,69 @@ QString cacheKey(const QString& program) {
 
 }  // namespace
 
-bool supportsFuzzyTree(const QString& program) {
-  const QString key = cacheKey(program);
-  const auto found = cache().constFind(key);
-  if (found != cache().cend()) return found.value();
+namespace {
 
-  const QString executable = resolvedProgram(program);
-  bool capable = false;
+bool helpLists(const QString& option, const QString& helpText) {
+  const QRegularExpression pattern(
+      QStringLiteral("(?m)^\\s*") + QRegularExpression::escape(option) +
+      QStringLiteral("(?![-\\w])"));
+  return pattern.match(helpText).hasMatch();
+}
 
+bool probeOption(const QString& executable, const QString& option,
+                 const QString& helpText) {
   // Validate the option directly instead of trusting the help text: patched
   // and unpatched builds have differed in how (or whether) --help lists it.
   // An accepted option reaches the normal help output; an unknown option is
   // rejected before help runs with a non-zero exit status.
   QProcess optionProbe;
   optionProbe.setProcessChannelMode(QProcess::MergedChannels);
-  optionProbe.start(executable,
-                    QStringList{QStringLiteral("--fuzzy-tree"),
-                                QStringLiteral("--help")});
+  optionProbe.start(executable, QStringList{option, QStringLiteral("--help")});
   if (optionProbe.waitForFinished(5000) &&
       optionProbe.exitStatus() == QProcess::NormalExit &&
       optionProbe.exitCode() == 0) {
     const QString output =
         QString::fromLocal8Bit(optionProbe.readAllStandardOutput());
-    capable = output.contains(QStringLiteral("Usage:")) &&
-              !output.contains(QStringLiteral("unknown option"));
-  }
-
-  if (!capable) {
-    // Fallback for unusual wrappers/builds where combining the option with
-    // --help is rejected but the regular help screen advertises it.
-    QProcess helpProbe;
-    helpProbe.setProcessChannelMode(QProcess::MergedChannels);
-    helpProbe.start(executable, QStringList{QStringLiteral("--help")});
-    if (helpProbe.waitForFinished(5000)) {
-      const QString help =
-          QString::fromLocal8Bit(helpProbe.readAllStandardOutput());
-      capable = help.contains(QStringLiteral("--fuzzy-tree"));
+    if (output.contains(QStringLiteral("Usage:")) &&
+        !output.contains(QStringLiteral("unknown option"))) {
+      return true;
     }
   }
+  // Fallback for wrappers/builds where combining the option with --help is
+  // rejected but the regular help screen advertises the exact token.
+  return helpLists(option, helpText);
+}
 
-  cache().insert(key, capable);
-  return capable;
+}  // namespace
+
+FuzzyTreeCapabilities fuzzyTreeCapabilities(const QString& program) {
+  const QString key = cacheKey(program);
+  const auto found = cache().constFind(key);
+  if (found != cache().cend()) return found.value();
+
+  const QString executable = resolvedProgram(program);
+  QProcess helpProbe;
+  helpProbe.setProcessChannelMode(QProcess::MergedChannels);
+  helpProbe.start(executable, QStringList{QStringLiteral("--help")});
+  QString helpText;
+  if (helpProbe.waitForFinished(5000)) {
+    helpText = QString::fromLocal8Bit(helpProbe.readAllStandardOutput());
+  }
+  bool tree = probeOption(executable, QStringLiteral("--fuzzy-tree"), helpText);
+  bool extended =
+      probeOption(executable, QStringLiteral("--fuzzy-tree-extended"), helpText);
+  bool link =
+      probeOption(executable, QStringLiteral("--fuzzy-tree-link"), helpText);
+  FuzzyTreeCapabilities capabilities;
+  capabilities.tree = tree;
+  capabilities.extended = extended;
+  capabilities.link = link;
+  cache().insert(key, capabilities);
+  return capabilities;
+}
+
+bool supportsFuzzyTree(const QString& program) {
+  return fuzzyTreeCapabilities(program).tree;
 }
 
 QString versionLine(const QString& program) {
@@ -117,9 +140,17 @@ void clearCache() {
   versionCache().clear();
 }
 
+QString rejectedFuzzyTreeOption(int exitCode, const QString& stderrText) {
+  if (exitCode != 4 && exitCode != 12) return {};
+  const QRegularExpression pattern(
+      QStringLiteral("--(fuzzy-tree(?:-extended|-link)?): unknown option"));
+  const QRegularExpressionMatch match = pattern.match(stderrText);
+  return match.hasMatch() ? match.captured(1) : QString();
+}
+
 bool isFuzzyTreeUnknownOption(int exitCode, const QString& stderrText) {
-  if (exitCode != 4 && exitCode != 12) return false;
-  return stderrText.contains(QStringLiteral("--fuzzy-tree: unknown option"));
+  return rejectedFuzzyTreeOption(exitCode, stderrText) ==
+         QStringLiteral("fuzzy-tree");
 }
 
 }  // namespace qt_rsync::core::capabilities

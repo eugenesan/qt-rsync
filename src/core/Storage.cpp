@@ -263,6 +263,8 @@ QString profileToJson(const SyncProfile& profile) {
                   timingName(profile.transfer.deleteTiming));
   transfer.insert(QStringLiteral("fuzzy"), profile.transfer.fuzzy);
   transfer.insert(QStringLiteral("fuzzy_tree"), profile.transfer.fuzzyTree);
+  transfer.insert(QStringLiteral("fuzzy_tree_link"),
+                  profile.transfer.fuzzyTreeLink);
   transfer.insert(QStringLiteral("copy_links"), profile.transfer.copyLinks);
   transfer.insert(QStringLiteral("whole_file"), profile.transfer.wholeFile);
   transfer.insert(QStringLiteral("relative"), profile.transfer.relative);
@@ -343,6 +345,8 @@ SyncProfile profileFromJson(const QString& payload, QString* diagnostic) {
       timingFrom(transfer.value(QStringLiteral("delete_timing")).toString());
   profile.transfer.fuzzy = transfer.value(QStringLiteral("fuzzy")).toBool();
   profile.transfer.fuzzyTree = transfer.value(QStringLiteral("fuzzy_tree")).toBool();
+  profile.transfer.fuzzyTreeLink =
+      transfer.value(QStringLiteral("fuzzy_tree_link")).toBool();
   profile.transfer.copyLinks = transfer.value(QStringLiteral("copy_links")).toBool();
   profile.transfer.wholeFile = transfer.value(QStringLiteral("whole_file")).toBool();
   profile.transfer.relative = transfer.value(QStringLiteral("relative")).toBool();

@@ -131,8 +131,20 @@ ProcessSpec processSpec(const SyncProfile& profile, QStringList arguments,
   return spec;
 }
 
+QString fuzzyTreeOption(const SyncProfile& profile, bool fuzzyTree,
+                        bool fuzzyTreeExtended, bool fuzzyTreeLink) {
+  if (!fuzzyTree || !profile.transfer.fuzzyTree) return {};
+  if (fuzzyTreeLink && profile.transfer.fuzzyTreeLink) {
+    // --fuzzy-tree-link implies --fuzzy-tree-extended and --fuzzy-tree.
+    return QStringLiteral("--fuzzy-tree-link");
+  }
+  if (fuzzyTreeExtended) return QStringLiteral("--fuzzy-tree-extended");
+  return QStringLiteral("--fuzzy-tree");
+}
+
 QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
-                          bool fuzzyTree, bool dryRun) {
+                          bool fuzzyTree, bool fuzzyTreeExtended,
+                          bool fuzzyTreeLink, bool dryRun) {
   QStringList args;
   if (dryRun) args << QStringLiteral("--dry-run");
   args << QStringLiteral("--itemize-changes")
@@ -142,10 +154,12 @@ QStringList syncArguments(const SyncProfile& profile, const QString& filterFile,
   if (hasRemoteEndpoint(profile)) {
     args << QStringLiteral("-e") << remoteShellArgument();
   }
-  const bool fuzzyTreeEffective = fuzzyTree && profile.transfer.fuzzyTree;
   if (profile.transfer.fuzzy) args << QStringLiteral("--fuzzy");
+  const QString treeOption =
+      fuzzyTreeOption(profile, fuzzyTree, fuzzyTreeExtended, fuzzyTreeLink);
+  const bool fuzzyTreeEffective = !treeOption.isEmpty();
   if (fuzzyTreeEffective) {
-    args << QStringLiteral("--fuzzy-tree") << QStringLiteral("--info=copy1");
+    args << treeOption << QStringLiteral("--info=copy1");
   }
   // Ask rsync to name each backup it makes ("backed up X to Y"). The lines
   // reach the raw log and the live-output window; they are not journaled.
@@ -235,7 +249,8 @@ QString ProcessSpec::shellCommand() const {
 }
 
 ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFile,
-                             const QString& rsyncProgram, bool fuzzyTree) {
+                             const QString& rsyncProgram, bool fuzzyTree,
+                             bool fuzzyTreeExtended, bool fuzzyTreeLink) {
   QStringList args{QStringLiteral("--dry-run"),
                    QStringLiteral("--itemize-changes"),
                    QStringLiteral("--info=progress2"),
@@ -243,9 +258,11 @@ ProcessSpec buildCompareSpec(const SyncProfile& profile, const QString& filterFi
   if (hasRemoteEndpoint(profile)) {
     args << QStringLiteral("-e") << remoteShellArgument();
   }
-  const bool fuzzyTreeEffective = fuzzyTree && profile.transfer.fuzzyTree;
+  const QString treeOption =
+      fuzzyTreeOption(profile, fuzzyTree, fuzzyTreeExtended, fuzzyTreeLink);
+  const bool fuzzyTreeEffective = !treeOption.isEmpty();
   if (fuzzyTreeEffective) {
-    args << QStringLiteral("--fuzzy-tree") << QStringLiteral("--info=copy1");
+    args << treeOption << QStringLiteral("--info=copy1");
   }
   args << commonArguments(profile, filterFile, fuzzyTreeEffective);
   // A one-way preview inventories destination-only objects even when the
@@ -263,9 +280,12 @@ ProcessSpec buildVerifySpec(const SyncProfile& profile, const QString& filterFil
 
 ProcessSpec buildSyncSpec(const SyncProfile& profile, const QString& filterFile,
                           const QString& rsyncProgram, bool fuzzyTree,
-                          bool dryRun) {
+                          bool dryRun, bool fuzzyTreeExtended,
+                          bool fuzzyTreeLink) {
   return processSpec(
-      profile, syncArguments(profile, filterFile, fuzzyTree, dryRun),
+      profile,
+      syncArguments(profile, filterFile, fuzzyTree, fuzzyTreeExtended,
+                    fuzzyTreeLink, dryRun),
       rsyncProgram);
 }
 
@@ -284,9 +304,12 @@ ProcessSpec buildInventorySpec(const SyncProfile& profile, const Endpoint& endpo
 
 QStringList buildSyncArgv(const SyncProfile& profile, const QString& filterFile,
                           const QString& rsyncProgram, bool fuzzyTree,
-                          bool dryRun) {
+                          bool dryRun, bool fuzzyTreeExtended,
+                          bool fuzzyTreeLink) {
   return processSpec(
-             profile, syncArguments(profile, filterFile, fuzzyTree, dryRun),
+             profile,
+             syncArguments(profile, filterFile, fuzzyTree, fuzzyTreeExtended,
+                           fuzzyTreeLink, dryRun),
              rsyncProgram)
       .argv();
 }

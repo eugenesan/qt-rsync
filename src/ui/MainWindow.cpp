@@ -573,7 +573,9 @@ class MainWindow::Private {
   // --rsync-path in applyStartupOptions(). Passed to every command builder.
   QString rsyncProgram = QStringLiteral("rsync");
   bool fuzzyTreeRequested = false;
-  bool fuzzyTreeRetried = false;
+  bool fuzzyTreeExtendedRequested = false;
+  bool fuzzyTreeLinkRequested = false;
+  QSet<QString> fuzzyTreeRetriedStages;
   // Optional preview run started from the review dialog. On success the real
   // synchronization follows with the stored spec.
   bool syncDryRun = false;
@@ -586,6 +588,8 @@ class MainWindow::Private {
   bool logReplacesComparison = false;
   QVector<QString> actionColours;
   bool fuzzyTreeUnavailable = false;
+  bool fuzzyTreeExtendedUnavailable = false;
+  bool fuzzyTreeLinkUnavailable = false;
   // Advisory basis matches from the current synchronization, journaled as
   // one aggregate line when the run ends.
   int treeBasisLinks = 0;
@@ -697,9 +701,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
     const QString source = d_->source->text();
     d_->source->setText(d_->destination->text());
     d_->destination->setText(source);
-    d_->fuzzyTreeUnavailable = false;
-    d_->fuzzyTreeRequested = false;
-    d_->fuzzyTreeRetried = false;
+    resetFuzzyTreeState();
   });
   toolbarLayout->addWidget(swapButton);
 
@@ -1172,9 +1174,7 @@ MainWindow::MainWindow(const app::StartupOptions& startupOptions, QWidget* paren
         d_->rsyncProgram = program.trimmed().isEmpty()
                                ? QStringLiteral("rsync") : program.trimmed();
         core::capabilities::clearCache();
-        d_->fuzzyTreeUnavailable = false;
-        d_->fuzzyTreeRequested = false;
-        d_->fuzzyTreeRetried = false;
+        resetFuzzyTreeState();
       }
       reportRsyncProgram();
       refreshDiagnosticsSettings();
@@ -2109,9 +2109,7 @@ void MainWindow::applyStartupOptions(const app::StartupOptions& options) {
   // the option was not given.
   if (!options.rsyncPath.isEmpty()) {
     d_->rsyncProgram = options.rsyncPath;
-    d_->fuzzyTreeUnavailable = false;
-    d_->fuzzyTreeRequested = false;
-    d_->fuzzyTreeRetried = false;
+    resetFuzzyTreeState();
   }
   reportRsyncProgram();
   // "update" is the default value, so it overrides only when given; any
@@ -2547,11 +2545,17 @@ void MainWindow::startCompare() {
     warnMissingLocalDirectories(missing, QStringLiteral("Comparison"));
     return;
   }
-  const bool useFuzzyTree = fuzzyTreeEnabled();
+  bool useFuzzyTree = false;
+  bool useFuzzyExtended = false;
+  bool useFuzzyLink = false;
+  resolveFuzzyTree(&useFuzzyTree, &useFuzzyExtended, &useFuzzyLink);
   d_->fuzzyTreeRequested = useFuzzyTree;
-  d_->fuzzyTreeRetried = false;
+  d_->fuzzyTreeExtendedRequested = useFuzzyExtended;
+  d_->fuzzyTreeLinkRequested = useFuzzyLink;
+  d_->fuzzyTreeRetriedStages.clear();
   const core::ProcessSpec spec = core::buildCompareSpec(
-      d_->profile, {}, d_->rsyncProgram, useFuzzyTree);
+      d_->profile, {}, d_->rsyncProgram, useFuzzyTree, useFuzzyExtended,
+      useFuzzyLink);
   if (refuseToStart(spec)) return;
   d_->pendingComparedKey = comparisonKey();
   d_->destinationListingCache.clear();
@@ -2625,21 +2629,20 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
   d_->compareScanned = 0;
   d_->progress->setRange(0, 100);
   d_->progress->hide();
-  if (d_->fuzzyTreeRequested && !d_->fuzzyTreeRetried &&
-      core::capabilities::isFuzzyTreeUnknownOption(exitCode, stderr)) {
-    // The remote receiver rejected the option during the compare dry run.
-    // Retry once without it and remember the peer for this session so the
-    // synchronization dialog omits it too.
-    d_->fuzzyTreeRetried = true;
-    d_->fuzzyTreeUnavailable = true;
-    d_->fuzzyTreeRequested = false;
-    appendJournalLine(QStringLiteral(
-        "Remote rsync does not support tree-basis detection; repeating the "
-        "comparison without it."));
-    setStatus(QStringLiteral(
-        "Remote rsync has no --fuzzy-tree; repeating the comparison without it."));
-    const core::ProcessSpec retry =
-        core::buildCompareSpec(d_->profile, {}, d_->rsyncProgram, false);
+  const QString stage =
+      core::capabilities::rejectedFuzzyTreeOption(exitCode, stderr);
+  QString rejectionJournal;
+  QString rejectionStatus;
+  if (handleFuzzyTreeRejection(stage, true, false, &rejectionJournal,
+                               &rejectionStatus)) {
+    // The remote receiver rejected a fuzzy-tree stage during the compare dry
+    // run. Retry at the next lower stage and remember the peer for this
+    // session so the synchronization dialog omits it too.
+    appendJournalLine(rejectionJournal);
+    setStatus(rejectionStatus);
+    const core::ProcessSpec retry = core::buildCompareSpec(
+        d_->profile, {}, d_->rsyncProgram, d_->fuzzyTreeRequested,
+        d_->fuzzyTreeExtendedRequested, d_->fuzzyTreeLinkRequested);
     if (refuseToStart(retry)) return;
     d_->destinationListingCache.clear();
     setProcessEnvironment(retry, d_->compareProcess);
@@ -2664,8 +2667,8 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
     d_->progress->setRange(0, 0);
     d_->progress->setValue(0);
     d_->progress->show();
-    setProgressStatus(
-        QStringLiteral("Comparing... (retry without --fuzzy-tree)"));
+    setProgressStatus(QStringLiteral("Comparing... (retry without --%1)")
+                          .arg(stage));
     d_->pauseButton->setChecked(false);
     startRsyncProcess(d_->compareProcess, retry);
     return;
@@ -2677,10 +2680,13 @@ void MainWindow::onCompareFinished(int exitCode, QProcess::ExitStatus status) {
                                      : stderr.trimmed()));
     return;
   }
-  if (d_->fuzzyTreeRequested && !d_->fuzzyTreeRetried &&
-      (d_->profile.source.kind == core::EndpointKind::Ssh ||
+  if ((d_->profile.source.kind == core::EndpointKind::Ssh ||
        d_->profile.destination.kind == core::EndpointKind::Ssh)) {
-    appendJournalLine(QStringLiteral("Remote rsync --fuzzy-tree: supported"));
+    const QString option = activeFuzzyTreeOption();
+    if (!option.isEmpty()) {
+      appendJournalLine(
+          QStringLiteral("Remote rsync %1: supported").arg(option));
+    }
   }
 
   // Parse: journal the dry-run timings, then parse the rsync output.
@@ -3290,10 +3296,8 @@ void MainWindow::finishComparison() {
 void MainWindow::onLocationChanged() {
   if (!d_->suppressLocationStale) {
     // A different endpoint may be a different remote rsync; re-evaluate the
-    // --fuzzy-tree fallback on the next run instead of reusing an old answer.
-    d_->fuzzyTreeUnavailable = false;
-    d_->fuzzyTreeRequested = false;
-    d_->fuzzyTreeRetried = false;
+    // fuzzy-tree fallbacks on the next run instead of reusing old answers.
+    resetFuzzyTreeState();
   }
   if (d_->suppressLocationStale || d_->changes.isEmpty()) return;
   refreshStaleness(QStringLiteral("locations changed"),
@@ -3504,17 +3508,24 @@ void MainWindow::synchronize() {
   d_->filterFile->write(core::decisionFilterText(d_->plan).toUtf8());
   d_->filterFile->flush();
 
-  const bool useFuzzyTree = fuzzyTreeEnabled();
+  bool useFuzzyTree = false;
+  bool useFuzzyExtended = false;
+  bool useFuzzyLink = false;
+  resolveFuzzyTree(&useFuzzyTree, &useFuzzyExtended, &useFuzzyLink);
   d_->fuzzyTreeRequested = useFuzzyTree;
-  d_->fuzzyTreeRetried = false;
+  d_->fuzzyTreeExtendedRequested = useFuzzyExtended;
+  d_->fuzzyTreeLinkRequested = useFuzzyLink;
+  d_->fuzzyTreeRetriedStages.clear();
   const core::ProcessSpec spec = core::buildSyncSpec(
-      d_->profile, d_->filterFile->fileName(), d_->rsyncProgram, useFuzzyTree);
+      d_->profile, d_->filterFile->fileName(), d_->rsyncProgram, useFuzzyTree,
+      false, useFuzzyExtended, useFuzzyLink);
   if (refuseToStart(spec)) return;
   updateBackupStatus();
 
   SyncDialog dialog(d_->profile, d_->plan, d_->filterFile->fileName(), this,
                     d_->verified, d_->verifiedByDryRun, d_->rsyncProgram,
-                    useFuzzyTree, logDocked());
+                    useFuzzyTree, useFuzzyExtended, useFuzzyLink,
+                    logDocked());
   // Verify lives here. With verification enabled in Settings it is
   // required: Synchronize Now waits for a successful Verify.
   {
@@ -3546,7 +3557,8 @@ void MainWindow::synchronize() {
     // pass --dry-run to setsid instead of to rsync.
     const core::ProcessSpec dry = core::buildSyncSpec(
         d_->profile, d_->filterFile->fileName(), d_->rsyncProgram,
-        d_->fuzzyTreeRequested, true);
+        d_->fuzzyTreeRequested, true, d_->fuzzyTreeExtendedRequested,
+        d_->fuzzyTreeLinkRequested);
     d_->syncDryRun = true;
     d_->syncing = false;
     d_->verifying = false;
@@ -3730,29 +3742,22 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     if (!stderr.isEmpty()) detail += QLatin1Char(' ') + stderr;
     return detail;
   };
-  if ((d_->syncing || d_->syncDryRun) && d_->fuzzyTreeRequested &&
-      !d_->fuzzyTreeRetried &&
-      core::capabilities::isFuzzyTreeUnknownOption(exitCode, stderr)) {
+  const QString rejectedStage =
+      core::capabilities::rejectedFuzzyTreeOption(exitCode, stderr);
+  const bool dryRun = d_->syncDryRun;
+  QString rejectionJournal;
+  QString rejectionStatus;
+  if ((d_->syncing || dryRun) &&
+      handleFuzzyTreeRejection(rejectedStage, false, dryRun,
+                               &rejectionJournal, &rejectionStatus)) {
     // The remote receiver rejected the forwarded option before any transfer.
-    // Retry exactly once without it and remember the peer for this session.
-    const bool dryRun = d_->syncDryRun;
-    d_->fuzzyTreeRetried = true;
-    d_->fuzzyTreeUnavailable = true;
-    d_->fuzzyTreeRequested = false;
-    appendJournalLine(
-        dryRun
-            ? QStringLiteral("Remote rsync does not support tree-basis "
-                             "detection; repeating the dry run without it.")
-            : QStringLiteral("Remote rsync does not support tree-basis "
-                             "detection; repeating without it."));
-    setStatus(dryRun
-                  ? QStringLiteral("Remote rsync has no --fuzzy-tree; repeating "
-                                   "the dry run without it.")
-                  : QStringLiteral("Remote rsync has no --fuzzy-tree; repeating "
-                                   "without it."));
+    // Retry at the next lower stage and remember the peer for this session.
+    appendJournalLine(rejectionJournal);
+    setStatus(rejectionStatus);
     const core::ProcessSpec retry = core::buildSyncSpec(
-        d_->profile, d_->filterFile->fileName(), d_->rsyncProgram, false,
-        dryRun);
+        d_->profile, d_->filterFile->fileName(), d_->rsyncProgram,
+        d_->fuzzyTreeRequested, dryRun, d_->fuzzyTreeExtendedRequested,
+        d_->fuzzyTreeLinkRequested);
     setProcessEnvironment(retry, d_->operationProcess);
     d_->operationStdout.clear();
     d_->operationStderr.clear();
@@ -3762,14 +3767,13 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     d_->progress->show();
     d_->progress->setValue(0);
     setProgressStatus(
-        dryRun
-            ? QStringLiteral("Synchronization dry run... "
-                             "(retry without --fuzzy-tree)")
-            : QStringLiteral("Synchronizing... (retry without --fuzzy-tree)"));
+        (dryRun ? QStringLiteral("Synchronization dry run... ")
+                : QStringLiteral("Synchronizing... ")) +
+        QStringLiteral("(retry without --%1)").arg(rejectedStage));
     if (d_->liveOutputWindow != nullptr) {
       d_->liveOutputWindow->appendLine(QString());
       d_->liveOutputWindow->appendLine(
-          QStringLiteral("--- retry without --fuzzy-tree ---"));
+          QStringLiteral("--- retry without --%1 ---").arg(rejectedStage));
       d_->liveOutputWindow->appendLine(QStringLiteral("$ ") +
                                        retry.shellCommand());
     }
@@ -3782,9 +3786,12 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
   }
   if ((d_->syncing || d_->syncDryRun) && ok &&
       (d_->profile.source.kind == core::EndpointKind::Ssh ||
-       d_->profile.destination.kind == core::EndpointKind::Ssh) &&
-      d_->fuzzyTreeRequested && !d_->fuzzyTreeRetried) {
-    appendJournalLine(QStringLiteral("Remote rsync --fuzzy-tree: supported"));
+       d_->profile.destination.kind == core::EndpointKind::Ssh)) {
+    const QString option = activeFuzzyTreeOption();
+    if (!option.isEmpty()) {
+      appendJournalLine(
+          QStringLiteral("Remote rsync %1: supported").arg(option));
+    }
   }
   if (d_->syncDryRun) {
     d_->syncDryRun = false;
@@ -3799,8 +3806,7 @@ void MainWindow::onOperationFinished(int exitCode, QProcess::ExitStatus status) 
     appendJournalLine(QStringLiteral(
         "Synchronization dry run complete; no files were written."));
     const bool omittedFuzzyTree =
-        d_->fuzzyTreeRetried && d_->fuzzyTreeUnavailable &&
-        d_->profile.transfer.fuzzyTree;
+        d_->fuzzyTreeUnavailable && d_->profile.transfer.fuzzyTree;
     setStatus(
         omittedFuzzyTree
             ? QStringLiteral("Dry run complete: no files were written. "
@@ -4873,9 +4879,7 @@ void MainWindow::applyLoadedProfile(const core::SyncProfile& profile,
   // is journaled once; the profile itself is neither converted nor re-saved.
   if (!diagnostic.isEmpty()) appendJournalLine(diagnostic);
   d_->profile = profile;
-  d_->fuzzyTreeUnavailable = false;
-  d_->fuzzyTreeRequested = false;
-  d_->fuzzyTreeRetried = false;
+  resetFuzzyTreeState();
   d_->suppressLocationStale = true;
   d_->source->setText(d_->profile.source.rsyncOperand());
   d_->destination->setText(d_->profile.destination.rsyncOperand());
@@ -5385,14 +5389,129 @@ void MainWindow::refreshDiagnosticsSettings() {
       settings.value(QStringLiteral("logging/size_warning_mb"), 1024).toInt();
 }
 
+void MainWindow::resetFuzzyTreeState() {
+  d_->fuzzyTreeUnavailable = false;
+  d_->fuzzyTreeExtendedUnavailable = false;
+  d_->fuzzyTreeLinkUnavailable = false;
+  d_->fuzzyTreeRequested = false;
+  d_->fuzzyTreeExtendedRequested = false;
+  d_->fuzzyTreeLinkRequested = false;
+  d_->fuzzyTreeRetriedStages.clear();
+}
+
+void MainWindow::resolveFuzzyTree(bool* tree, bool* extended, bool* link) const {
+  if (tree != nullptr) *tree = false;
+  if (extended != nullptr) *extended = false;
+  if (link != nullptr) *link = false;
+  const auto& transfer = d_->profile.transfer;
+  if (!transfer.fuzzyTree || d_->fuzzyTreeUnavailable) return;
+  const auto capabilities = core::capabilities::fuzzyTreeCapabilities(d_->rsyncProgram);
+  if (!capabilities.tree) return;
+  if (tree != nullptr) *tree = true;
+  if (extended != nullptr) {
+    *extended = capabilities.extended && !d_->fuzzyTreeExtendedUnavailable;
+  }
+  if (link != nullptr) {
+    *link = transfer.fuzzyTreeLink && capabilities.link &&
+            !d_->fuzzyTreeLinkUnavailable &&
+            !d_->fuzzyTreeExtendedUnavailable;
+  }
+}
+
 bool MainWindow::fuzzyTreeEnabled() const {
-  if (!d_->profile.transfer.fuzzyTree || d_->fuzzyTreeUnavailable) {
+  bool tree = false;
+  resolveFuzzyTree(&tree, nullptr, nullptr);
+  return tree;
+}
+
+bool MainWindow::fuzzyTreeStageActive(const QString& stage) const {
+  if (stage == QLatin1String("fuzzy-tree-link")) return d_->fuzzyTreeLinkRequested;
+  if (stage == QLatin1String("fuzzy-tree-extended")) {
+    return d_->fuzzyTreeExtendedRequested;
+  }
+  if (stage == QLatin1String("fuzzy-tree")) return d_->fuzzyTreeRequested;
+  return false;
+}
+
+bool MainWindow::handleFuzzyTreeRejection(const QString& stage, bool comparison,
+                                          bool dryRun, QString* journalLine,
+                                          QString* statusLine) {
+  if (stage.isEmpty() || d_->fuzzyTreeRetriedStages.contains(stage) ||
+      !fuzzyTreeStageActive(stage)) {
     return false;
   }
-  // The profile is an explicit request; the local binary must still support
-  // the option. A push to an unpatched remote is handled by the one-retry
-  // fallback in onOperationFinished().
-  return core::capabilities::supportsFuzzyTree(d_->rsyncProgram);
+  d_->fuzzyTreeRetriedStages.insert(stage);
+  const QString repeatTarget = comparison
+                                   ? QStringLiteral("the comparison ")
+                                   : (dryRun ? QStringLiteral("the dry run ")
+                                             : QString());
+  if (stage == QLatin1String("fuzzy-tree-link")) {
+    d_->fuzzyTreeLinkRequested = false;
+    d_->fuzzyTreeLinkUnavailable = true;
+    if (journalLine != nullptr) {
+      *journalLine = QStringLiteral(
+          "Remote rsync lacks --fuzzy-tree-link; repeating without inode sharing.");
+    }
+    if (statusLine != nullptr) {
+      *statusLine = QStringLiteral(
+                        "Remote rsync has no --fuzzy-tree-link; repeating "
+                        "%1without inode sharing.")
+                        .arg(repeatTarget);
+    }
+  } else if (stage == QLatin1String("fuzzy-tree-extended")) {
+    d_->fuzzyTreeExtendedRequested = false;
+    d_->fuzzyTreeExtendedUnavailable = true;
+    if (d_->fuzzyTreeLinkRequested) {
+      d_->fuzzyTreeLinkRequested = false;
+      d_->fuzzyTreeLinkUnavailable = true;
+    }
+    if (journalLine != nullptr) {
+      *journalLine = QStringLiteral(
+          "Remote rsync lacks --fuzzy-tree-extended; repeating without "
+          "extended behavior.");
+    }
+    if (statusLine != nullptr) {
+      *statusLine = QStringLiteral(
+                        "Remote rsync has no --fuzzy-tree-extended; repeating "
+                        "%1without extended behavior.")
+                        .arg(repeatTarget);
+    }
+  } else {
+    d_->fuzzyTreeRequested = false;
+    d_->fuzzyTreeExtendedRequested = false;
+    d_->fuzzyTreeLinkRequested = false;
+    d_->fuzzyTreeUnavailable = true;
+    if (journalLine != nullptr) {
+      *journalLine = QStringLiteral(
+                         "Remote rsync does not support tree-basis detection; "
+                         "repeating %1without it.")
+                         .arg(repeatTarget);
+    }
+    if (statusLine != nullptr) {
+      *statusLine = QStringLiteral(
+                        "Remote rsync has no --fuzzy-tree; repeating "
+                        "%1without it.")
+                        .arg(repeatTarget);
+    }
+  }
+  return true;
+}
+
+QString MainWindow::activeFuzzyTreeOption() const {
+  if (!d_->fuzzyTreeRequested) return {};
+  if (d_->fuzzyTreeLinkRequested &&
+      !d_->fuzzyTreeRetriedStages.contains(QStringLiteral("fuzzy-tree-link"))) {
+    return QStringLiteral("--fuzzy-tree-link");
+  }
+  if (d_->fuzzyTreeExtendedRequested &&
+      !d_->fuzzyTreeRetriedStages.contains(
+          QStringLiteral("fuzzy-tree-extended"))) {
+    return QStringLiteral("--fuzzy-tree-extended");
+  }
+  if (!d_->fuzzyTreeRetriedStages.contains(QStringLiteral("fuzzy-tree"))) {
+    return QStringLiteral("--fuzzy-tree");
+  }
+  return {};
 }
 
 void MainWindow::recordTreeBasis(const core::TreeBasis& basis) {
@@ -5460,11 +5579,19 @@ void MainWindow::reportRsyncProgram() {
   if (!version.isEmpty()) {
     appendJournalLine(QStringLiteral("rsync version: %1").arg(version));
   }
-  appendJournalLine(
-      QStringLiteral("Local rsync --fuzzy-tree: %1")
-          .arg(core::capabilities::supportsFuzzyTree(d_->rsyncProgram)
-                   ? QStringLiteral("supported")
-                   : QStringLiteral("not supported")));
+  const auto capabilities =
+      core::capabilities::fuzzyTreeCapabilities(d_->rsyncProgram);
+  for (const auto& entry :
+       QList<QPair<QString, bool>>{
+           {QStringLiteral("--fuzzy-tree"), capabilities.tree},
+           {QStringLiteral("--fuzzy-tree-extended"), capabilities.extended},
+           {QStringLiteral("--fuzzy-tree-link"), capabilities.link}}) {
+    appendJournalLine(
+        QStringLiteral("Local rsync %1: %2")
+            .arg(entry.first,
+                 entry.second ? QStringLiteral("supported")
+                              : QStringLiteral("not supported")));
+  }
 }
 
 void MainWindow::flushSettings() {
@@ -5779,11 +5906,10 @@ void MainWindow::editProfileSection(const QString& section) {
   const core::SyncProfile updated = dialog.profile();
   const bool fuzzyTreeOptionChanged =
       d_->profile.transfer.fuzzyTree != updated.transfer.fuzzyTree ||
+      d_->profile.transfer.fuzzyTreeLink != updated.transfer.fuzzyTreeLink ||
       d_->profile.transfer.wholeFile != updated.transfer.wholeFile;
   if (fuzzyTreeOptionChanged) {
-    d_->fuzzyTreeUnavailable = false;
-    d_->fuzzyTreeRequested = false;
-    d_->fuzzyTreeRetried = false;
+    resetFuzzyTreeState();
   }
   // Everything the editor can change. The conflict policy was never copied
   // back, and the editor opened from the Backup menu also dropped filter

@@ -65,8 +65,17 @@ class MainWindow : public QMainWindow {
   void flushSettings();
   void refreshDiagnosticsSettings();
   // True when the profile requests --fuzzy-tree and the local rsync supports
-  // it (a remote push is covered by the one-retry fallback).
+  // it (compatibility wrapper for the resolved tree flag).
   [[nodiscard]] bool fuzzyTreeEnabled() const;
+  // Resolved active fuzzy-tree mode after local capabilities and session
+  // remote-rejection state.
+  void resolveFuzzyTree(bool* tree, bool* extended, bool* link) const;
+  void resetFuzzyTreeState();
+  bool fuzzyTreeStageActive(const QString& stage) const;
+  bool handleFuzzyTreeRejection(const QString& stage, bool comparison,
+                                bool dryRun, QString* journalLine,
+                                QString* statusLine);
+  [[nodiscard]] QString activeFuzzyTreeOption() const;
   void recordTreeBasis(const core::TreeBasis& basis);
   void journalTreeBasisSummary();
   void reportRsyncProgram();

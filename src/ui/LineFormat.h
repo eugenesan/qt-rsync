@@ -66,14 +66,19 @@ inline QTextCharFormat logLineFormat(const QString& line,
     return format;
   }
 
-  if (line.contains(QStringLiteral("--fuzzy-tree: supported"),
-                    Qt::CaseInsensitive)) {
+  const bool fuzzyOption =
+      line.contains(QStringLiteral("--fuzzy-tree"),
+                    Qt::CaseInsensitive);
+  if (fuzzyOption &&
+      line.contains(QStringLiteral(": supported"), Qt::CaseInsensitive)) {
     setColour(QColor(QStringLiteral("#15803D")));
     return format;
   }
-  if (line.contains(QStringLiteral("--fuzzy-tree: not supported"),
-                    Qt::CaseInsensitive) ||
+  if ((fuzzyOption &&
+       line.contains(QStringLiteral(": not supported"), Qt::CaseInsensitive)) ||
       line.contains(QStringLiteral("does not support tree-basis detection"),
+                    Qt::CaseInsensitive) ||
+      line.contains(QStringLiteral("lacks --fuzzy-tree"),
                     Qt::CaseInsensitive)) {
     setColour(QColor(QStringLiteral("#B45309")));
     return format;

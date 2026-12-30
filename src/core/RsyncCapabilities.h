@@ -4,13 +4,19 @@
 
 namespace qt_rsync::core::capabilities {
 
-// True when the executable supports --fuzzy-tree. Validate the option
-// directly with `rsync --fuzzy-tree --help` rather than relying on the
-// help text listing it; fall back to the normal help text only for unusual
-// wrappers where combining the option with --help is rejected. --version
-// reports the same number and protocol for patched and unpatched builds.
-// Results are cached by resolved path + file identity; clearCache() is for
-// tests and for a program replaced while the application is running.
+struct FuzzyTreeCapabilities {
+  bool tree = false;
+  bool extended = false;
+  bool link = false;
+};
+
+// Probe `--fuzzy-tree`, `--fuzzy-tree-extended` and `--fuzzy-tree-link`
+// directly with `rsync --OPTION --help`; fall back to exact option tokens in
+// the normal help text only for unusual wrappers. Results are cached by
+// resolved path + file identity. --version reports the same number and
+// protocol for patched and unpatched builds.
+[[nodiscard]] FuzzyTreeCapabilities fuzzyTreeCapabilities(const QString& program);
+// Compatibility wrapper for the plain tree support bit.
 [[nodiscard]] bool supportsFuzzyTree(const QString& program);
 // First line of `rsync --version`, e.g. "rsync  version 3.5.2  protocol
 // version 33". Cached like the capability probe; empty when it cannot run.
@@ -22,9 +28,14 @@ namespace qt_rsync::core::capabilities {
 void clearCache();
 
 // A remote receiver without the patch rejects the forwarded flag before any
-// transfer. Key on that message rather than on the exit code alone: 12 is the
-// usual ssh client code and 4 the daemon one, while other failures can also
-// use those codes.
+// transfer. Returns the option name without leading "--" ("fuzzy-tree",
+// "fuzzy-tree-extended" or "fuzzy-tree-link"), or an empty string. Key on
+// that message rather than on the exit code alone: 12 is the usual ssh
+// client code and 4 the daemon one, while other failures can also use those
+// codes.
+[[nodiscard]] QString rejectedFuzzyTreeOption(int exitCode,
+                                              const QString& stderrText);
+// Compatibility wrapper: true only for plain --fuzzy-tree rejections.
 [[nodiscard]] bool isFuzzyTreeUnknownOption(int exitCode,
                                             const QString& stderrText);
 

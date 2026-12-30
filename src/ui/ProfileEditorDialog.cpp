@@ -169,9 +169,8 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            profile.transfer.inplace,
            [this](bool on) { profile_.transfer.inplace = on; },
            QStringLiteral("--inplace\nWrite updated files directly instead "
-                          "of replacing them. With --fuzzy-tree, identical "
-                          "files are copied rather than linked and "
-                          "verify-then-link is skipped."));
+                          "of replacing them. With --fuzzy-tree-link, exact "
+                          "matches are not linked in place."));
   auto* fuzzyRow = new QHBoxLayout();
   fuzzyRow->addWidget(new QLabel(QStringLiteral("Fuzzy basis:"), options));
   fuzzy_ = new QComboBox(options);
@@ -187,18 +186,22 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   fuzzy_->setToolTip(QStringLiteral(
       "--fuzzy looks only in the file's own directory. --fuzzy-tree searches "
       "the whole destination tree and needs a patched rsync; the startup "
-      "journal reports whether the selected binary supports it. Both tries "
-      "the tree first and falls back to --fuzzy. Both is rarely needed: the "
-      "tree search also covers the same directory, except when a "
-      "same-directory basis is more than 4x smaller or larger (for example a "
-      "rotating log that grew a lot), or when alternate basis trees are "
-      "configured with --compare-dest/--copy-dest/--link-dest and -yy "
-      "(qt-rsync does not set those).\n\n"
+      "journal reports whether the selected binary supports it (and its "
+      "extended/link variants). Both tries the tree first and falls back to "
+      "--fuzzy. Both is rarely needed: the tree search also covers the same "
+      "directory, except when a same-directory basis is more than 4x smaller "
+      "or larger (for example a rotating log that grew a lot), or when "
+      "alternate basis trees are configured with --compare-dest/--copy-dest/"
+      "--link-dest and -yy (qt-rsync does not set those).\n\n"
       "Selecting --fuzzy or Both forces Delete timing to After, so a "
       "same-directory basis is not removed before use. The destination can "
       "temporarily hold both old and new data, up to about twice its size "
       "(plus backups), until the final delete. --fuzzy-tree alone keeps the "
-      "selected delete timing and defers only the deletion of bases it uses."));
+      "selected delete timing and defers only the deletion of bases it uses.\n\n"
+      "The separate --fuzzy-tree-link checkbox opts in to inode sharing: "
+      "exact extraneous tree matches may be hard-linked with --delete when "
+      "attributes match (not with --inplace), and same-size/same-second "
+      "delta bases may be verified and linked."));
   const auto syncFuzzyDelete = [this, deleteTip]() {
     const int choice = fuzzy_->currentData().toInt();
     profile_.transfer.fuzzy = (choice == 1 || choice == 3);
@@ -216,6 +219,12 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            deleteTip(forced));
     const bool tree = profile_.transfer.fuzzyTree;
     if (wholeFile_ != nullptr) wholeFile_->setEnabled(!tree);
+    if (fuzzyTreeLink_ != nullptr) {
+      fuzzyTreeLink_->setEnabled(tree);
+      if (!tree && fuzzyTreeLink_->isChecked()) {
+        fuzzyTreeLink_->setChecked(false);
+      }
+    }
     if (fuzzyHint_ != nullptr) {
       if (forced) {
         fuzzyHint_->setText(QStringLiteral(
@@ -224,11 +233,18 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             "destination can temporarily hold roughly twice its data (plus "
             "backups). Use --fuzzy-tree alone to keep Before/During/Delay."));
       } else if (tree) {
-        fuzzyHint_->setText(QStringLiteral(
-            "Basis deletions are deferred; the selected delete timing remains "
-            "in effect. Whole-file transfers are disabled: local rsync "
-            "implies --whole-file, which would cancel the --fuzzy-tree delta "
-            "transfer, so the command uses --no-whole-file."));
+        fuzzyHint_->setText(
+            QStringLiteral(
+                "Basis deletions are deferred; the selected delete timing "
+                "remains in effect. Whole-file transfers are disabled: local "
+                "rsync implies --whole-file, which would cancel the --fuzzy-tree "
+                "delta transfer, so the command uses --no-whole-file.") +
+            (profile_.transfer.fuzzyTreeLink
+                 ? QStringLiteral(
+                       " --fuzzy-tree-link is enabled: exact extraneous matches "
+                       "can be hard-linked with --delete, and same-size/"
+                       "same-second bases may be verified and linked.")
+                 : QString()));
       } else {
         fuzzyHint_->setText(QStringLiteral(
             "No fuzzy basis search. --fuzzy-tree can find moved or renamed "
@@ -245,6 +261,23 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
   fuzzyHint_->setObjectName(QStringLiteral("fuzzy-hint"));
   fuzzyHint_->setWordWrap(true);
   behaviours->addWidget(fuzzyHint_);
+  syncFuzzyDelete();
+  fuzzyTreeLink_ = addCheck(
+      behaviours, QStringLiteral("Share inodes for tree matches (--fuzzy-tree-link)"),
+      profile.transfer.fuzzyTreeLink,
+      [this, syncFuzzyDelete](bool on) {
+        profile_.transfer.fuzzyTreeLink = on;
+        syncFuzzyDelete();
+      },
+      QStringLiteral(
+          "--fuzzy-tree-link\nOpt-in inode sharing for whole-tree fuzzy "
+          "matching (--fuzzy-tree-link implies extended/tree). Exact "
+          "extraneous matches can be hard-linked when --delete is active and "
+          "attributes already match; same-size/same-second delta bases may be "
+          "verified and then linked. Inode sharing is visible in the "
+          "destination, so it is never enabled by default and is not applied "
+          "to --inplace exact matches. Disabled when there is no tree-basis "
+          "search."));
   syncFuzzyDelete();
   wholeFile_ = addCheck(behaviours,
                         QStringLiteral("Use whole-file transfers"),
@@ -276,8 +309,8 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
            profile.transfer.sparse,
            [this](bool on) { profile_.transfer.sparse = on; },
            QStringLiteral("--sparse\nStore sequences of zeroes efficiently. "
-                          "With --fuzzy-tree this skips reflink cloning and "
-                          "verify-then-link, so only network transfer is "
+                          "With --fuzzy-tree-link this skips reflink cloning "
+                          "and verify-then-link, so only network transfer is "
                           "saved."));
   optionsLayout->addWidget(behavioursGroup);
 

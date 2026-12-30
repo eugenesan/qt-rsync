@@ -240,6 +240,7 @@ class UiTest : public QObject {
   void startupJournalsRsyncProgramAndCapability();
   void syncJournalsTreeBasisMatches();
   void compareRetriesWithoutFuzzyTreeWhenRemoteRejects();
+  void fuzzyTreeLinkFallsBackToExtendedWithoutDroppingTree();
   void syncRetriesWithoutFuzzyTreeWhenRemoteRejects();
   void syncDryRunRetriesWithoutFuzzyTreeWhenRemoteRejects();
   void syncJournalsRemoteFuzzyTreeSupport();
@@ -843,6 +844,15 @@ void UiTest::profileEditorSelectsFuzzyOption() {
       QStringLiteral("Use whole-file transfers"));
   QVERIFY(treeWhole != nullptr);
   QVERIFY(!treeWhole->isEnabled());
+  auto* linkBox = treeDialog.findChild<QCheckBox*>(
+      QStringLiteral("Share inodes for tree matches (--fuzzy-tree-link)"));
+  QVERIFY(linkBox != nullptr);
+  QVERIFY(linkBox->isEnabled());
+  QVERIFY(!linkBox->isChecked());
+  QVERIFY(!treeDialog.profile().transfer.fuzzyTreeLink);
+  linkBox->setChecked(true);
+  QVERIFY(treeDialog.profile().transfer.fuzzyTreeLink);
+  QVERIFY(treeHint->text().contains(QStringLiteral("--fuzzy-tree-link")));
 
   core::SyncProfile both;
   ui::ProfileEditorDialog bothDialog(both);
@@ -856,8 +866,14 @@ void UiTest::profileEditorSelectsFuzzyOption() {
       QStringLiteral("Use whole-file transfers"));
   QVERIFY(bothWhole != nullptr);
   QVERIFY(!bothWhole->isEnabled());
+  auto* bothLink = bothDialog.findChild<QCheckBox*>(
+      QStringLiteral("Share inodes for tree matches (--fuzzy-tree-link)"));
+  QVERIFY(bothLink != nullptr && bothLink->isEnabled());
   bothCombo->setCurrentIndex(bothCombo->findData(0));
   QVERIFY(bothWhole->isEnabled());
+  QVERIFY(!bothLink->isEnabled());
+  QVERIFY(!bothLink->isChecked());
+  QVERIFY(!bothDialog.profile().transfer.fuzzyTreeLink);
 }
 
 void UiTest::syncDialogOffersDryRunAndLogReview() {
@@ -918,7 +934,8 @@ void UiTest::syncDialogOffersDryRunAndLogReview() {
       QStringLiteral("comparison-hidden-note"));
   QVERIFY(note != nullptr && note->isHidden());
   ui::SyncDialog hidden(profile, plan, QStringLiteral("/tmp/rules"), nullptr,
-                        false, false, QStringLiteral("rsync"), false, true);
+                        false, false, QStringLiteral("rsync"), false, false,
+                        false, true);
   hidden.show();
   QTest::qWait(10);
   auto* hiddenNote = hidden.findChild<QLabel*>(
@@ -2523,6 +2540,76 @@ void UiTest::compareRetriesWithoutFuzzyTreeWhenRemoteRejects() {
   QVERIFY(journal.contains(
       QStringLiteral("repeating the comparison without it")));
   QVERIFY(journal.contains(QStringLiteral("dry run (retry)")));
+  qputenv("PATH", oldPath);
+  core::capabilities::clearCache();
+}
+
+void UiTest::fuzzyTreeLinkFallsBackToExtendedWithoutDroppingTree() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+  core::SyncProfile profile;
+  profile.name = QStringLiteral("fuzzy-link-fallback-ui");
+  profile.source = core::parseEndpoint(
+      QStringLiteral("server:/tmp/qt-rsync-fuzzy-link-src"));
+  profile.destination = core::parseEndpoint(gDst + QLatin1Char('/'));
+  profile.transfer.fuzzyTree = true;
+  profile.transfer.fuzzyTreeLink = true;
+  const QString profilePath = core::paths::profilesDirectory() +
+                              QStringLiteral("/fuzzy-link-fallback-ui.json");
+  core::storage::saveProfile(profilePath, profile);
+  QTemporaryDir bin;
+  const QString counter = bin.path() + QStringLiteral("/link-count");
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write(
+      "#!/bin/sh\n"
+      "if [ \"$2\" = '--help' ]; then echo 'Usage: rsync'; exit 0; fi\n"
+      "case \"$1\" in --help) echo 'Usage: rsync'; exit 0;; esac\n"
+      "case \"$*\" in\n"
+      "  *--list-only*) exit 0 ;;\n"
+      "  *--dry-run*--fuzzy-tree-link*)\n"
+      "    echo link-rejected >> '" + counter.toUtf8() + "'\n"
+      "    echo 'rsync: on remote machine: --fuzzy-tree-link: unknown option' >&2\n"
+      "    exit 12 ;;\n"
+      "  *--dry-run*--fuzzy-tree-extended*)\n"
+      "    echo extended-accepted >> '" + counter.toUtf8() + "'\n"
+      "    printf '%s\\n' '>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
+      "    exit 0 ;;\n"
+      "esac\n"
+      "exit 1\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+  core::capabilities::clearCache();
+
+  ui::MainWindow window;
+  QMetaObject::invokeMethod(&window, "loadProfileFile",
+                            Q_ARG(QString, profilePath));
+  QAbstractButton* compare = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+  }
+  QVERIFY(compare != nullptr);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().startsWith(QStringLiteral("Comparison complete")), 8000);
+  QFile countFile(counter);
+  QVERIFY(countFile.open(QIODevice::ReadOnly));
+  const QByteArray runs = countFile.readAll();
+  QVERIFY2(runs.contains("link-rejected"), qPrintable(QString::fromUtf8(runs)));
+  QVERIFY2(runs.contains("extended-accepted"), qPrintable(QString::fromUtf8(runs)));
+  const QString journal = journalText(window);
+  QVERIFY(journal.contains(QStringLiteral("lacks --fuzzy-tree-link")));
+  QVERIFY(journal.contains(QStringLiteral("Remote rsync --fuzzy-tree-extended: supported")));
+  QVERIFY(!journal.contains(QStringLiteral("Remote rsync --fuzzy-tree-link: supported")));
   qputenv("PATH", oldPath);
   core::capabilities::clearCache();
 }
@@ -5875,6 +5962,10 @@ void UiTest::journalSeverityColoursMatchPython() {
   append(QStringLiteral("      500  50%  1.00MB/s    0:00:01 (xfr#1, to-chk=1/2)"));
   append(QStringLiteral("Remote rsync --fuzzy-tree: supported"));
   append(QStringLiteral("Remote rsync --fuzzy-tree: not supported"));
+  append(QStringLiteral("Remote rsync --fuzzy-tree-extended: supported"));
+  append(QStringLiteral("Remote rsync --fuzzy-tree-link: supported"));
+  append(QStringLiteral(
+      "Remote rsync lacks --fuzzy-tree-link; repeating without inode sharing."));
   const auto colourOf = [journal](int row) {
     QTextBlock block = journal->document()->findBlockByNumber(row);
     QTextBlock::iterator it = block.begin();
@@ -5906,6 +5997,9 @@ void UiTest::journalSeverityColoursMatchPython() {
   QCOMPARE(colourOf(9), QString(dark ? "#9ca3af" : "#6b7280"));
   QCOMPARE(colourOf(10), QStringLiteral("#15803d"));
   QCOMPARE(colourOf(11), QStringLiteral("#b45309"));
+  QCOMPARE(colourOf(12), QStringLiteral("#15803d"));
+  QCOMPARE(colourOf(13), QStringLiteral("#15803d"));
+  QCOMPARE(colourOf(14), QStringLiteral("#b45309"));
   QTextBlock progressBlock = journal->document()->findBlockByNumber(9);
   QTextBlock::iterator progressIt = progressBlock.begin();
   bool progressItalic = false;

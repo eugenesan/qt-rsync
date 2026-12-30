@@ -35,6 +35,7 @@ class ProfileEditorDialog : public QDialog {
   QComboBox* fuzzy_ = nullptr;
   QLabel* fuzzyHint_ = nullptr;
   QCheckBox* wholeFile_ = nullptr;
+  QCheckBox* fuzzyTreeLink_ = nullptr;
   QHash<QString, QVariant> widgetDefaults_;
 };
 

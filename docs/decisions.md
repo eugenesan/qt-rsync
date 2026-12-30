@@ -241,14 +241,17 @@ Pre-1.x names and keys are unstable: they are ignored, not migrated (ADR-006).
 
 **Decision.** Fuzzy bases are per-profile choices in Edit Profile → Transfer
 options: Off, `--fuzzy`, `--fuzzy-tree` (the patched rsync fork) or Both. The
-profile stores `fuzzy` and `fuzzy_tree` booleans. The local rsync is probed
-with `--help`/`--version` (cached by resolved path + file identity), and the
-startup journal reports the resolved path, version and capability. A profile
-requesting `--fuzzy-tree` is honoured when the local binary supports it; a
-push to an unpatched remote is retried once without the flag when stderr has
-the `--fuzzy-tree: unknown option` signature. A profile `--whole-file` choice
-does not suppress fuzzy-tree: whenever fuzzy-tree is active the command
-passes `--no-whole-file` so local rsync does not keep its implicit whole-file
+profile stores `fuzzy` and `fuzzy_tree` booleans plus an opt-in
+`fuzzy_tree_link` boolean (`--fuzzy-tree-link`, disabled without tree
+matching). The local rsync is probed with `--OPTION --help`/`--version`
+(cached by resolved path + file identity) for plain, extended and link
+support, and the startup journal reports each capability separately. A
+profile requesting `--fuzzy-tree` is honoured when the local binary supports
+it; commands prefer link over extended over plain, always add `--info=copy1`
+and `--no-whole-file` for tree modes, and a remote rejection steps down link
+→ extended → plain → off once per stage. A profile `--whole-file` choice does
+not suppress fuzzy-tree: whenever fuzzy-tree is active the command passes
+`--no-whole-file` so local rsync does not keep its implicit whole-file
 default (which would cancel most of fuzzy-tree's delta/basis gains).
 
 The flag is added to `buildSyncSpec()` and, when the capability flag is set,

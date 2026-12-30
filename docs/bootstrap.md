@@ -404,12 +404,16 @@ for each removal are summarised above.
   and never read `QSettings`, and remote runs replace only the argv token after
   `setsid --wait`.
 - Fuzzy bases are per-profile options in Edit Profile → Transfer options:
-  Off (default), `--fuzzy`, `--fuzzy-tree` or Both. Both flags are sync-only;
-  Compare and Verify are unchanged and no pre-sync saving is estimated. The
-  startup journal reports the resolved rsync path, version and capability.
-  Whenever fuzzy-tree is active the builders pass `--no-whole-file`, because
-  local rsync implies `--whole-file` and would cancel most fuzzy-tree gains;
-  a profile whole-file choice is overridden (ADR-016).
+  Off (default), `--fuzzy`, `--fuzzy-tree` or Both, plus the opt-in
+  `--fuzzy-tree-link` checkbox (inode sharing, disabled without tree
+  matching). Tree matching prefers `--fuzzy-tree-link` over
+  `--fuzzy-tree-extended` over plain `--fuzzy-tree`, always adds
+  `--info=copy1` and `--no-whole-file`, because local rsync implies
+  `--whole-file` and would cancel most fuzzy-tree gains; a profile
+  whole-file choice is overridden. The startup journal reports all three
+  local capabilities, and remote rejection steps down link → extended →
+  plain → off once per stage (ADR-016). Compare and Verify check the
+  remote receiver before sync; no pre-sync saving is estimated.
 - Remote runs require passwordless keys or an ssh-agent with pre-accepted host
   keys; no askpass helper is searched for, interactive passwords and encrypted
   keys are unsupported, and terminal mode is not implemented — never use

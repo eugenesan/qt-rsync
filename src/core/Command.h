@@ -45,18 +45,23 @@ QHash<QString, QString> askpassEnvironment(const QProcessEnvironment& host,
 ProcessSpec buildCompareSpec(const SyncProfile& profile,
                              const QString& filterFile = {},
                              const QString& rsyncProgram = QStringLiteral("rsync"),
-                             bool fuzzyTree = false);
+                             bool fuzzyTree = false,
+                             bool fuzzyTreeExtended = false,
+                             bool fuzzyTreeLink = false);
 ProcessSpec buildVerifySpec(const SyncProfile& profile,
                             const QString& filterFile = {},
                             const QString& rsyncProgram = QStringLiteral("rsync"));
 // Fuzzy options are profile transfer options. --fuzzy is added only to the
-// sync command; --fuzzy-tree (plus --info=copy1) is added to sync and, when
-// the capability flag is set, to the compare dry run too so the remote
-// receiver is checked before synchronization. Verify keeps its contract.
+// sync command; --fuzzy-tree-link / --fuzzy-tree-extended / --fuzzy-tree
+// (plus --info=copy1) is added to sync and, when the tree capability flag is
+// set, to the compare dry run too so the remote receiver is checked before
+// synchronization. Verify keeps its contract.
 ProcessSpec buildSyncSpec(const SyncProfile& profile,
                           const QString& filterFile = {},
                           const QString& rsyncProgram = QStringLiteral("rsync"),
-                          bool fuzzyTree = false, bool dryRun = false);
+                          bool fuzzyTree = false, bool dryRun = false,
+                          bool fuzzyTreeExtended = false,
+                          bool fuzzyTreeLink = false);
 ProcessSpec buildInventorySpec(
     const SyncProfile& profile, const Endpoint& endpoint,
     const QString& rsyncProgram = QStringLiteral("rsync"));
@@ -67,7 +72,9 @@ ProcessSpec buildFetchSpec(const SyncProfile& profile, const Endpoint& endpoint,
 QStringList buildSyncArgv(const SyncProfile& profile,
                           const QString& filterFile = {},
                           const QString& rsyncProgram = QStringLiteral("rsync"),
-                          bool fuzzyTree = false, bool dryRun = false);
+                          bool fuzzyTree = false, bool dryRun = false,
+                          bool fuzzyTreeExtended = false,
+                          bool fuzzyTreeLink = false);
 QString explainRsyncExit(int code);
 
 }  // namespace qt_rsync::core

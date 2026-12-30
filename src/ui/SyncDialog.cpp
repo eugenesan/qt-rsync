@@ -45,6 +45,7 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
                        const QString& filterFilePath, QWidget* parent,
                        bool verified, bool secondDryRun,
                        const QString& rsyncProgram, bool fuzzyTree,
+                       bool fuzzyTreeExtended, bool fuzzyTreeLink,
                        bool comparisonHidden)
     : QDialog(parent), verified_(verified) {
   applyCloseOnlyHints(*this);
@@ -157,7 +158,8 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   dryRun_->setToolTip(QStringLiteral(
       "Run the synchronization command with --dry-run and stop there. The "
       "journal and raw log show the advisory tree-basis lines, mainly useful "
-      "with --fuzzy-tree; no files are written."));
+      "with --fuzzy-tree (or its extended/link variants); no files are "
+      "written."));
   options->addWidget(dryRun_);
   liveOutput_ = new QCheckBox(QStringLiteral("Show live rsync output"), this);
   liveOutput_->setChecked(true);
@@ -216,7 +218,9 @@ SyncDialog::SyncDialog(const core::SyncProfile& profile,
   command_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   commandLayout->addWidget(command_);
   syncCommand_ = core::buildSyncSpec(profile, filterFilePath, rsyncProgram,
-                                     fuzzyTree).shellCommand();
+                                     fuzzyTree, false, fuzzyTreeExtended,
+                                     fuzzyTreeLink)
+                     .shellCommand();
 
   auto* rulesLabel = new QLabel(
       QStringLiteral("Decision rules, used by Verify and Synchronize (%1)")

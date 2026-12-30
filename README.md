@@ -220,8 +220,19 @@ Edit Profile → Transfer options → **Fuzzy basis** offers:
 - **Off** — no fuzzy search.
 - **`--fuzzy`** — looks only in the file's own destination directory.
 - **`--fuzzy-tree`** — searches the whole destination tree (requires the
-  patched rsync; the startup journal reports support).
+  patched rsync; the startup journal reports plain, extended and link
+  support).
 - **Both** — tries the tree first and falls back to `--fuzzy`.
+
+With tree matching active, the command uses the strongest locally supported
+mode — `--fuzzy-tree-link` if selected, otherwise `--fuzzy-tree-extended`,
+otherwise `--fuzzy-tree` — and always passes `--info=copy1` plus
+`--no-whole-file` (local rsync would otherwise imply whole-file and cancel
+most of the delta/basis gain). The separate **Share inodes for tree matches
+(`--fuzzy-tree-link`)** checkbox is opt-in, disabled without tree matching:
+it allows exact extraneous matches to be hard-linked when `--delete` is active
+and attributes match, and same-size/same-second delta bases to be verified
+and then linked; inode sharing is visible in the destination.
 
 **Both is rarely needed.** The tree search already covers same-directory
 candidates, except when a same-directory basis is more than 4× smaller or
@@ -534,13 +545,16 @@ qpy-rsync hybrid phase and is documented in ADR-002
 - The test-level N/A list is in [`docs/testing.md`](docs/testing.md).
 - With a patched rsync that supports `--fuzzy-tree`, a profile can choose a
   fuzzy basis in Edit Profile → Transfer options: Off, `--fuzzy` (same
-  directory), `--fuzzy-tree` (whole destination tree) or both. Compare and
-  synchronization send `--fuzzy-tree` so a remote source or destination is
-  checked before the transfer; an unpatched remote is retried once without
-  the option during compare or sync. Verify and inventory keep their plain
-  output contract. The startup journal reports the local rsync path, version
-  and local `--fuzzy-tree` support, and the journal records the remote check
-  result in colour.
+  directory), `--fuzzy-tree` (whole destination tree) or both, plus an
+  opt-in `--fuzzy-tree-link` inode-sharing checkbox. Commands prefer link
+  over extended over plain tree, with `--info=copy1` and `--no-whole-file`.
+  Compare and synchronization send the selected mode so a remote source or
+  destination is checked before the transfer; when a remote rejects a stage,
+  the run steps down link → extended → plain → off once per stage during
+  compare or sync. Verify and inventory keep their plain output contract.
+  The startup journal reports the local rsync path, version and local
+  plain/extended/link support, and the journal records remote results and
+  fallbacks in colour.
 
 ## Development and debugging
 

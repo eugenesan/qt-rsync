@@ -9,6 +9,13 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
 
 ## Unreleased
 
+- Fuzzy-tree supports the fork's `--fuzzy-tree-extended` and opt-in
+  `--fuzzy-tree-link` modes alongside plain `--fuzzy-tree`. Local
+  capabilities are probed and reported separately; commands prefer link
+  over extended over plain (always with `--info=copy1` and
+  `--no-whole-file`), and remote rejection steps down link -> extended ->
+  plain -> off once per stage. The profile editor gains the opt-in inode
+  sharing checkbox, disabled without tree matching.
 - Local fuzzy-tree now passes `--no-whole-file` and overrides a profile
   whole-file choice: local rsync implies whole-file by default, which
   cancels most fuzzy-tree delta/basis gains. The profile editor disables
