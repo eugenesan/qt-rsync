@@ -1105,13 +1105,13 @@ void CoreTest::fuzzyTreeFlagIsSyncAndCompare() {
   QVERIFY(buildSyncArgv(profile, {}, QStringLiteral("rsync"), true)
               .contains(QStringLiteral("--fuzzy-tree")));
 
-  // An explicit profile --whole-file cannot override fuzzy-tree; without
-  // fuzzy-tree it is still honoured.
+  // An explicit profile --whole-file wins over fuzzy-tree's default
+  // --no-whole-file; without fuzzy-tree it is also honoured.
   profile.transfer.wholeFile = true;
   const auto whole = buildSyncSpec(profile, {}, QStringLiteral("rsync"), true);
   QVERIFY(whole.arguments.contains(QStringLiteral("--fuzzy-tree")));
-  QVERIFY(whole.arguments.contains(QStringLiteral("--no-whole-file")));
-  QVERIFY(!whole.arguments.contains(QStringLiteral("--whole-file")));
+  QVERIFY(whole.arguments.contains(QStringLiteral("--whole-file")));
+  QVERIFY(!whole.arguments.contains(QStringLiteral("--no-whole-file")));
   const auto plainWhole =
       buildSyncSpec(profile, {}, QStringLiteral("rsync"), false);
   QVERIFY(plainWhole.arguments.contains(QStringLiteral("--whole-file")));

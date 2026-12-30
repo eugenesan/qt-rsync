@@ -2492,6 +2492,11 @@ void MainWindow::setStatus(const QString& text) {
 }
 
 void MainWindow::startCompare() {
+  if (operationBusy()) {
+    setStatus(QStringLiteral("Another operation is already running; wait for "
+                             "it to finish or cancel it first."));
+    return;
+  }
   // A cancel that ended an earlier listing must not swallow this result.
   d_->cancelled = false;
   d_->suppressLocationStale = true;
@@ -3398,6 +3403,16 @@ void MainWindow::setOperationControls(bool enabled) {
   }
 }
 
+bool MainWindow::operationBusy() const {
+  const auto running = [](const QProcess* process) {
+    return process != nullptr && process->state() != QProcess::NotRunning;
+  };
+  return d_->operationActive || d_->syncing || d_->verifying ||
+         d_->syncDryRun || d_->cancelled || running(d_->compareProcess) ||
+         running(d_->operationProcess) || running(d_->inventoryProcess) ||
+         running(d_->destinationInventoryProcess);
+}
+
 void MainWindow::setSyncEnabled(bool enabled) {
   d_->sync->setEnabled(enabled);
   if (d_->syncAction != nullptr) d_->syncAction->setEnabled(enabled);
@@ -3424,6 +3439,11 @@ void MainWindow::refreshPlan(bool quick) {
 }
 
 void MainWindow::verifyPlan() {
+  if (operationBusy()) {
+    setStatus(QStringLiteral("Another operation is already running; wait for "
+                             "it to finish or cancel it first."));
+    return;
+  }
   if (d_->planDirty || d_->plan.items.isEmpty() ||
       d_->plan.comparisonSignature.isEmpty()) {
     refreshPlan();
@@ -3498,6 +3518,11 @@ void MainWindow::notifyVerification(SyncDialog::Outcome outcome, const QString& 
 }
 
 void MainWindow::synchronize() {
+  if (operationBusy() || d_->syncDialog != nullptr) {
+    setStatus(QStringLiteral("Another operation is already running; wait for "
+                             "it to finish or cancel it first."));
+    return;
+  }
   if (d_->planDirty || d_->plan.items.isEmpty() || d_->stale ||
       d_->plan.comparisonSignature.isEmpty()) {
     refreshPlan();

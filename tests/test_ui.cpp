@@ -229,6 +229,7 @@ class UiTest : public QObject {
   void syncDialogOffersDryRunAndLogReview();
   void syncDryRunDoesNotWrite();
   void syncLiveOutputWindowTailsRuns();
+  void syncRefusesToOverlapRunningOrPausedOperation();
   void syncLiveOutputHandlesManyLines();
   void liveOutputCloseAsksWhenOnlyCopy();
   void liveOutputFormatsLargeRetainedBlocksLazily();
@@ -844,7 +845,13 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   auto* treeWhole = treeDialog.findChild<QCheckBox*>(
       QStringLiteral("Use whole-file transfers"));
   QVERIFY(treeWhole != nullptr);
-  QVERIFY(!treeWhole->isEnabled());
+  QVERIFY(treeWhole->isEnabled());
+  QVERIFY(treeHint->text().contains(QStringLiteral("--no-whole-file")));
+  treeWhole->setChecked(true);
+  QVERIFY(treeDialog.profile().transfer.wholeFile);
+  QVERIFY(treeHint->text().contains(QStringLiteral("--whole-file")));
+  QVERIFY(!treeHint->text().contains(QStringLiteral("--no-whole-file")));
+  treeWhole->setChecked(false);
   auto* linkBox = treeDialog.findChild<QCheckBox*>(
       QStringLiteral("Share inodes for tree matches (--fuzzy-tree-link)"));
   QVERIFY(linkBox != nullptr);
@@ -876,7 +883,7 @@ void UiTest::profileEditorSelectsFuzzyOption() {
   auto* bothWhole = bothDialog.findChild<QCheckBox*>(
       QStringLiteral("Use whole-file transfers"));
   QVERIFY(bothWhole != nullptr);
-  QVERIFY(!bothWhole->isEnabled());
+  QVERIFY(bothWhole->isEnabled());
   auto* bothLink = bothDialog.findChild<QCheckBox*>(
       QStringLiteral("Share inodes for tree matches (--fuzzy-tree-link)"));
   QVERIFY(bothLink != nullptr && bothLink->isEnabled());
@@ -1521,6 +1528,133 @@ void UiTest::syncLiveOutputHandlesManyLines() {
   QVERIFY2(live->retainAllOutput(), "live output should retain all lines");
   QVERIFY(live->text().contains(QStringLiteral("f0.txt")));
   QVERIFY(live->text().contains(QStringLiteral("--- Complete ---")));
+}
+
+void UiTest::syncRefusesToOverlapRunningOrPausedOperation() {
+  QTemporaryDir dir;
+  EnvGuard configEnv("XDG_CONFIG_HOME");
+  EnvGuard stateEnv("XDG_STATE_HOME");
+  EnvGuard cacheEnv("XDG_CACHE_HOME");
+  qputenv("XDG_CONFIG_HOME", (dir.path() + QStringLiteral("/config")).toUtf8());
+  qputenv("XDG_STATE_HOME", (dir.path() + QStringLiteral("/state")).toUtf8());
+  qputenv("XDG_CACHE_HOME", (dir.path() + QStringLiteral("/cache")).toUtf8());
+
+  QTemporaryDir bin;
+  QFile script(bin.path() + QStringLiteral("/rsync"));
+  QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+  script.write("#!/bin/sh\n"
+               "case \"$*\" in\n"
+               "  *--list-only*) exit 0 ;;\n"
+               "  *--stats*)\n"
+               "    printf '%s\\n' "
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
+               "    exec sleep 30 ;;\n"
+               "  *--dry-run*)\n"
+               "    printf '%s\\n' "
+               "'>f+++++++++|qt-rsync|1|qt-rsync||qt-rsync|a.txt'\n"
+               "    exit 0 ;;\n"
+               "esac\n"
+               "exit 0\n");
+  script.close();
+  script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner);
+  const QByteArray oldPath = qgetenv("PATH");
+  EnvGuard pathEnv("PATH");
+  qputenv("PATH", (bin.path() + ':' + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+
+  ui::MainWindow window;
+  window.show();
+  QTest::qWait(10);
+  window.findChild<QLineEdit*>("source-edit")->setText(gSrc);
+  window.findChild<QLineEdit*>("destination-edit")->setText(gDst);
+  QAbstractButton* compare = nullptr;
+  QAbstractButton* sync = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Compare")) compare = button;
+    if (button->text() == QLatin1String("Synchronize")) sync = button;
+  }
+  QVERIFY(compare && sync);
+  auto* status = window.findChild<QLineEdit*>("status-label");
+  compare->click();
+  QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Comparison complete"),
+                           8000);
+
+  QTimer dialogPoll;
+  dialogPoll.setInterval(50);
+  QObject::connect(&dialogPoll, &QTimer::timeout, &window, [&dialogPoll]() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* dialog = dynamic_cast<QDialog*>(widget);
+      if (dialog == nullptr ||
+          dialog->windowTitle() != QLatin1String("Review synchronization")) {
+        continue;
+      }
+      QAbstractButton* go = nullptr;
+      for (QAbstractButton* button : dialog->findChildren<QAbstractButton*>()) {
+        if (button->text().contains(QStringLiteral("Synchronize"))) go = button;
+      }
+      if (go == nullptr) return;
+      for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+        if (box->text().contains(QStringLiteral("Dry run instead"))) {
+          box->setChecked(true);
+        }
+      }
+      dialogPoll.stop();
+      go->click();
+      return;
+    }
+  });
+  dialogPoll.start();
+  sync->click();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      journalText(window).contains(
+          QStringLiteral("synchronization dry run start clock set.")),
+      8000);
+
+  QAbstractButton* pause = nullptr;
+  for (QAbstractButton* button : window.findChildren<QAbstractButton*>()) {
+    if (button->text() == QLatin1String("Pause")) pause = button;
+  }
+  QVERIFY(pause != nullptr && pause->isEnabled());
+  pause->click();
+  QVERIFY(journalText(window).contains(QStringLiteral("Paused")));
+
+  // A second Synchronize (or Compare) must not open another dialog or start
+  // a parallel dry run while the first operation is paused.
+  bool sawSecondDialog = false;
+  QTimer rejectDialog;
+  rejectDialog.setInterval(20);
+  QObject::connect(&rejectDialog, &QTimer::timeout, &window,
+                   [&sawSecondDialog]() {
+                     for (QWidget* widget : QApplication::topLevelWidgets()) {
+                       auto* dialog = dynamic_cast<QDialog*>(widget);
+                       if (dialog == nullptr || !dialog->isVisible()) continue;
+                       if (dialog->windowTitle() ==
+                           QLatin1String("Review synchronization")) {
+                         sawSecondDialog = true;
+                         dialog->reject();
+                       }
+                     }
+                   });
+  rejectDialog.start();
+  QMetaObject::invokeMethod(&window, "synchronize");
+  rejectDialog.stop();
+  QVERIFY(!sawSecondDialog);
+  QVERIFY2(status->text().contains(
+               QStringLiteral("Another operation is already running")),
+           qPrintable(status->text()));
+  const QString beforeCompare = journalText(window);
+  QMetaObject::invokeMethod(&window, "startCompare");
+  const QString afterCompare = journalText(window);
+  QVERIFY2(!afterCompare.mid(beforeCompare.size())
+                .contains(QStringLiteral("STATE comparing")),
+           qPrintable(afterCompare.right(400)));
+  QVERIFY(status->text().contains(
+      QStringLiteral("Another operation is already running")));
+
+  QMetaObject::invokeMethod(&window, "cancelOperation");
+  QTRY_VERIFY_WITH_TIMEOUT(
+      status->text().contains(QStringLiteral("cancelled")), 8000);
+  window.close();
 }
 
 void UiTest::logViewerShowsJournalAndRsyncLogs() {

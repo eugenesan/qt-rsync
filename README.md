@@ -226,9 +226,12 @@ Edit Profile → Transfer options → **Fuzzy basis** offers:
 
 With tree matching active, the command uses the strongest locally supported
 mode — `--fuzzy-tree-link` if selected, otherwise `--fuzzy-tree-extended`,
-otherwise `--fuzzy-tree` — and always passes `--info=copy1` plus
-`--no-whole-file` (local rsync would otherwise imply whole-file and cancel
-most of the delta/basis gain). The separate **Share inodes for tree matches
+otherwise `--fuzzy-tree` — and always passes `--info=copy1`; without an
+explicit whole-file choice it also passes `--no-whole-file` (local rsync
+would otherwise imply whole-file and cancel most of the delta/basis gain),
+while an explicit **Use whole-file transfers** choice wins and passes
+`--whole-file` (for example for slow spinning disks). The separate **Share
+inodes for tree matches
 (`--fuzzy-tree-link`)** checkbox is opt-in, disabled without tree matching:
 it allows exact extraneous matches to be hard-linked when `--delete` is active
 and attributes match, and same-size/same-second delta bases to be verified
@@ -547,7 +550,10 @@ qpy-rsync hybrid phase and is documented in ADR-002
   fuzzy basis in Edit Profile → Transfer options: Off, `--fuzzy` (same
   directory), `--fuzzy-tree` (whole destination tree) or both, plus an
   opt-in `--fuzzy-tree-link` inode-sharing checkbox. Commands prefer link
-  over extended over plain tree, with `--info=copy1` and `--no-whole-file`.
+  over extended over plain tree, with `--info=copy1`, and pass
+  `--no-whole-file` unless the profile explicitly selects `--whole-file`
+  (which wins, including with tree modes). Concurrent Compare/Verify/Sync
+  starts are refused while another operation is running or paused.
   Compare and synchronization send the selected mode so a remote source or
   destination is checked before the transfer; when a remote rejects link or
   extended, or refuses baseline fuzzy-tree with filters, the run drops the

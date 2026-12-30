@@ -237,7 +237,6 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                           "--delete-after"),
            deleteTip(forced));
     const bool tree = profile_.transfer.fuzzyTree;
-    if (wholeFile_ != nullptr) wholeFile_->setEnabled(!tree);
     if (fuzzyTreeLink_ != nullptr) {
       fuzzyTreeLink_->setEnabled(tree);
       if (!tree && fuzzyTreeLink_->isChecked()) {
@@ -252,12 +251,20 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
             "destination can temporarily hold roughly twice its data (plus "
             "backups). Use --fuzzy-tree alone to keep Before/During/Delay."));
       } else if (tree) {
+        const QString wholeNote =
+            wholeFile_ != nullptr && wholeFile_->isChecked()
+                ? QStringLiteral(
+                      " --whole-file is enabled: files are copied whole "
+                      "instead of using delta transfer, while tree matching "
+                      "still finds moved or renamed files.")
+                : QStringLiteral(
+                      " --no-whole-file keeps delta transfer available on "
+                      "local copies; enable whole-file to pass --whole-file "
+                      "instead.");
         fuzzyHint_->setText(
-            QStringLiteral(
-                "Basis deletions are deferred; the selected delete timing "
-                "remains in effect. Whole-file transfers are disabled: local "
-                "rsync implies --whole-file, which would cancel the --fuzzy-tree "
-                "delta transfer, so the command uses --no-whole-file.") +
+            QStringLiteral("Basis deletions are deferred; the selected "
+                           "delete timing remains in effect.") +
+            wholeNote +
             (profile_.transfer.fuzzyTreeLink
                  ? QStringLiteral(
                        " --fuzzy-tree-link is enabled: exact extraneous matches "
@@ -307,9 +314,14 @@ ProfileEditorDialog::ProfileEditorDialog(const core::SyncProfile& profile,
                         QStringLiteral("--whole-file / --no-whole-file\nCopy "
                                        "whole files instead of using delta "
                                        "transfer. Local rsync uses whole-file "
-                                       "by default; fuzzy-tree disables it with "
+                                       "by default; fuzzy-tree passes "
                                        "--no-whole-file so the delta/basis "
-                                       "search can work."));
+                                       "search can work, but an explicit "
+                                       "whole-file choice wins and passes "
+                                       "--whole-file."));
+  connect(wholeFile_, &QCheckBox::toggled, this,
+          [syncFuzzyDelete](bool) { syncFuzzyDelete(); });
+  syncFuzzyDelete();
   addCheck(behaviours, QStringLiteral("Copy symlinks as copies"),
            profile.transfer.copyLinks,
            [this](bool on) { profile_.transfer.copyLinks = on; },

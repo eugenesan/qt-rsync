@@ -59,6 +59,7 @@ class MainWindow : public QMainWindow {
   void refreshPlan(bool quick = false);
   void setSyncEnabled(bool enabled);
   void setOperationControls(bool enabled);
+  [[nodiscard]] bool operationBusy() const;
   void updateOpenButtonStates();
   void onLocationChanged();
   void queueSetting(const QString& key, const QVariant& value);

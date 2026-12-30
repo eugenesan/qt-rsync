@@ -12,18 +12,18 @@ on 2026-12-04, 0.4.2 on 2026-12-06, 0.4.3 on 2026-12-16, and 0.4.4 on
 - Fuzzy-tree supports the fork's `--fuzzy-tree-extended` and opt-in
   `--fuzzy-tree-link` modes alongside plain `--fuzzy-tree`. Local
   capabilities are probed and reported separately; commands prefer link
-  over extended over plain (always with `--info=copy1` and
-  `--no-whole-file`), and remote rejection steps down link -> extended and
+  over extended over plain (always with `--info=copy1`, and
+  `--no-whole-file` unless the profile explicitly selects `--whole-file`,
+  which now wins), and remote rejection steps down link -> extended and
   then drops tree matching instead of using upstream 3.5.3's limited
   baseline (including its receiver-filter refusal). The profile editor
-  gains the opt-in inode sharing checkbox, disabled without tree matching;
-  its wrapped fuzzy hint is fully sized and the dropdown popup highlights
-  the current selection. Cancelling a running sync or compare no longer
-  journals a spurious process-crash error.
-- Local fuzzy-tree now passes `--no-whole-file` and overrides a profile
-  whole-file choice: local rsync implies whole-file by default, which
-  cancels most fuzzy-tree delta/basis gains. The profile editor disables
-  the whole-file checkbox while fuzzy-tree is selected.
+  gains the opt-in inode sharing checkbox, disabled without tree matching,
+  and keeps the whole-file checkbox enabled so an explicit choice passes
+  `--whole-file`; its wrapped fuzzy hint is fully sized and the dropdown
+  popup highlights the current selection. Cancelling a running sync or
+  compare no longer journals a spurious process-crash error, and a new
+  Compare/Verify/Synchronize is refused while another operation is running
+  or paused.
 - The log viewer / live output window keeps keyboard focus after a failed
   as well as a successful run, so Esc closes it consistently in both docked
   and standalone modes. Compare cancellation clears its progress/state

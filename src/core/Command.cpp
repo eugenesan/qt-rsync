@@ -29,13 +29,15 @@ QStringList commonArguments(const SyncProfile& profile, const QString& filterFil
   if (preserve.numericIds) args << QStringLiteral("--numeric-ids");
 
   if (transfer.copyLinks) args << QStringLiteral("--copy-links");
-  if (fuzzyTreeEffective) {
-    // Local rsync implies --whole-file, which disables delta transfer and
-    // most fuzzy-tree gains. Say so explicitly; a profile whole-file request
-    // cannot override fuzzy-tree.
-    args << QStringLiteral("--no-whole-file");
-  } else if (transfer.wholeFile) {
+  if (transfer.wholeFile) {
+    // An explicit whole-file choice wins over fuzzy-tree's default
+    // --no-whole-file (slow disks may prefer whole-file transfers).
     args << QStringLiteral("--whole-file");
+  } else if (fuzzyTreeEffective) {
+    // Local rsync implies --whole-file, which disables delta transfer and
+    // most fuzzy-tree gains. Say so explicitly so delta/basis search can
+    // work when whole-file was not requested.
+    args << QStringLiteral("--no-whole-file");
   }
   if (transfer.relative) args << QStringLiteral("--relative");
   args << (transfer.compress ? QStringLiteral("--compress")
