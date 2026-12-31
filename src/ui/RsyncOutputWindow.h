@@ -41,6 +41,12 @@ class RsyncOutputWindow : public QDialog {
   [[nodiscard]] bool isViewerMode() const;
   [[nodiscard]] bool holdsOnlyCopy() const;
   void confirmDiscardClose();
+  // Append this live output to the profile's rsync log file and remember
+  // which profile log the Save button (and close prompt) writes to.
+  void setSaveTarget(const QString& path);
+  [[nodiscard]] bool saveLiveOutput();
+  [[nodiscard]] bool promptCloseOnlyCopy(QWidget* parent = nullptr);
+  [[nodiscard]] QString saveTooltip() const;
   // Colours for create, update_content, update_metadata, delete and
   // destination_only, in that order (see core::storage::actionColourKeys()).
   // An empty entry leaves that operation in the default text colour.
@@ -115,6 +121,7 @@ class RsyncOutputWindow : public QDialog {
   QLabel* logDisabledLabel_ = nullptr;
   QLabel* status_ = nullptr;
   QPushButton* reload_ = nullptr;
+  QPushButton* saveButton_ = nullptr;
   QToolButton* navStart_ = nullptr;
   QToolButton* navPrev_ = nullptr;
   QToolButton* navNext_ = nullptr;
@@ -122,6 +129,7 @@ class RsyncOutputWindow : public QDialog {
   QTimer* tailTimer_ = nullptr;
   QString baseTitle_;
   QString runToken_;
+  QString saveTarget_;
   QElapsedTimer runClock_;
   QString logPath_;
   qint64 logOffset_ = 0;

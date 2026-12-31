@@ -276,6 +276,14 @@ RsyncOutputWindow::RsyncOutputWindow(QWidget* parent, bool embedded)
   connect(copy, &QPushButton::clicked, this,
           [this]() { QApplication::clipboard()->setText(view_->toPlainText()); });
   topBar->addWidget(copy);
+  saveButton_ = new QPushButton(QStringLiteral("Save"), this);
+  saveButton_->setObjectName(QStringLiteral("rsync-output-save"));
+  saveButton_->setAccessibleName(QStringLiteral("Save live rsync output"));
+  saveButton_->setFixedHeight(barHeight);
+  saveButton_->setToolTip(saveTooltip());
+  connect(saveButton_, &QPushButton::clicked, this,
+          [this]() { (void)saveLiveOutput(); });
+  topBar->addWidget(saveButton_);
   auto* close = new QPushButton(QStringLiteral("Close"), this);
   close->setObjectName(QStringLiteral("rsync-output-close"));
   close->setFixedHeight(barHeight);
@@ -376,6 +384,7 @@ void RsyncOutputWindow::beginRun(const QString& title,
   }
   reload_->setVisible(false);
   follow_->setVisible(true);
+  saveButton_->setVisible(true);
   baseTitle_ = title;
   setWindowTitle(QStringLiteral("rsync output — %1").arg(title));
   view_->clear();
@@ -421,6 +430,7 @@ void RsyncOutputWindow::showLogFile(const QString& title, const QString& path,
   follow_->setVisible(true);
   follow_->setChecked(false);
   reload_->setVisible(true);
+  saveButton_->setVisible(false);
   const QString nativePath = QDir::toNativeSeparators(path);
   pathLabel_->setText(
       QStringLiteral("Log: %1").arg(QFileInfo(path).fileName()));
@@ -452,6 +462,103 @@ void RsyncOutputWindow::showLogFile(const QString& title, const QString& path,
   }
 }
 
+QString RsyncOutputWindow::saveTooltip() const {
+  if (saveTarget_.isEmpty()) {
+    return QStringLiteral(
+        "Save this live rsync output to the profile's rsync log file.");
+  }
+  return QStringLiteral("Save this live rsync output to the profile's rsync log:\n%1")
+      .arg(QDir::toNativeSeparators(saveTarget_));
+}
+
+void RsyncOutputWindow::setSaveTarget(const QString& path) {
+  saveTarget_ = path;
+  if (saveButton_ != nullptr) saveButton_->setToolTip(saveTooltip());
+}
+
+bool RsyncOutputWindow::saveLiveOutput() {
+  if (saveTarget_.isEmpty()) {
+    QMessageBox::warning(
+        this, QStringLiteral("Save rsync output"),
+        QStringLiteral("This window is not attached to a profile's rsync log."));
+    return false;
+  }
+  QString text = view_->toPlainText();
+  while (text.endsWith(QLatin1Char('\n'))) text.chop(1);
+  if (text.isEmpty()) return true;
+  QFileInfo(saveTarget_).absoluteDir().mkpath(QStringLiteral("."));
+  QByteArray prefix;
+  QFile existing(saveTarget_);
+  if (existing.exists() && existing.size() > 0) {
+    if (existing.open(QIODevice::ReadOnly)) {
+      existing.seek(qMax<qint64>(0, existing.size() - 2));
+      const QByteArray tail = existing.readAll();
+      existing.close();
+      if (tail.endsWith("\n\n")) {
+        prefix = "";
+      } else if (tail.endsWith("\n")) {
+        prefix = "\n";
+      } else {
+        prefix = "\n\n";
+      }
+    }
+  }
+  QFile file(saveTarget_);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+    QMessageBox::warning(
+        this, QStringLiteral("Save rsync output"),
+        QStringLiteral("Could not save the output to %1: %2")
+            .arg(saveTarget_, file.errorString()));
+    return false;
+  }
+  const QByteArray payload = prefix + text.toUtf8() + "\n";
+  const qint64 written = file.write(payload);
+  file.flush();
+  file.close();
+  if (written != payload.size()) {
+    QMessageBox::warning(
+        this, QStringLiteral("Save rsync output"),
+        QStringLiteral("Could not save the output to %1: %2")
+            .arg(saveTarget_, file.errorString()));
+    return false;
+  }
+  discardConfirmed_ = true;
+  status_->setText(
+      QStringLiteral("Saved to %1").arg(QFileInfo(saveTarget_).fileName()));
+  status_->setToolTip(saveTarget_);
+  status_->show();
+  return true;
+}
+
+bool RsyncOutputWindow::promptCloseOnlyCopy(QWidget* parent) {
+  if (!holdsOnlyCopy()) return true;
+  QMessageBox box(parent != nullptr ? parent : this);
+  applyCloseOnlyHints(box);
+  box.setIcon(QMessageBox::Question);
+  box.setWindowTitle(QStringLiteral("Close live rsync output?"));
+  box.setText(QStringLiteral(
+      "This window contains the only copy of the rsync output "
+      "because raw rsync logging is disabled.\n\n"
+      "Save it to the profile's rsync log before closing?"));
+  QPushButton* save =
+      box.addButton(QStringLiteral("Save"), QMessageBox::AcceptRole);
+  save->setToolTip(saveTooltip());
+  QPushButton* discard =
+      box.addButton(QStringLiteral("Discard"), QMessageBox::DestructiveRole);
+  discard->setToolTip(QStringLiteral("Close and discard this output."));
+  QPushButton* cancel =
+      box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
+  box.setDefaultButton(cancel);
+  box.setEscapeButton(cancel);
+  box.exec();
+  if (box.clickedButton() == save) return saveLiveOutput();
+  if (box.clickedButton() == discard) {
+    discardConfirmed_ = true;
+    return true;
+  }
+  return false;
+}
+
 bool RsyncOutputWindow::holdsOnlyCopy() const {
   // Retain-all mode means this window holds the only copy of the run
   // output (raw rsync logging is disabled).
@@ -462,19 +569,9 @@ bool RsyncOutputWindow::holdsOnlyCopy() const {
 void RsyncOutputWindow::confirmDiscardClose() { discardConfirmed_ = true; }
 
 void RsyncOutputWindow::closeEvent(QCloseEvent* event) {
-  if (holdsOnlyCopy()) {
-    const auto answer = QMessageBox::question(
-        this, QStringLiteral("Close live rsync output?"),
-        QStringLiteral(
-            "This window contains the only copy of the rsync output "
-            "because raw rsync logging is disabled.\n\n"
-            "Close it and discard the output?"),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer != QMessageBox::Yes) {
-      event->ignore();
-      return;
-    }
-    discardConfirmed_ = true;
+  if (holdsOnlyCopy() && !promptCloseOnlyCopy(this)) {
+    event->ignore();
+    return;
   }
   QDialog::closeEvent(event);
   if (embedded_) emit closed();
@@ -642,6 +739,7 @@ void RsyncOutputWindow::formatVisibleBlocks() {
 
 void RsyncOutputWindow::appendLines(const QStringList& lines) {
   if (lines.isEmpty()) return;
+  discardConfirmed_ = false;
   QTextDocument* document = view_->document();
   const int blocksBefore = document->blockCount();
   if (formattedBlocks_.size() != size_t(blocksBefore)) {

@@ -4657,6 +4657,8 @@ void MainWindow::openLiveOutput(const QString& title,
     }
   }
   d_->liveOutputWindow->setRetainAllOutput(!d_->rawRsyncLogging);
+  d_->liveOutputWindow->setSaveTarget(
+      core::paths::rsyncLogPath(d_->logProfile));
   d_->liveOutputWindow->beginRun(title, spec.shellCommand());
   if (logDocked()) refreshSearchMatches();
 }
@@ -4867,6 +4869,10 @@ void MainWindow::openSessionLog(const QString& name) {
   // rsync log opened independently by recordRsyncOutput().
   d_->logProfile = core::paths::sanitizeProfileName(name);
   d_->logPath = core::paths::appLogPath(d_->logProfile);
+  if (d_->liveOutputWindow != nullptr) {
+    d_->liveOutputWindow->setSaveTarget(
+        core::paths::rsyncLogPath(d_->logProfile));
+  }
   d_->logSizeWarned = false;
   refreshDiagnosticsSettings();
   if (d_->noLogFileForLaunch ||
@@ -5864,18 +5870,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   }
   if (d_->liveOutputWindow != nullptr &&
       d_->liveOutputWindow->holdsOnlyCopy()) {
-    const auto answer = QMessageBox::question(
-        this, QStringLiteral("Close live rsync output?"),
-        QStringLiteral(
-            "The live rsync output contains the only copy of this run "
-            "because raw rsync logging is disabled.\n\n"
-            "Close the app and discard the output?"),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer != QMessageBox::Yes) {
+    if (!d_->liveOutputWindow->promptCloseOnlyCopy(this)) {
       event->ignore();
       return;
     }
-    d_->liveOutputWindow->confirmDiscardClose();
     d_->liveOutputWindow->close();
   }
   QMainWindow::closeEvent(event);

@@ -236,6 +236,7 @@ class UiTest : public QObject {
   void syncRefusesToOverlapRunningOrPausedOperation();
   void syncLiveOutputHandlesManyLines();
   void liveOutputCloseAsksWhenOnlyCopy();
+  void liveOutputSaveButtonWritesProfileLog();
   void closingMainWindowWarnsWhenLiveOutputIsOnlyCopy();
   void liveOutputFormatsLargeRetainedBlocksLazily();
   void logViewerShowsJournalAndRsyncLogs();
@@ -1591,11 +1592,10 @@ void UiTest::liveOutputCloseAsksWhenOnlyCopy() {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
       auto* box = qobject_cast<QMessageBox*>(widget);
       if (box == nullptr || !box->isVisible()) continue;
-      const QString wantNo = stage == 0 ? QStringLiteral("No")
-                                        : QStringLiteral("Yes");
+      const QString wanted = stage == 0 ? QStringLiteral("Cancel")
+                                        : QStringLiteral("Discard");
       for (QAbstractButton* button : box->buttons()) {
-        // Button texts carry mnemonic ampersands ("&No", "&Yes").
-        if (button->text().remove(QLatin1Char('&')) == wantNo) {
+        if (button->text().remove(QLatin1Char('&')) == wanted) {
           ++stage;
           button->click();
           return;
@@ -1611,6 +1611,80 @@ void UiTest::liveOutputCloseAsksWhenOnlyCopy() {
   timer.stop();
   QVERIFY(!window.isVisible());
   QCOMPARE(stage, 2);
+}
+
+void UiTest::liveOutputSaveButtonWritesProfileLog() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString logPath =
+      dir.path() + QStringLiteral("/profile-rsync.log");
+  {
+    QFile file(logPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write("earlier block\n");
+  }
+  ui::RsyncOutputWindow window;
+  window.setRetainAllOutput(true);
+  window.setSaveTarget(logPath);
+  window.beginRun(QStringLiteral("synchronization"),
+                  QStringLiteral("rsync src/ dst/"));
+  window.appendLine(QStringLiteral("some output"));
+  window.show();
+  QTest::qWait(10);
+  auto* save = window.findChild<QPushButton*>(
+      QStringLiteral("rsync-output-save"));
+  QVERIFY(save != nullptr && save->isVisible());
+  QVERIFY(save->toolTip().contains(QStringLiteral("profile's rsync log")));
+  QVERIFY(save->toolTip().contains(logPath));
+  save->click();
+  QVERIFY(!window.holdsOnlyCopy());
+  {
+    QFile file(logPath);
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString content = QString::fromUtf8(file.readAll());
+    QVERIFY2(content.startsWith(QStringLiteral("earlier block\n\n")),
+             qPrintable(content));
+    QVERIFY(content.contains(QStringLiteral("[qt-rsync:synchronization:start]")));
+    QVERIFY(content.contains(QStringLiteral("some output")));
+  }
+  window.close();
+
+  const QString secondPath =
+      dir.path() + QStringLiteral("/dialog-rsync.log");
+  ui::RsyncOutputWindow other;
+  other.setRetainAllOutput(true);
+  other.setSaveTarget(secondPath);
+  other.beginRun(QStringLiteral("synchronization"),
+                 QStringLiteral("rsync src/ dst/"));
+  other.appendLine(QStringLiteral("dialog output"));
+  other.show();
+  QTest::qWait(10);
+  QString saveTooltip;
+  QTimer timer;
+  timer.setInterval(20);
+  connect(&timer, &QTimer::timeout, [&timer, &saveTooltip]() {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      auto* box = qobject_cast<QMessageBox*>(widget);
+      if (box == nullptr || !box->isVisible()) continue;
+      for (QAbstractButton* button : box->buttons()) {
+        if (button->text().remove(QLatin1Char('&')) ==
+            QStringLiteral("Save")) {
+          saveTooltip = button->toolTip();
+          timer.stop();
+          button->click();
+          return;
+        }
+      }
+    }
+  });
+  timer.start();
+  other.close();
+  QTRY_VERIFY_WITH_TIMEOUT(!other.isVisible(), 3000);
+  QVERIFY(saveTooltip.contains(QStringLiteral("profile's rsync log")));
+  QVERIFY(saveTooltip.contains(secondPath));
+  QFile second(secondPath);
+  QVERIFY(second.open(QIODevice::ReadOnly | QIODevice::Text));
+  QVERIFY(second.readAll().contains("dialog output"));
 }
 
 void UiTest::closingMainWindowWarnsWhenLiveOutputIsOnlyCopy() {
@@ -1710,12 +1784,12 @@ void UiTest::closingMainWindowWarnsWhenLiveOutputIsOnlyCopy() {
     });
   };
   int prompts = 0;
-  answerPrompt(QStringLiteral("No"), &prompts);
+  answerPrompt(QStringLiteral("Cancel"), &prompts);
   window.close();
   QVERIFY(window.isVisible());
   QCOMPARE(prompts, 1);
   QVERIFY(live->holdsOnlyCopy());
-  answerPrompt(QStringLiteral("Yes"), &prompts);
+  answerPrompt(QStringLiteral("Discard"), &prompts);
   window.close();
   QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
   QCOMPARE(prompts, 2);
@@ -3977,14 +4051,18 @@ void UiTest::failedSyncExplainsAndMarksStale() {
   QVERIFY(view != nullptr);
   QCOMPARE(QApplication::focusWidget(), view);
   // Raw logging is off in this fresh config, so closing the only copy asks
-  // for confirmation; Esc must bring that prompt up and close on Yes.
+  // for confirmation; Esc must bring that prompt up and close on Discard.
   QTimer::singleShot(50, []() {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
       auto* box = qobject_cast<QMessageBox*>(widget);
-      if (box == nullptr) continue;
-      auto* yes = box->button(QMessageBox::Yes);
-      if (yes != nullptr) yes->click();
-      return;
+      if (box == nullptr || !box->isVisible()) continue;
+      for (QAbstractButton* button : box->buttons()) {
+        if (button->text().remove(QLatin1Char('&')) ==
+            QStringLiteral("Discard")) {
+          button->click();
+          return;
+        }
+      }
     }
   });
   QTest::keyClick(view, Qt::Key_Escape);
